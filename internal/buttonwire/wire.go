@@ -180,7 +180,9 @@ type Option struct {
 // Group says what an offer does.
 type Group string
 
-// The groups: an option of the question, an answer in your own words (a form), and a later reminder.
+// The groups: an option of the question or the one thing a wait without options offers (a plain button), an answer in
+// your own words (a form), and a later reminder. A reader refuses a list with a group it does not know, whole: a new
+// kind of button uses one of these.
 const (
 	GroupOption   Group = "option"
 	GroupOwnWords Group = "own_words"
@@ -204,8 +206,8 @@ type Offer struct {
 	Label string `json:"label"`
 	Style Style  `json:"style,omitempty"`
 	Group Group  `json:"group"`
-	// Number is the option that the offer answers, counted from 1 as the wait's Options list them; 0 for the
-	// other groups. Two options can have one label, so the label says nothing of it.
+	// Number is the option that the offer answers, counted from 1 as the wait's Options list them; 0 for an offer
+	// that answers none of them. Two options can have one label, so the label says nothing of it.
 	Number int `json:"number,omitempty"`
 }
 

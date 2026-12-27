@@ -234,3 +234,21 @@ func TestAnErrorNamesNoValue(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// The lines the two programs of the first version (a31dcf26e) wrote: they are installed apart, so this build reads them.
+func TestTheLinesOfTheFirstVersionAreRead(t *testing.T) {
+	t.Parallel()
+	list, err := raw(`{"type":"waits","list":{"waits":[{"key":"7","revision":1798400000000,"asked_revision":2,"title":"EX-7: Coupon expiry",` +
+		`"link":"https://example.com/EX-7","kind":"question","question":"When?","options":[{"label":"Now","means":"at once","recommended":true},` +
+		`{"label":"drop","only_in_magnum":true}],"since":"2026-12-27T09:00:00Z","offers":[{"id":"` + offer + `","label":"Now","style":"primary",` +
+		`"group":"option","number":1},{"id":"B` + offer + `","label":"Answer in my words","group":"own_words"},{"id":"C` + offer +
+		`","label":"Remind me in 1 hour","group":"remind"}],"reminded":1798400001}],"ended":[{"key":"8","revision":3,"words":"Answered in magnum."}]}}` + "\n").ReadReply()
+	if err != nil || len(list.List.Waits) != 1 || len(list.List.Waits[0].Offers) != 3 || len(list.List.Ended) != 1 {
+		t.Errorf("serve's list: %+v, %v", list, err)
+	}
+	take, err := raw(`{"type":"take","take":{"offer":"` + offer + `","team":"T0EXAMPLE","user":"U0EXAMPLE","envelope":"env-1","channel":"C0EXAMPLE",` +
+		`"ts":"1700000000.000100","at":"2026-12-27T09:00:00Z"}}` + "\n").ReadRequest()
+	if err != nil || take.Take == nil || take.Take.Offer != offer {
+		t.Errorf("magnum-slack's click: %+v, %v", take, err)
+	}
+}

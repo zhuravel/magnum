@@ -30367,6 +30367,30 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Tests: `internal/alertspool/needs_test.go`, `internal/needyou/kinds_test.go`, `internal/factory/needs_file_test.go`, `internal/cli/needs_file_test.go`,
   TestTheFileOfWhatWaitsOnYouFollowsTheWaitsWhileTheirCountHolds,
   TestAHungWriteOfTheFileOfWhatWaitsOnYouHoldsNoTick (engine). No new dependencies.
+- **2026-12-27: a task that only needs to go on gets a card with "Go on" in Slack.** `magnum buttons serve` lists it
+  beside the questions, and a click becomes the `retry` request that the factory daemon already takes from Slack.
+  - One rule. `factory.GoOnOffer` says whether there is a card, for the list and again at the click; serve holds no
+    stage names. A wait it refuses gets no card: the page of the alerts still tells of it.
+  - One path. A click on "Go on" is journaled, sent, followed by its receipt and resumed as an answer is. What differs
+    per act (the daemon, why a wait is over, the request, the words) is behind one interface (`desk`), and
+    a card carries what its act is bound to as JSON: the next kind of card adds a desk and no second path.
+  - One card per task, under the task's key. An open question comes first, whatever its kind, and takes a standing go-on's place.
+  - Which wait. The card is bound to the span that put the task on you. When the task worked since, the next wait is a
+    message of its own, since Slack announces no edit, and the older one closes. When it waited on you all along and only its
+    words or its kind of wait changed, the message is edited and a chosen reminder stands; the old button is dead, since
+    the daemon takes a go-on only for the wait you saw.
+  - Not while the daemon works on it. An answer is stored first and the task moves after it, so for a moment the task
+    waits on you with nothing to answer, and the rule would offer a go-on in a new message. No go-on is offered while an answer or
+    a retry of the task is pending, and the task is read again after that check.
+  - The end comes from the task's next span: that it went on, from Slack or in magnum with the span's reason, that it
+    ended, or that the wait changed. The daemon's own result is not shown when it went on: it can hold the reason you typed for a
+    pause, and the channel reads nothing you typed.
+  - No change of the protocol. A reader refuses a whole list for one group it does not know, so a new group would have
+    taken the question cards from an older magnum-slack. "Go on" is an offer of the group `option` with the number 0 in
+    a wait without options, which the first version already shows as a plain button.
+  - The journal is at schema 2 (`act`, `expect`); its older rows are answers. An older serve refuses it.
+  Tests: `internal/buttonserve/go_on_test.go`, `internal/waitact/waitact_test.go`, `internal/slackbridge/parts_test.go`,
+  `internal/buttonwire/wire_test.go`. No new dependencies.
 
 ## The factory (2026-11-03)
 

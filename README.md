@@ -7011,8 +7011,8 @@ not start.
 - **Once.** The first answer wins, from Slack or from magnum. A later click hears "already answered" with the
   answer that stands. The same click sent again gets its first result, a refusal too: press again for a new try.
 
-A click can also let a task that waits on you go on, as `magnum factory retry <task>` does. The daemon takes such a
-click, but `magnum buttons serve` offers no button for it yet.
+A click can also let a task that waits on you go on, as `magnum factory retry <task>` does. `magnum buttons serve`
+offers the button by the same rule.
 
 - **Only where to go on decides nothing.** The task waits at a stage before its first local review: the
   investigation, the judge, a critic, the questions, the reproduction or the coding. The stage only runs again,
@@ -12750,7 +12750,7 @@ the GitHub App's webhooks, which the sleeping Mac behind NAT cannot.
 ## Slack buttons
 
 `magnum-slack` (`cmd/magnum-slack`) shows what waits on you as messages in one Slack channel. Each message holds the
-question and its buttons, and a click ends the wait. It is off until the server has its config and its two tokens.
+question, or why a task stopped, and its buttons, and a click ends the wait. It is off until the server has its config and its two tokens.
 
 - **What it does.** It asks `magnum buttons serve` what waits, posts one message per wait, and edits that message
   when the question changes or the wait ends. It passes a click on, and serve carries it out. More than 5 options
@@ -12823,15 +12823,21 @@ given by its name, a private one by its id. It posts once and never tries again 
 ### The magnum side: `magnum buttons serve`
 
 `magnum buttons serve --peer-uid <uid> [--socket <path>]` runs beside the daemons as magnum's own account, on Linux
-only. It reads which questions of the factory wait on you, offers their answers over the socket, and hands a click to
-the factory daemon as the same request `magnum factory answer` sends. The daemon decides whether the answer counts.
+only. It reads which tasks of the factory wait on you, offers the answers to their questions, or their go-on, over the
+socket, and hands a click to the factory daemon as the same request `magnum factory answer` or `magnum factory retry`
+sends. The daemon decides whether the click counts.
 
-- **What it lists.** Only the factory's questions, one per task, the oldest first. A question that decides more than
+- **What it lists.** Only the factory's tasks, one card per task, the oldest first: its question, else its go-on. A question that decides more than
   an answer (its kind is not `ordinary`) is listed without buttons and says "Answer in magnum". When the factory gives an
   open question such a kind, its buttons end. A question you asked of someone else comes after your own. A wait's key is
   the `key` of `magnum needs --json` and the `key_id` of the needs file. The other waits of `magnum needs` are not listed.
+- **Go on.** A task that waits on you with no open question gets a card with "Go on" only where the daemon would take
+  it: at a stage before its first local review, where the stage just runs again. The card says why the task waits, at
+  which stage and since when. A wait anywhere else gets no card. When the task waits on you again after it worked, that
+  is a new message, and the older one loses its buttons. A question that opens takes the card's place. While
+  an answer or a retry of the task is still with the daemon, no "Go on" is offered.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
-  in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. Two options with the same label get no button. A
+  in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on" has the same reminders. Two options with the same label get no button. A
   reminder keeps the message quiet, and asks again in a new message if the
   question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets new ones after 5.
 - **What the channel reads.** A message never shows an answer that you typed, in Slack or in magnum: it says where and
@@ -12856,6 +12862,13 @@ the factory daemon as the same request `magnum factory answer` sends. The daemon
 | `Environment=TZ=<your zone>` | "tomorrow at 10:00" and every time in a message are in the zone of this process |
 | `Restart=on-failure`, `RestartPreventExitStatus=2 3 4` | see the statuses below |
 | no `.socket` unit | serve opens the socket itself |
+
+**The two programs can be of different builds.** They are installed apart, and "Go on" changed nothing in how they
+talk: it is a wait without options and with one plain button, which every magnum-slack shows and passes on. So a newer
+serve with an older magnum-slack shows all cards, "Go on" too, and an older serve with a newer magnum-slack shows the
+questions alone. Update serve to get the new cards. serve's file `buttons.db` gets a new schema at the first start of
+the newer build, and an older serve then refuses to start on it: before you go back to an older build, move the file away. The
+cards in Slack get new buttons then.
 
 It needs no network and no token. Exit statuses: 0 a signal ended it, 1 a failure, 2 wrong usage, 3 `[buttons]` is
 off, 4 the config, the socket's place or this system does not allow it.

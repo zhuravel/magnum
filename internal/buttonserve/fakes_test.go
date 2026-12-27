@@ -181,12 +181,20 @@ func ordinary(text string, options ...string) registry.Question {
 	return q
 }
 
+// questionsWait is what a task with n open questions waits for, in the factory's words: the last answer lets it go on.
+func questionsWait(n int) string {
+	if n == 1 {
+		return "1 question before coding"
+	}
+	return strconv.Itoa(n) + " questions before coding"
+}
+
 // asks makes a task that waits on you with qs as its first revision, and gives its id.
 func (r *rig) asks(key string, qs ...registry.Question) int64 {
 	r.t.Helper()
 	ctx := r.t.Context()
 	task, err := r.reg.CreateTask(ctx, registry.Task{JiraKey: key, Kind: "feature", Repo: "example/shop", Title: key + ": Coupon expiry",
-		State: registry.TaskNeedsYou, Stage: "questions"})
+		State: registry.TaskNeedsYou, Stage: "questions", WaitsWho: "you", WaitsWhat: questionsWait(len(qs))})
 	if err == nil {
 		err = r.reg.ReplaceQuestions(ctx, task.ID, 1, qs)
 	}

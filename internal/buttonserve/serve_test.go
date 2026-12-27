@@ -214,7 +214,7 @@ func TestAStoppedDaemonIsSaidAndTheClickEndsWhenItRunsOrWhenItIsTooLate(t *testi
 	for end := time.Now().Add(15 * time.Second); res.Words == wordsRuns && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		res = *r.ask(buttonwire.Request{Type: buttonwire.RequestResult, Receipt: res.Receipt}).Result
 	}
-	r.wants("the click", res, buttonwire.StateRunning, "Nothing was done yet", "does not run", "It takes this answer if it starts by ", "the buttons come back")
+	r.wants("the click", res, buttonwire.StateRunning, "Nothing was done yet", "does not run", "It takes this click if it starts by ", "the buttons come back")
 	r.set(func() { r.ahead = requestOver + time.Minute })
 	r.wants("the click, too late", r.ends(res.Receipt), buttonwire.StateRefused, "Nothing was done", "Choose again")
 	r.set(func() { r.ahead = 0; r.up = true })
@@ -254,7 +254,8 @@ func TestANewRevisionMakesTheOldButtonStaleAndShowsTheQuestionAgain(t *testing.T
 	if w.Revision <= old.Revision || w.AskedRevision != 2 || w.Kind != "question 1 of 2" || offerOf(t, w, "Now").ID == offerOf(t, old, "Now").ID {
 		t.Errorf("the wait is %+v, want the new revision with new buttons", w)
 	}
-	if err := r.reg.ReplaceQuestions(t.Context(), id, 3, nil); err != nil {
+	if err := errors.Join(r.reg.TransitionTask(t.Context(), id, []string{registry.TaskNeedsYou}, registry.TaskActive, nil),
+		r.reg.ReplaceQuestions(t.Context(), id, 3, nil)); err != nil {
 		t.Fatal(err)
 	}
 	r.until("the void ends the wait", func(l buttonwire.List) bool {
@@ -924,6 +925,9 @@ func TestACardThatALostJournalForgotEndsWhenItsTaskWaitsOnSomethingElse(t *testi
 		t.Fatal(err)
 	}
 	if _, err := r.rawDB().ExecContext(t.Context(), "UPDATE questions SET state = 'answered', answer = 'Now' WHERE task_id = ?", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.rawDB().ExecContext(t.Context(), "UPDATE tasks SET stage = 'ready' WHERE id = ?", id); err != nil {
 		t.Fatal(err)
 	}
 	r.serve()

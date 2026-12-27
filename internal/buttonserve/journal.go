@@ -20,14 +20,15 @@ import (
 	"github.com/zhuravel/magnum/internal/waitact"
 )
 
-const schemaVersion = 1
-
-// schema is the journal. waits holds one row per task that ever asked, so a wait's revision never goes back.
+// schemas are the journal, one step for each version. The first one: waits holds one row per task that ever waited, so a
+// wait's revision never goes back.
 // offers holds each button by the sha256 of its id, never the id. posted is where a revision's message stands: a
 // wait can have several. clicks holds each click by Slack's envelope id with what its button was made for, so it
 // needs no other row to be followed or read later. The words typed into a form and the option's label, which can hold
 // what Slack shows masked, stay only until it has its outcome.
-const schema = `
+//
+// The second one: act and expect are what a wait and its buttons are for (purpose); rows from before are answers.
+var schemas = []string{`
 CREATE TABLE waits (
 	key            TEXT PRIMARY KEY,
 	task           INTEGER NOT NULL,
@@ -90,7 +91,14 @@ CREATE TABLE clicks (
 	posted         INTEGER NOT NULL -- its message was a posted one
 );
 CREATE INDEX clicks_open ON clicks (at) WHERE done_at = '';
-`
+`, `
+ALTER TABLE waits ADD COLUMN act TEXT NOT NULL DEFAULT '';
+ALTER TABLE waits ADD COLUMN expect TEXT NOT NULL DEFAULT '';
+ALTER TABLE offers ADD COLUMN act TEXT NOT NULL DEFAULT '';
+ALTER TABLE offers ADD COLUMN expect TEXT NOT NULL DEFAULT '';
+ALTER TABLE clicks ADD COLUMN act TEXT NOT NULL DEFAULT '';
+ALTER TABLE clicks ADD COLUMN expect TEXT NOT NULL DEFAULT '';
+`}
 
 // Journal is serve's own file: what it offered and what was clicked.
 type Journal struct{ db *sql.DB }
@@ -138,14 +146,15 @@ func newJournal(ctx context.Context, db *sql.DB) (*Journal, error) {
 		if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
 			return err
 		}
-		switch v {
-		case schemaVersion:
-			return nil
-		case 0:
-			_, err := tx.ExecContext(ctx, schema+fmt.Sprintf("PRAGMA user_version = %d;", schemaVersion))
-			return err
+		if v < 0 || v > len(schemas) {
+			return fmt.Errorf("the buttons' journal is at schema %d and this build reads %d", v, len(schemas))
 		}
-		return fmt.Errorf("the buttons' journal is at schema %d and this build reads %d", v, schemaVersion)
+		for ; v < len(schemas); v++ {
+			if _, err := tx.ExecContext(ctx, schemas[v]+fmt.Sprintf("PRAGMA user_version = %d;", v+1)); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		_ = db.Close()
@@ -197,26 +206,37 @@ func hashID(id string) string {
 
 type scanner interface{ Scan(dest ...any) error }
 
-// wait is a row of waits: revision is the message's, asked and idx the question's.
-type wait struct {
-	key        string
+// purpose is what a card and its buttons are for: the act, and the one wait it is bound to. asked and idx are the
+// question of an answer, expect is what another act is bound to (waitact.Ask.Expect).
+type purpose struct {
+	act        waitact.Act
 	task       int64
-	revision   int64
 	asked, idx int
-	sign       string
-	minted     time.Time
-	remind     time.Time // a chosen reminder that is not due yet
-	reminded   int64     // when the last one came due, in unix seconds
-	ended      time.Time
-	words      string // how it ended
+	expect     string
 }
 
-const offerColumns = "key, revision, task, asked_revision, idx, text_hash, grp, number, option, reminder, expires_at"
+// wait is a row of waits: revision is the message's.
+type wait struct {
+	purpose
+	key      string
+	revision int64
+	sign     string
+	minted   time.Time
+	remind   time.Time // a chosen reminder that is not due yet
+	reminded int64     // when the last one came due, in unix seconds
+	ended    time.Time
+	words    string // how it ended
+}
 
-const waitColumns = "key, task, revision, asked_revision, idx, sign, minted_at, remind_at, reminded, ended_at, end_words"
+// stands: the wait is known and did not end.
+func (w wait) stands() bool { return w.key != "" && w.ended.IsZero() }
+
+const offerColumns = "key, revision, task, asked_revision, idx, act, expect, text_hash, grp, number, option, reminder, expires_at"
+
+const waitColumns = "key, task, revision, asked_revision, idx, act, expect, sign, minted_at, remind_at, reminded, ended_at, end_words"
 
 func scanWait(sc scanner) (w wait, err error) {
-	err = sc.Scan(&w.key, &w.task, &w.revision, &w.asked, &w.idx, &w.sign, moment{&w.minted}, moment{&w.remind}, &w.reminded, moment{&w.ended}, &w.words)
+	err = sc.Scan(&w.key, &w.task, &w.revision, &w.asked, &w.idx, &w.act, &w.expect, &w.sign, moment{&w.minted}, moment{&w.remind}, &w.reminded, moment{&w.ended}, &w.words)
 	return w, err
 }
 
@@ -282,17 +302,16 @@ func (j *Journal) remind(ctx context.Context, c click, due time.Time, r buttonwi
 
 // offer is a row of offers.
 type offer struct {
-	key        string
-	revision   int64
-	task       int64
-	asked, idx int
-	textHash   string
-	group      buttonwire.Group
-	number     int
-	option     string
-	reminder   waitact.Reminder
-	expires    time.Time
-	id         string // set while it is minted, never stored
+	purpose
+	key      string
+	revision int64
+	textHash string
+	group    buttonwire.Group
+	number   int
+	option   string
+	reminder waitact.Reminder
+	expires  time.Time
+	id       string // set while it is minted, never stored
 }
 
 // errMoved says that a click changed the wait after it was read.
@@ -310,14 +329,14 @@ func (j *Journal) show(ctx context.Context, old, w wait, offers []offer, forget 
 		if now.revision != old.revision || !now.remind.Equal(old.remind) || !now.ended.Equal(old.ended) {
 			return errMoved
 		}
-		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO waits ("+waitColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			w.key, w.task, w.revision, w.asked, w.idx, w.sign, stamp(w.minted), stamp(w.remind), w.reminded, stamp(w.ended), w.words); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO waits ("+waitColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+			w.key, w.task, w.revision, w.asked, w.idx, w.act, w.expect, w.sign, stamp(w.minted), stamp(w.remind), w.reminded, stamp(w.ended), w.words); err != nil {
 			return err
 		}
 		for _, o := range offers {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO offers (hash, "+offerColumns+`)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, hashID(o.id), o.key, o.revision, o.task, o.asked, o.idx, o.textHash, o.group, o.number, o.option,
-				o.reminder, stamp(o.expires)); err != nil {
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, hashID(o.id), o.key, o.revision, o.task, o.asked, o.idx, o.act, o.expect, o.textHash, o.group,
+				o.number, o.option, o.reminder, stamp(o.expires)); err != nil {
 				return err
 			}
 		}
@@ -359,7 +378,7 @@ const clickColumns = "envelope, receipt, team, user, offer_hash, channel, ts, wo
 func scanClick(sc scanner) (c click, err error) {
 	t, o := &c.take, &c.offer
 	err = sc.Scan(&t.Envelope, &c.receipt, &t.Team, &t.User, &t.Offer, &t.Channel, &t.TS, &t.Text, &c.state, &c.outcome, moment{&c.at}, moment{&c.done},
-		&o.key, &o.revision, &o.task, &o.asked, &o.idx, &o.textHash, &o.group, &o.number, &o.option, &o.reminder, moment{&o.expires}, &c.posted)
+		&o.key, &o.revision, &o.task, &o.asked, &o.idx, &o.act, &o.expect, &o.textHash, &o.group, &o.number, &o.option, &o.reminder, moment{&o.expires}, &c.posted)
 	return c, err
 }
 
@@ -375,13 +394,13 @@ func (j *Journal) begin(ctx context.Context, c click) (got click, first bool, er
 		t, o := c.take, &got.offer
 		err = tx.QueryRowContext(ctx, "SELECT "+offerColumns+`, EXISTS (SELECT 1 FROM posted p WHERE p.key = offers.key AND p.revision = offers.revision
 			AND p.channel = ? AND p.ts = ?) FROM offers WHERE hash = ?`, t.Channel, t.TS, t.Offer).Scan(&o.key, &o.revision, &o.task, &o.asked, &o.idx,
-			&o.textHash, &o.group, &o.number, &o.option, &o.reminder, moment{&o.expires}, &got.posted)
+			&o.act, &o.expect, &o.textHash, &o.group, &o.number, &o.option, &o.reminder, moment{&o.expires}, &got.posted)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, "INSERT INTO clicks ("+clickColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", t.Envelope, c.receipt, t.Team,
-			t.User, t.Offer, t.Channel, t.TS, t.Text, c.state, c.outcome, stamp(c.at), stamp(c.done), o.key, o.revision, o.task, o.asked, o.idx, o.textHash,
-			o.group, o.number, o.option, o.reminder, stamp(o.expires), got.posted)
+		_, err := tx.ExecContext(ctx, "INSERT INTO clicks ("+clickColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", t.Envelope, c.receipt, t.Team,
+			t.User, t.Offer, t.Channel, t.TS, t.Text, c.state, c.outcome, stamp(c.at), stamp(c.done), o.key, o.revision, o.task, o.asked, o.idx, o.act, o.expect,
+			o.textHash, o.group, o.number, o.option, o.reminder, stamp(o.expires), got.posted)
 		return err
 	})
 	return got, first, err

@@ -1,6 +1,7 @@
 package waitact
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -182,5 +183,42 @@ func TestTwoOptionsOfOneLabelHaveNoButton(t *testing.T) {
 	a, _ := Of([]registry.Question{q}, 2, nil)
 	if !a.Options[0].OnlyInMagnum || a.Options[1].OnlyInMagnum || !a.Options[2].OnlyInMagnum || a.Choices[0].Number != 2 || len(a.Choices) != 5 {
 		t.Errorf("the options are %+v and the choices %+v, want a button for the second alone", a.Options, a.Choices)
+	}
+}
+
+func TestAGoOnHasOneButtonThatSaysWhatItDoes(t *testing.T) {
+	t.Parallel()
+	since := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	task := registry.Task{ID: 7, Stage: "narrow_critic", WaitsWhat: "the critic's file\u200b is not valid: token=ghp_abcdefghijklmnopqrstuvwxyz0123456789 in /Users/alice/x\x1b[31m"}
+	w := registry.Wait{TaskID: 7, Span: 41, Stage: "narrow_critic"}
+	a := GoOn(task, w, since)
+	valid(t, a)
+	if got, want := groups(a), "option: remind:1h remind:4h remind:tomorrow"; got != want || a.Choices[0].Label != "Go on" || a.Choices[0].Number != 0 || a.Act != ActGoOn {
+		t.Errorf("choices %q %+v, want %q", got, a.Choices, want)
+	}
+	if strings.Contains(a.Question, "ghp_") || strings.Contains(a.Question, "alice") || strings.ContainsAny(a.Question, "\x1b\u200b") || !strings.Contains(a.Question, "is not valid") {
+		t.Errorf("the reason is %q, want its secret masked and its path hidden", a.Question)
+	}
+	if !strings.Contains(a.Context, "“narrow critic”") || !strings.Contains(a.Context, "accepts nothing and skips nothing") || !a.Asked.Equal(since) {
+		t.Errorf("the context is %q since %v", a.Context, a.Asked)
+	}
+	var back registry.Wait
+	if err := json.Unmarshal([]byte(a.Expect), &back); err != nil || back != w {
+		t.Errorf("it is bound to %+v, %v; want %+v", back, err, w)
+	}
+	w.Span++
+	if b := GoOn(task, w, since); b.Sign == a.Sign {
+		t.Error("a later wait has the sign of the first one")
+	}
+	task.WaitsWhat, task.Stage = strings.Repeat("&\n", 5000), strings.Repeat("s", 5000)
+	valid(t, GoOn(task, registry.Wait{TaskID: 7, Span: 41, Stage: task.Stage}, since))
+}
+
+// The cards of a serve from before the acts keep their sign, so an update edits none of them.
+func TestAnAnswersSignHoldsNothingOfTheActs(t *testing.T) {
+	t.Parallel()
+	a, _ := Of([]registry.Question{question(0, registry.QuestionOrdinary, registry.OptionText)}, 2, nil)
+	if b, err := json.Marshal(a); err != nil || strings.Contains(string(b), "Act") || strings.Contains(string(b), "Expect") {
+		t.Errorf("the sign is made of %s, %v", b, err)
 	}
 }

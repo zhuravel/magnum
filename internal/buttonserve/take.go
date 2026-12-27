@@ -3,14 +3,12 @@ package buttonserve
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/factory"
-	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/waitact"
 )
 
@@ -20,18 +18,19 @@ const (
 	requestLife = 30 * time.Minute
 	requestOver = requestLife + time.Minute
 
-	wordsRuns    = "magnum has the answer and works on it."
+	wordsRuns    = "magnum has your click and works on it."
 	wordsDone    = "magnum has taken the answer."
+	wordsWentOn  = "magnum let the task go on."
 	wordsUnknown = "magnum does not know this button any more. Nothing was done."
-	wordsExpired = "This button is too old. Nothing was done. Answer in magnum."
-	wordsNotYou  = "Only the Slack user of [buttons] may answer. Nothing was done."
+	wordsExpired = "This button is too old. Nothing was done. Look in magnum."
+	wordsNotYou  = "Only the Slack user of [buttons] may press this. Nothing was done."
 	wordsNotHere = "This button belongs to another message. Nothing was done."
 	wordsDecides = "Nothing was done: this question decides more than an answer now. Answer in magnum."
-	wordsNoRead  = "Nothing was done: magnum's registry cannot be read now. Press again later, or answer in magnum."
-	wordsNewer   = "A newer message asks this. Nothing was done: use its buttons."
-	wordsNoSend  = "Nothing was done: the answer could not be handed to the factory daemon. Press again later, or answer in magnum."
+	wordsNoRead  = "Nothing was done: magnum's registry cannot be read now. Press again later, or do it in magnum."
+	wordsNewer   = "A newer message shows this. Nothing was done: use its buttons."
+	wordsNoSend  = "Nothing was done: this could not be handed to the factory daemon. Press again later, or do it in magnum."
 	wordsTooLate = "Nothing was done: the factory daemon did not run in time to take it. Choose again."
-	wordsStopped = "Nothing was done yet: the factory daemon does not run. It takes this answer if it starts by %s. After that the buttons come back."
+	wordsStopped = "Nothing was done yet: the factory daemon does not run. It takes this click if it starts by %s. After that the buttons come back."
 )
 
 func refused(words string) buttonwire.Result {
@@ -107,7 +106,7 @@ func (s *Server) start(ctx context.Context, c click, resumed bool) <-chan button
 				return
 			}
 		}
-		s.o.Log.Info("a click", "envelope", c.take.Envelope, "user", c.take.User, "offer", c.take.Offer, "key", c.offer.key, "group", c.offer.group, "state", r.State)
+		s.o.Log.Info("a click", "envelope", c.take.Envelope, "user", c.take.User, "offer", c.take.Offer, "key", c.offer.key, "act", string(c.offer.act), "group", c.offer.group, "state", r.State)
 		r.Receipt = c.receipt
 		out <- r
 		s.lookSoon() // the next question, or the end of the wait
@@ -138,7 +137,7 @@ func (s *Server) carry(ctx context.Context, c click, resumed bool) (buttonwire.R
 		r := s.remind(ctx, c)
 		return r, ctx.Err() == nil
 	}
-	return s.answer(ctx, c, resumed)
+	return s.follow(ctx, c, resumed)
 }
 
 // unfit is why the offer of click c does not take it by itself, nil when it does.
@@ -160,32 +159,6 @@ func (s *Server) unfit(c click) *buttonwire.Result {
 	return &r
 }
 
-// ended looks in the registry whether the question of o still takes an answer: nil when it does.
-func (s *Server) ended(ctx context.Context, reg *registry.Registry, o offer) (*buttonwire.Result, error) {
-	t, err := reg.TaskByID(ctx, o.task)
-	if err != nil {
-		return nil, err
-	}
-	qs, err := reg.Questions(ctx, o.task)
-	if err != nil {
-		return nil, err
-	}
-	for _, q := range qs {
-		if q.Revision == o.asked && q.Index == o.idx && registry.QuestionTextHash(q.Text) == o.textHash {
-			if c := closed(t, qs, o.asked, o.idx); c != nil {
-				r := c.late()
-				return &r, nil
-			}
-			if q.Kind != registry.QuestionOrdinary { // it became one after the offer was made
-				r := refused(wordsDecides)
-				return &r, nil
-			}
-			return nil, nil
-		}
-	}
-	return &buttonwire.Result{State: buttonwire.StateStale, Words: "magnum does not ask this any more. Nothing was done."}, nil
-}
-
 func (s *Server) remind(ctx context.Context, c click) buttonwire.Result {
 	if r := s.unfit(c); r != nil {
 		return *r
@@ -194,13 +167,13 @@ func (s *Server) remind(ctx context.Context, c click) buttonwire.Result {
 	if !ok {
 		return buttonwire.Result{State: buttonwire.StateUnknown, Words: wordsUnknown}
 	}
-	reg, err := registry.OpenReadOnly(s.o.FactoryDB)
+	d, err := s.desk(c.offer.act)
 	if err != nil {
 		s.o.Log.Warn("the registry was not read for a click", "err", err)
 		return refused(wordsNoRead)
 	}
-	defer func() { _ = reg.Close() }()
-	over, err := s.ended(ctx, reg, c.offer)
+	defer func() { _ = d.Close() }()
+	over, err := d.unfit(ctx, c.offer)
 	switch {
 	case err != nil:
 		s.o.Log.Warn("the registry was not read for a click", "err", err)
@@ -222,9 +195,9 @@ func (s *Server) remind(ctx context.Context, c click) buttonwire.Result {
 	return buttonwire.Result{State: buttonwire.StateStale, Words: wordsNewer}
 }
 
-// answer hands the answer to the factory daemon and follows it to its end. It sends only when the registry holds no
-// request of the click's receipt, whatever became of it.
-func (s *Server) answer(ctx context.Context, c click, resumed bool) (buttonwire.Result, bool) {
+// follow hands the click to its daemon and follows it to its end. It sends only when the registry holds no request of
+// the click's receipt, whatever became of it.
+func (s *Server) follow(ctx context.Context, c click, resumed bool) (buttonwire.Result, bool) {
 	// A first read that fails refuses a new click; one that an earlier run may have sent waits for the registry.
 	mayRun := resumed
 	for wait := s.o.Timing.PollMin; ; wait = s.longer(wait) {
@@ -250,34 +223,34 @@ func (s *Server) answer(ctx context.Context, c click, resumed bool) (buttonwire.
 
 // step looks once at what became of the click, and sends its request when there is none; nil: it runs.
 func (s *Server) step(ctx context.Context, c click) (*buttonwire.Result, error) {
-	reg, err := registry.OpenReadOnly(s.o.FactoryDB)
+	d, err := s.desk(c.offer.act)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = reg.Close() }()
-	q, answered, err := reg.RequestByReceipt(ctx, c.receipt)
+	defer func() { _ = d.Close() }()
+	q, err := d.sent(ctx, c.receipt)
 	switch {
-	case errors.Is(err, registry.ErrNotFound):
-		return s.first(ctx, reg, c)
 	case err != nil:
 		return nil, err
-	case answered: // it counts, whatever the daemon still does with it
-		return &buttonwire.Result{State: buttonwire.StateDone, Words: wordsDone}, nil
-	case q.State == registry.RequestFailed:
-		return s.failed(ctx, reg, c.offer, q.Result)
-	case s.now().Sub(q.Created) > requestOver: // no daemon takes it any more, also one that only looks alive
+	case q == nil:
+		return s.first(ctx, d, c)
+	case q.stored: // it counts, whatever the daemon still does with it
+		return &buttonwire.Result{State: buttonwire.StateDone, Words: d.done(c.offer)}, nil
+	case q.failed:
+		return failed(ctx, d, c.offer, q.result)
+	case s.now().Sub(q.created) > requestOver: // no daemon takes it any more, also one that only looks alive
 		r := refused(wordsTooLate)
 		return &r, nil
 	}
 	words := wordsRuns
-	if !s.o.Alive() {
-		words = fmt.Sprintf(wordsStopped, at(q.Created.Add(requestLife)))
+	if !d.alive() {
+		words = fmt.Sprintf(wordsStopped, at(q.created.Add(requestLife)))
 	}
 	return nil, s.j.say(ctx, c.receipt, words)
 }
 
-// first sends the request of a click that has none, unless it is too late or its question takes no answer.
-func (s *Server) first(ctx context.Context, reg *registry.Registry, c click) (*buttonwire.Result, error) {
+// first sends the request of a click that has none, unless it is too late or its wait takes no click.
+func (s *Server) first(ctx context.Context, d desk, c click) (*buttonwire.Result, error) {
 	if r := s.unfit(c); r != nil {
 		return r, nil
 	}
@@ -285,50 +258,38 @@ func (s *Server) first(ctx context.Context, reg *registry.Registry, c click) (*b
 		r := refused(wordsTooLate)
 		return &r, nil
 	}
-	if over, err := s.ended(ctx, reg, c.offer); err != nil || over != nil {
+	if over, err := d.unfit(ctx, c.offer); err != nil || over != nil {
 		return over, err
 	}
 	// The end of a run must not cut the write: whether it was stored would not be known.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := s.enqueue(ctx, c); err != nil {
-		s.o.Log.Error("an answer was not handed to the factory daemon", "err", err)
-		if _, _, err := reg.RequestByReceipt(ctx, c.receipt); errors.Is(err, registry.ErrNotFound) {
+	if err := d.send(ctx, c); err != nil {
+		s.o.Log.Error("a click was not handed to its daemon", "err", err)
+		if q, err := d.sent(ctx, c.receipt); err == nil && q == nil {
 			r := refused(wordsNoSend)
 			return &r, nil
 		}
 		return nil, nil // it is there after all, or a later look says
 	}
-	if err := s.o.Kick(); err != nil {
-		s.o.Log.Warn("the factory daemon was not woken; it takes the answer at its next tick", "err", err)
+	if err := d.kick(); err != nil {
+		s.o.Log.Warn("the daemon was not woken; it takes the click at its next tick", "err", err)
 	}
 	return nil, nil
 }
 
-func (s *Server) enqueue(ctx context.Context, c click) error {
-	o := c.offer
-	reg, err := registry.Open(s.o.FactoryDB, registry.Options{BeforeMigrate: func(from, to int) error {
-		return fmt.Errorf("the factory registry is at schema %d and this build reads %d", from, to)
-	}})
+// failed is the outcome of a request the daemon refused. The registry says whether the wait is over; while it is not,
+// the buttons still stand.
+func failed(ctx context.Context, d desk, o offer, result string) (*buttonwire.Result, error) {
+	over, err := d.unfit(ctx, o)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { _ = reg.Close() }()
-	x := &factory.AnswerExpect{TaskID: o.task, Revision: o.asked, Question: o.idx, TextHash: o.textHash, Option: o.option}
-	if o.group == buttonwire.GroupOwnWords {
-		x.Option, x.Words = "", c.take.Text
+	if factory.WentOnAlready(result) && (over == nil || over.State != buttonwire.StateUsed) { // the daemon saw who won
+		return &buttonwire.Result{State: buttonwire.StateUsed, Words: says(result, "The task went on already.")}, nil
 	}
-	_, err = reg.EnqueueRequest(ctx, factory.ReqAnswer, factory.AnswerPayload{TaskID: o.task, Revision: o.asked,
-		Answers: map[int]string{o.idx: x.Option + x.Words}, Surface: factory.SurfaceSlack, Receipt: c.receipt,
-		By: &factory.AnswerBy{Team: c.take.Team, User: c.take.User}, Expect: x})
-	return err
-}
-
-// failed is the outcome of a request the daemon refused. The registry says whether the question is over; while it
-// is not, the buttons still stand.
-func (s *Server) failed(ctx context.Context, reg *registry.Registry, o offer, result string) (*buttonwire.Result, error) {
-	if over, err := s.ended(ctx, reg, o); err != nil || over != nil {
-		return over, err
+	if over != nil {
+		return over, nil
 	}
 	r := refused("Nothing was done: " + says(result, "the factory daemon refused it."))
 	if factory.Expired(result) {

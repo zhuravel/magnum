@@ -786,3 +786,62 @@ func TestSlacksWaitIsHonouredInFull(t *testing.T) {
 		t.Errorf("the next call goes in %s", left)
 	}
 }
+
+// cardText is what a person reads of a message: a line for each text, and the buttons in brackets.
+func cardText(blocks []block) string {
+	var out []string
+	for _, b := range blocks {
+		if s := str(b, "text", "text"); s != "" {
+			out = append(out, s)
+		}
+		els, _ := b["elements"].([]block)
+		var buttons []string
+		for _, e := range els {
+			if s, ok := e["text"].(string); ok {
+				out = append(out, s)
+			} else {
+				buttons = append(buttons, "["+str(e, "text", "text")+"]")
+			}
+		}
+		if len(buttons) > 0 {
+			out = append(out, strings.Join(buttons, " "))
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// A wait without options and with one offer of number 0: the go-on of a task. The first magnum-slack shows it so too.
+func goOnWait() buttonwire.Wait {
+	return buttonwire.Wait{Key: "7", Revision: 5, Title: "EX-7: Coupon <expiry>", Link: "https://example.com/EX-7", Kind: "waits for your go-on",
+		Question: "the plan <!channel> is missing", Context: "It waits at the stage “coding”. “Go on” runs that stage again.", Since: time.Unix(1700000000, 0).UTC(),
+		Offers: []buttonwire.Offer{{ID: offerID("go"), Label: "Go on", Style: buttonwire.StylePrimary, Group: buttonwire.GroupOption},
+			{ID: offerID("r1"), Label: "Remind me in 1 hour", Group: buttonwire.GroupRemind}}}
+}
+
+func TestAGoOnIsACardWithOnePlainButton(t *testing.T) {
+	t.Parallel()
+	r := &record{Wait: goOnWait(), Phase: phaseOpen}
+	text, blocks := render(r, "n1")
+	want := `EX-7: Coupon <expiry>
+waits for your go-on
+Since <!date^1700000000^{date_short_pretty} {time}|2023-11-14 22:13 UTC> · <https://example.com/EX-7|Open>
+the plan <!channel> is missing
+It waits at the stage “coding”. “Go on” runs that stage again.
+[Go on]
+[Remind me in 1 hour]`
+	if got := cardText(blocks); got != want {
+		t.Errorf("the card is\n%s\nwant\n%s", got, want)
+	}
+	if strings.Contains(text, "<!channel>") {
+		t.Errorf("the notification calls the channel: %s", text)
+	}
+	ids := map[string]bool{}
+	for _, b := range blocks {
+		checkBlock(t, b, ids)
+	}
+	click := &take{Take: buttonwire.Take{User: user, At: time.Unix(1700000100, 0)}, Group: buttonwire.GroupOption, Label: "Go on"}
+	r.settle(click, buttonwire.Result{State: buttonwire.StateDone, Words: "magnum let the task go on."}, false, time.Now())
+	if _, blocks = render(r, "n1"); !strings.HasSuffix(cardText(blocks), "chose, <!date^1700000100^{date_short_pretty} {time}|2023-11-14 22:15 UTC>:\n“Go on”\nmagnum let the task go on.") {
+		t.Errorf("after the click the card is\n%s", cardText(blocks))
+	}
+}

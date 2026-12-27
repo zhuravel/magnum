@@ -1,7 +1,7 @@
-// Package buttonserve is `magnum buttons serve`: it reads which questions of the factory wait on you, offers their
-// answers as buttons to magnum-slack over a Unix socket (internal/buttonwire), and carries a click to the factory
-// daemon as the request the screens and the CLI send. It holds no Slack token and decides nothing: the daemon takes
-// or refuses each answer, and the factory's registry says what became of it.
+// Package buttonserve is `magnum buttons serve`: it reads which tasks of the factory wait on you, offers the answers to
+// their questions, or their go-on, as buttons to magnum-slack over a Unix socket (internal/buttonwire), and carries a
+// click to the factory daemon as the request the screens and the CLI send. It holds no Slack token and decides
+// nothing: the daemon takes or refuses each click, and the factory's registry says what became of it.
 //
 // It reads the factory's registry read-only and never migrates it. Its own journal holds what it offered and what
 // was clicked, so a restart loses no click and answers nothing twice.
@@ -18,6 +18,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -130,12 +131,14 @@ func (s *Server) lookLoop(ctx context.Context) {
 	}
 }
 
-// seen is a task that may wait on you and its questions, as the registry holds them.
+// seen is a wait as a registry holds it now, whichever it is of.
 type seen struct {
-	key       string
-	task      registry.Task
-	questions []registry.Question
-	asked     map[int]bool // the open ones that wait on someone else
+	key         string
+	task        int64
+	title, link string
+	open        bool // it waits on you, and ask is its card
+	ask         waitact.Ask
+	over        *closure // why the card that stands is over; nil: it is not, or none stands
 }
 
 // read reads the tasks that need you, and those with a wait that is known and did not end or with a card that is
@@ -157,24 +160,77 @@ func (s *Server) read(ctx context.Context, known map[string]wait, lost map[strin
 		key := strconv.FormatInt(t.ID, 10) // the key of `magnum needs --json` and the needs file's key_id
 		_, forgotten := lost[key]
 		delete(lost, key)
-		if old, ok := known[key]; t.State != registry.TaskNeedsYou && !forgotten && (!ok || !old.ended.IsZero()) {
+		if t.State != registry.TaskNeedsYou && !forgotten && !known[key].stands() {
 			continue
 		}
-		qs, err := reg.Questions(ctx, t.ID)
-		var asked map[int]bool
-		if err == nil {
-			asked, err = s.o.Asked(t.ID, t.QuestionRev, qs)
-		}
+		x, err := s.see(ctx, reg, t, known[key])
 		if err != nil {
-			s.o.Log.Warn("a task's questions were not read; its wait stays as it is", "task", t.ID, "err", err)
+			s.o.Log.Warn("a task was not read; its wait stays as it is", "task", t.ID, "err", err)
 			continue
 		}
-		out = append(out, seen{key, t, qs, asked})
+		x.key = key
+		out = append(out, x)
 	}
 	for key := range lost {
-		out = append(out, seen{key: key, task: registry.Task{State: registry.TaskStopped}})
+		out = append(out, seen{key: key})
 	}
 	return out, nil
+}
+
+// see is task t as it waits on you now: its question, else its go-on when the factory's rule offers one, never both;
+// and what became of its card old.
+func (s *Server) see(ctx context.Context, reg *registry.Registry, t registry.Task, old wait) (seen, error) {
+	x := seen{task: t.ID, title: title(t), link: s.link(t)}
+	qs, err := reg.Questions(ctx, t.ID)
+	if err != nil {
+		return x, err
+	}
+	asked, err := s.o.Asked(t.ID, t.QuestionRev, qs)
+	if err != nil {
+		return x, err
+	}
+	x.ask, x.open = waitact.Of(qs, t.QuestionRev, asked)
+	x.open = x.open && !taskOver(t)
+	if !x.open && t.State == registry.TaskNeedsYou {
+		if x.ask, x.open, err = s.goOn(ctx, reg, t.ID, qs); err != nil {
+			return x, err
+		}
+	}
+	if old.stands() {
+		x.over, err = over(ctx, reg, t, qs, old.purpose)
+	}
+	return x, err
+}
+
+// goOn is the card of the go-on that task id, whose questions qs were read before, waits for; false: none.
+//
+// The daemon stores an answer first and moves the task then: between the two the task waits on you with nothing to
+// answer. The request is pending until both are done, so none is offered while one is, and the task is read again after.
+func (s *Server) goOn(ctx context.Context, reg *registry.Registry, id int64, qs []registry.Question) (waitact.Ask, bool, error) {
+	none := waitact.Ask{}
+	pending, err := reg.PendingRequests(ctx, 0)
+	if err != nil {
+		return none, false, err
+	}
+	for _, q := range pending {
+		var of struct{ TaskID int64 }
+		if (q.Kind == factory.ReqAnswer || q.Kind == factory.ReqRetry) && json.Unmarshal(q.Payload, &of) == nil && of.TaskID == id {
+			return none, false, nil
+		}
+	}
+	t, err := reg.TaskByID(ctx, id)
+	if err != nil {
+		return none, false, err
+	}
+	spans, err := reg.Spans(ctx, id)
+	if err != nil {
+		return none, false, err
+	}
+	w, err := factory.GoOnOffer(t, s.o.Config.Factory.Kinds[t.Kind], spans, qs)
+	if err != nil {
+		return none, false, nil //nolint:nilerr // the rule says why there is no button, and the page of the alerts tells of the wait
+	}
+	return waitact.GoOn(t, w, spans[len(spans)-1].At), true, nil // w is of the newest span
 }
 
 // look brings the list to what the registry says now. A read that fails changes nothing.
@@ -221,30 +277,25 @@ func (s *Server) lookNow(ctx context.Context) error {
 	var waits []buttonwire.Wait
 	for _, x := range tasks {
 		old := known[x.key]
-		stands := old.key != "" && old.ended.IsZero()
-		ask, open := waitact.Of(x.questions, x.task.QuestionRev, x.asked)
-		if !open || taskOver(x.task) {
+		if !x.open {
 			if card, ok := lost[x.key]; ok && old.key == "" {
 				if err := s.j.endLost(ctx, x.key, card, "This does not wait any more. Look in magnum.", now); err != nil {
 					return err
 				}
 			}
-			if !stands {
-				continue
-			}
-			if over := closed(x.task, x.questions, old.asked, old.idx); over != nil {
-				if err := s.j.end(ctx, x.key, over.ended(), now); err != nil {
+			if x.over != nil {
+				if err := s.j.end(ctx, x.key, x.over.ended(), now); err != nil {
 					return err
 				}
 				delete(s.shown, x.key)
 			}
 			continue
 		}
-		shown, offers, err := s.show(ctx, x, ask, old, stands, lost[x.key], now)
+		shown, offers, err := s.show(ctx, x, old, lost[x.key], now)
 		if err != nil {
 			return err
 		}
-		w := s.message(x, ask, needs)
+		w := message(x, needs)
 		w.Revision, w.Offers, w.Reminded = shown.revision, offers, shown.reminded
 		if !shown.remind.IsZero() { // a card that is made anew keeps what the click on its reminder said
 			w.Offers = slices.DeleteFunc(slices.Clone(offers), func(o buttonwire.Offer) bool { return o.Group == buttonwire.GroupRemind })
@@ -259,20 +310,23 @@ func (s *Server) lookNow(ctx context.Context) error {
 	return nil
 }
 
-// show gives the buttons of ask and the wait with the revision they belong to: a new one for another question, a due reminder,
+// show gives the buttons of x and the wait with the revision they belong to: a new one for another ask, a due reminder,
 // buttons that grow old and a card above what the journal knows, which was lost; the same one otherwise. After a restart the ids are not known any more, so the same
 // revision gets a second set: the first one, which a message shows, works on.
-func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, stands bool, card int64, now time.Time) (w wait, buttons []buttonwire.Offer, err error) {
-	same := stands && old.asked == ask.Revision && old.idx == ask.Index
+func (s *Server) show(ctx context.Context, x seen, old wait, card int64, now time.Time) (w wait, buttons []buttonwire.Offer, err error) {
+	ask, stands := x.ask, old.stands()
+	is := purpose{act: ask.Act, task: x.task, asked: ask.Revision, idx: ask.Index, expect: ask.Expect}
+	same := stands && (old.purpose == is || old.act == is.act && x.over != nil && x.over.still)
+	// Another wait of the task: a message of its own, for Slack announces no edit. The next question edits, as it did.
+	another := stands && !same && (old.act != waitact.ActAnswer || is.act != waitact.ActAnswer)
 	due := same && !old.remind.IsZero() && !now.Before(old.remind)
 	stale := old.remind.IsZero() && len(ask.Choices) > 0 && now.Sub(old.minted) >= renewAfter
 	w = old
 	if !stands || old.sign != ask.Sign || due || stale || card > old.revision {
 		// From the clock, so a lost journal starts above the revisions magnum-slack knows, also of the same second.
-		w = wait{key: x.key, task: x.task.ID, revision: max(old.revision+1, card+1, now.UnixMilli()), asked: ask.Revision, idx: ask.Index, sign: ask.Sign, minted: now,
-			reminded: old.reminded}
+		w = wait{purpose: is, key: x.key, revision: max(old.revision+1, card+1, now.UnixMilli()), sign: ask.Sign, minted: now, reminded: old.reminded}
 		switch {
-		case due:
+		case due, another:
 			w.reminded = max(old.reminded+1, now.Unix())
 		case same:
 			w.remind = old.remind // the same question in another look: the promise to ask again stands
@@ -284,7 +338,7 @@ func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, st
 	for i, c := range ask.Choices {
 		id := rand.Text() // 128 bits and more
 		offers[i] = buttonwire.Offer{ID: id, Label: c.Label, Style: c.Style, Group: c.Group, Number: c.Number}
-		rows[i] = offer{id: id, key: w.key, revision: w.revision, task: w.task, asked: w.asked, idx: w.idx, textHash: ask.TextHash, group: c.Group,
+		rows[i] = offer{purpose: is, id: id, key: w.key, revision: w.revision, textHash: ask.TextHash, group: c.Group,
 			number: c.Number, option: c.Option, reminder: c.Reminder, expires: now.Add(offerLife)}
 	}
 	if err := s.j.show(ctx, old, w, rows, now.Add(-offerLife)); err != nil {
@@ -295,19 +349,22 @@ func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, st
 }
 
 // message is the wait of x as magnum-slack shows it, without its revision and buttons.
-func (s *Server) message(x seen, ask waitact.Ask, needs []needyou.Item) buttonwire.Wait {
-	t := x.task
-	w := buttonwire.Wait{Key: x.key, AskedRevision: int64(ask.Revision), Kind: ask.Kind, Question: ask.Question, Context: ask.Context,
-		Options: ask.Options, Since: ask.Asked, Link: s.link(t)}
+func message(x seen, needs []needyou.Item) buttonwire.Wait {
+	ask := x.ask
+	w := buttonwire.Wait{Key: x.key, AskedRevision: int64(ask.Revision), Title: x.title, Kind: ask.Kind, Question: ask.Question, Context: ask.Context,
+		Options: ask.Options, Since: ask.Asked, Link: x.link}
 	if i := slices.IndexFunc(needs, func(it needyou.Item) bool { return it.Key == x.key || slices.Contains(it.Keys, x.key) }); i >= 0 && !needs[i].Since.IsZero() {
 		w.Since = needs[i].Since
 	}
-	w.Title = factory.TaskKey(t)
-	if title := needyou.Title(t.Title, t.JiraKey); title != "" {
-		w.Title += ": " + title
-	}
-	w.Title = waitact.Text(w.Title, buttonwire.MaxTitle)
 	return w
+}
+
+func title(t registry.Task) string {
+	s := factory.TaskKey(t)
+	if about := needyou.Title(t.Title, t.JiraKey); about != "" {
+		s += ": " + about
+	}
+	return waitact.Text(s, buttonwire.MaxTitle)
 }
 
 // link is the page of the task: its issue's, which the question is about, else its PR's.
@@ -410,14 +467,15 @@ func taskOver(t registry.Task) bool {
 // at says a time in the words of a message.
 func at(t time.Time) string { return t.Local().Format("Jan 2 15:04 MST") }
 
-// closure is why a question takes no answer any more: the answer that stands, or a reason and its time. The answer is
-// for the one who clicked too late (late), never for the channel (ended).
+// closure is why a card takes no click any more: what was done and where, or else a reason; and when. The answer that
+// stands is for the one who clicked too late (late), never for the channel (ended).
 type closure struct {
-	answered bool
-	via      string // where the answer came from
-	answer   string
-	reason   string
-	at       time.Time
+	done   string // "Answered from Slack", "Went on in magnum"; "" when it ended another way
+	why    string // done's own reason, in the registry's words
+	answer string // in quotes
+	reason string
+	at     time.Time
+	still  bool // the task waits on you all the same, for something else or in other words
 }
 
 // closed says why the question at asked and idx of task t takes no answer any more; nil while it does, and for a
@@ -436,7 +494,7 @@ func closed(t registry.Task, qs []registry.Question, asked, idx int) *closure {
 		} else if q.FromPast() {
 			via = "from your past answers"
 		}
-		return &closure{answered: true, via: via, answer: waitact.Text(q.Answer, 300), at: q.Answered}
+		return &closure{done: "Answered " + via, answer: "“" + waitact.Text(q.Answer, 300) + "”", at: q.Answered}
 	case taskOver(t):
 		return &closure{reason: "The task is " + t.State, at: t.Updated}
 	case q.State != registry.QuestionOpen || t.QuestionRev != asked:
@@ -452,16 +510,23 @@ func closed(t registry.Task, qs []registry.Question, asked, idx int) *closure {
 
 // ended are the words of a message whose wait is over.
 func (c closure) ended() string {
-	if c.answered {
-		return fmt.Sprintf("Answered %s at %s.", c.via, at(c.at))
+	if c.done != "" {
+		return c.done + " at " + at(c.at) + after(c.why) + "."
 	}
 	return fmt.Sprintf("%s in magnum at %s. This is not asked any more.", c.reason, at(c.at))
 }
 
+func after(s string) string {
+	if s == "" {
+		return ""
+	}
+	return ": " + s
+}
+
 // late is the outcome of a click that came after the end.
 func (c closure) late() buttonwire.Result {
-	if c.answered {
-		return buttonwire.Result{State: buttonwire.StateUsed, Words: fmt.Sprintf("Already answered %s at %s: “%s”. This click changed nothing.", c.via, at(c.at), c.answer)}
+	if c.done != "" {
+		return buttonwire.Result{State: buttonwire.StateUsed, Words: "Already " + strings.ToLower(c.done[:1]) + c.done[1:] + " at " + at(c.at) + after(c.answer) + ". This click changed nothing."}
 	}
 	return buttonwire.Result{State: buttonwire.StateStale, Words: fmt.Sprintf("%s at %s, so this button does not fit any more. Nothing was done.", c.reason, at(c.at))}
 }

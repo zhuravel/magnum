@@ -49,9 +49,9 @@ func newButtonsCmd(c *Context) *cobra.Command {
 	cmd.Hidden = true
 	var uid int
 	var socket string
-	serve := newCommand("", "serve --peer-uid <uid> [--socket <path>]", "offer the factory's questions to magnum-slack and carry its clicks to the daemon",
-		"Read which questions of the factory wait on you, offer them to magnum-slack over a Unix socket, and carry each click to the "+
-			"factory daemon as an answer. It holds no Slack token, never migrates a registry, and refuses to start while [buttons] is off. "+
+	serve := newCommand("", "serve --peer-uid <uid> [--socket <path>]", "offer the factory's questions and go-ons to magnum-slack and carry its clicks to the daemon",
+		"Read which tasks of the factory wait on you, offer the answers to their questions, or their go-on, to magnum-slack over a "+
+			"Unix socket, and carry each click to the factory daemon as an answer or a retry. It holds no Slack token, never migrates a registry, and refuses to start while [buttons] is off. "+
 			"It runs on Linux only: the kernel must say who connects.\n\n"+
 			"--peer-uid is the user id magnum-slack runs as: every other connection is closed unread. --socket is the socket's path "+
 			"(default: "+buttonsSocket+" in $RUNTIME_DIRECTORY, which systemd sets for a unit with RuntimeDirectory=). Its mode is 0660.\n\n"+

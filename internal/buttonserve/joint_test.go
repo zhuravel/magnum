@@ -74,6 +74,14 @@ func token(t *testing.T, name, value string) slackbridge.Token {
 // newJoint has one task that asks jointQuestion, and both programs at work.
 func newJoint(t *testing.T) (*joint, int64) {
 	t.Helper()
+	q := ordinary(jointQuestion, "Seven days before", "One day before")
+	q.Recommended = 1
+	return newJointOf(t, func(r *rig) int64 { return r.asks("PR-12345", q) })
+}
+
+// newJointOf has the one task that makes, and both programs at work.
+func newJointOf(t *testing.T, makes func(*rig) int64) (*joint, int64) {
+	t.Helper()
 	r := newRig(t)
 	j := &joint{rig: r, slack: slacktest.New(t), serveLog: new(lockedLog), bridgeLog: new(lockedLog)}
 	r.cfg.Buttons = config.Buttons{Enabled: true, SlackTeam: slacktest.Team, SlackUser: slacktest.User}
@@ -87,9 +95,7 @@ func newJoint(t *testing.T) (*joint, int64) {
 			Ping: time.Minute, PongWait: time.Second, Click: 2 * time.Second, Ack: 2500 * time.Millisecond, GiveUp: time.Minute, Drain: 2 * time.Second, BackoffMin: 10 * time.Millisecond,
 			BackoffMax: 40 * time.Millisecond, Refused: 50 * time.Millisecond, API: 5 * time.Second},
 	}
-	q := ordinary(jointQuestion, "Seven days before", "One day before")
-	q.Recommended = 1
-	id := r.asks("PR-12345", q)
+	id := makes(r)
 	r.serve()
 	j.bridge()
 	t.Cleanup(func() {

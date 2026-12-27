@@ -1,5 +1,5 @@
-// Package waitact says what a button in Slack may do about a question of the factory: the question as a message
-// shows it, and the choices that get a button. It is pure: no registry handle, no clock, no file.
+// Package waitact says what a message in Slack shows of a wait on you and which choices get a button: a question of
+// the factory (Of), or a task that only needs to go on (GoOn). It is pure: no registry handle, no clock, no file.
 //
 // Only an ordinary question gets buttons (registry.QuestionOrdinary), and only its options whose effect is text
 // (registry.OptionText). Anything else, a kind or an effect this build does not know too, is shown without one, and
@@ -20,6 +20,15 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// Act is what the buttons of a wait do, the reminders aside. It is kept in serve's journal.
+type Act string
+
+// The acts. ActAnswer answers a question, and is the zero value: the journal's rows from before the others are answers.
+const (
+	ActAnswer Act = ""
+	ActGoOn   Act = "go_on" // lets a waiting task go on
 )
 
 // Reminder says when a wait is shown again.
@@ -56,15 +65,19 @@ func (r Reminder) Due(now time.Time) (time.Time, bool) {
 type Choice struct {
 	Group    buttonwire.Group
 	Label    string
-	Number   int // of the option, from 1 as Ask.Options lists them; 0 for the other groups
+	Number   int // of the option, from 1 as Ask.Options lists them; 0 for a choice that is none of them
 	Style    buttonwire.Style
 	Option   string
 	Reminder Reminder
 }
 
-// Ask is the question a task waits on, ready for a message. Its texts keep to buttonwire's limits.
+// Ask is what waits on you, ready for a message. Its texts keep to buttonwire's limits.
 type Ask struct {
-	Revision, Index int
+	Act Act `json:",omitempty"` // empty fields stay out of Sign
+	// Expect is what the act is bound to, as its request names it, in JSON; "" for an answer, whose binding is the
+	// question's three fields below.
+	Expect          string `json:",omitempty"`
+	Revision, Index int    // 0 for a wait without a question
 	TextHash        string // registry.QuestionTextHash
 	// Kind is the kind of wait in words, with the question's number when the revision asks several.
 	Kind              string
@@ -104,13 +117,30 @@ func Of(questions []registry.Question, rev int, asked map[int]bool) (Ask, bool) 
 	a.Options, answers = options(q, ordinary)
 	a.Context = context(q, ordinary, others, len(q.Options)-len(a.Options))
 	if ordinary {
-		a.Choices = append(slices.Clone(answers), Choice{Group: buttonwire.GroupOwnWords, Label: "Answer in my words"},
-			Choice{Group: buttonwire.GroupRemind, Label: "Remind me in 1 hour", Reminder: ReminderHour},
-			Choice{Group: buttonwire.GroupRemind, Label: "Remind me in 4 hours", Reminder: ReminderFour},
-			Choice{Group: buttonwire.GroupRemind, Label: "Remind me tomorrow at 10:00", Reminder: ReminderTomorrow})
+		a.Choices = withReminders(append(answers, Choice{Group: buttonwire.GroupOwnWords, Label: "Answer in my words"})...)
 	}
 	a.Sign = sign(a)
 	return a, true
+}
+
+// GoOn is the card of task t, which waits on you since since and may go on from wait w. factory.GoOnOffer alone says
+// that it may, and gives w. Its one button is in the group of the options with the number 0, for no option is listed:
+// every magnum-slack shows that as a plain button.
+func GoOn(t registry.Task, w registry.Wait, since time.Time) Ask {
+	expect, _ := json.Marshal(w) // two numbers and a string always encode
+	a := Ask{Act: ActGoOn, Expect: string(expect), Kind: "waits for your go-on", Question: Text(t.WaitsWhat, buttonwire.MaxQuestion), Asked: since,
+		Context: Text(fmt.Sprintf("It waits at the stage “%s”. “Go on” runs that stage again, under the same checks. It accepts nothing and skips nothing.",
+			strings.ReplaceAll(w.Stage, "_", " ")), buttonwire.MaxContext),
+		Choices: withReminders(Choice{Group: buttonwire.GroupOption, Label: "Go on", Style: buttonwire.StylePrimary})}
+	a.Sign = sign(a)
+	return a
+}
+
+func withReminders(choices ...Choice) []Choice {
+	return append(slices.Clone(choices),
+		Choice{Group: buttonwire.GroupRemind, Label: "Remind me in 1 hour", Reminder: ReminderHour},
+		Choice{Group: buttonwire.GroupRemind, Label: "Remind me in 4 hours", Reminder: ReminderFour},
+		Choice{Group: buttonwire.GroupRemind, Label: "Remind me tomorrow at 10:00", Reminder: ReminderTomorrow})
 }
 
 // options are q's options as the message lists them, in the order they were asked, and the choices of those that get
