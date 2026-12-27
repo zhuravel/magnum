@@ -256,7 +256,7 @@ func (e *Engine) clickHeld(ctx context.Context, repo store.Repo, pr store.PR) (s
 		return "the PR is pinned: unpin it in magnum first", nil
 	}
 	if e.mem.hold.on.Load() != nil { // also one that lets a round start: dispatch counts no forced round against it
-		return "the machine is short of memory, so magnum starts no review now: try again later", nil
+		return "the machine is short of memory, so magnum takes no review from Slack now: try again later", nil
 	}
 	return "", nil
 }

@@ -160,7 +160,7 @@ ENV_GO = r"""(?i)((?:\b|_)""" + KEYS_GO + r""")(\s*[=:]\s*)""" + QUOTED_VALUE_GO
 # The pass of joined names runs last, since a name with no value takes the first word of the next line for its value,
 # and that word must already be masked text when a command or a URL starts it.
 # A Slack webhook's URL goes whole.
-SLACK_HOOK_GO = r"(?i)(?:(?:https?:\\?/\\?/)?\bhooks\.slack(?:-gov)?\.com(?::\d+)?|([a-z0-9._%+@-]hooks\.slack(?:-gov)?\.com))\\?/(?:services|workflows|triggers)\\?/[a-z0-9_/\\%.~+=-]*"
+SLACK_HOOK_GO = r"(?i)(?:(?:https?:\\?/\\?/)?\bhooks\.slack(?:-gov)?\.com(?::\d+)?|([a-z0-9._%+@-]hooks\.slack(?:-gov)?\.com))\\?/(?:services|workflows|triggers)\\?/(?:[a-z0-9_/%.~+=-]|\\/)*"
 URL_PASS_GO = r'''(://[^\s/?#@:"']*:)[^\s/?#"']+@'''
 URL_USER_GO = r"(https?://)[A-Za-z0-9._~%+=-]+@"
 SPAN_CHAR_GO = r"(?:[^\n|;&\\]|&[^&\n]|\\[\s\S])"

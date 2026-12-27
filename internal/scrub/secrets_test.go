@@ -47,6 +47,10 @@ func TestASlackWebhookIsMaskedWhole(t *testing.T) {
 			t.Errorf("%s:\nText:    %q\nSecrets: %q\nwant:    %q", url, text, secrets, want)
 		}
 	}
+	// The backslash that continues a command's line is not of the URL: the pass of curl's -u needs it.
+	if s := Secrets("curl https://" + host + "/services/TMADEUP/BMADEUP/MADEUPword\\\n  --next -u alice:MADEUPpass"); strings.Contains(s, "MADEUPpass") {
+		t.Errorf("the password on the command's next line shows: %q", s)
+	}
 	if s := "see https://" + host + "/docs"; Secrets(s) != s {
 		t.Errorf("Secrets changed %q to %q", s, Secrets(s))
 	}

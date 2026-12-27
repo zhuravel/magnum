@@ -69,7 +69,7 @@ var (
 	// scrubSlackHook is a Slack webhook's URL (hooks.slack.com/services/…, /workflows/… and /triggers/…), masked whole:
 	// whoever has it may post, and the host pass would hide the host alone. A slash may be escaped, as JSON writes it.
 	// A host or an address that only ends in that name keeps it, for the host and email passes to mask as one.
-	scrubSlackHook = regexp.MustCompile(`(?i)(?:(?:https?:\\?/\\?/)?\bhooks\.slack(?:-gov)?\.com(?::\d+)?|([a-z0-9._%+@-]hooks\.slack(?:-gov)?\.com))\\?/(?:services|workflows|triggers)\\?/[a-z0-9_/\\%.~+=-]*`)
+	scrubSlackHook = regexp.MustCompile(`(?i)(?:(?:https?:\\?/\\?/)?\bhooks\.slack(?:-gov)?\.com(?::\d+)?|([a-z0-9._%+@-]hooks\.slack(?:-gov)?\.com))\\?/(?:services|workflows|triggers)\\?/(?:[a-z0-9_/%.~+=-]|\\/)*`)
 	// scrubURLPassword is the password in a URL's userinfo, scheme://user:password@host (R60). The scheme, the user
 	// before the colon and the host stay; the user may be empty (redis://:pw@host). The password runs to the last @
 	// before the first slash, question mark, number sign, white space or quote, so a password that holds an @ goes
