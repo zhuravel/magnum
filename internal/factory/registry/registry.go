@@ -30,7 +30,6 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -68,6 +67,9 @@ type Options struct {
 	// to refuse while a factory daemon runs on the older schema, and so does
 	// the daemon's builder, which writes its own pidfile only later.
 	BeforeMigrate func(from, to int) error
+	// MustExist opens only a file that is there: Open makes neither the
+	// directory nor the file, and a missing one is an fs.ErrNotExist.
+	MustExist bool
 }
 
 // Open creates the parent directory (0700), opens the database at path with
@@ -83,18 +85,12 @@ func Open(path string, opts Options) (*Registry, error) {
 	if strings.ContainsRune(path, '?') {
 		return nil, fmt.Errorf("factory registry: database path must not contain '?': %s", path)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("factory registry: create dir: %w", err)
-	}
-	// Create the file private from the start: SQLite gives the -wal and -shm
-	// files the main file's mode. An existing file is left alone (chmod below).
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	name, err := store.FileToOpen(path, opts.MustExist)
 	if err != nil {
-		return nil, fmt.Errorf("factory registry: create %s: %w", path, err)
+		return nil, fmt.Errorf("factory registry: %w", err)
 	}
-	f.Close()
 	// temp_store(MEMORY), as store.Open: sorts never spill to $TMPDIR.
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)" +
+	dsn := name + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)" +
 		"&_pragma=temp_store(MEMORY)&_txlock=immediate"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -21,13 +19,7 @@ import (
 
 // openMagnum opens magnum's registry, which it never creates and never migrates.
 func (s *Server) openMagnum(queryOnly bool) (*store.Store, error) {
-	if _, err := os.Stat(s.o.MagnumDB); err != nil { // store.OpenWith would make the file
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, errors.New("magnum's registry is not there")
-		}
-		return nil, err
-	}
-	return store.OpenWith(s.o.MagnumDB, store.Options{QueryOnly: queryOnly, BeforeMigrate: func(from, to int) error {
+	return store.OpenWith(s.o.MagnumDB, store.Options{QueryOnly: queryOnly, MustExist: true, BeforeMigrate: func(from, to int) error {
 		return fmt.Errorf("magnum's registry is at schema %d and this build reads %d", from, to)
 	}})
 }

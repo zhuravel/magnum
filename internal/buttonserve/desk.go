@@ -182,7 +182,7 @@ func (s *Server) enqueue(ctx context.Context, c click) error {
 	if err != nil {
 		return err
 	}
-	reg, err := registry.Open(s.o.FactoryDB, registry.Options{BeforeMigrate: func(from, to int) error {
+	reg, err := registry.Open(s.o.FactoryDB, registry.Options{MustExist: true, BeforeMigrate: func(from, to int) error {
 		return fmt.Errorf("the factory registry is at schema %d and this build reads %d", from, to)
 	}})
 	if err != nil {

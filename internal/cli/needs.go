@@ -56,7 +56,7 @@ func openMagnumQuery(l paths.Layout) *store.Store {
 	if !fsx.Exists(l.DB()) {
 		return nil
 	}
-	st, err := store.OpenWith(l.DB(), store.Options{QueryOnly: true, BeforeMigrate: func(from, to int) error {
+	st, err := store.OpenWith(l.DB(), store.Options{QueryOnly: true, MustExist: true, BeforeMigrate: func(from, to int) error {
 		return fmt.Errorf("magnum's registry is at schema %d and this build reads %d", from, to)
 	}})
 	if err != nil {

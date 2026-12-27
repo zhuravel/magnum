@@ -24914,6 +24914,9 @@ type Options struct {
 	// to refuse while a factory daemon runs on the older schema, and so does
 	// the daemon's builder, which writes its own pidfile only later.
 	BeforeMigrate func(from, to int) error
+	// MustExist opens only a file that is there: Open makes neither the
+	// directory nor the file, and a missing one is an fs.ErrNotExist.
+	MustExist bool
 }
     Options tune Open.
 
@@ -50272,6 +50275,14 @@ func DayKey(t time.Time) string
 func Deref[T any](p *T) T
     Deref returns *p, or the zero value when p is nil.
 
+func FileToOpen(path string, mustExist bool) (string, error)
+    FileToOpen makes the database file at path ready for SQLite and returns the
+    start of its DSN, up to where the pragmas go. The file and its directory
+    are made when they are missing, private from the start: SQLite gives the
+    -wal and -shm files the main file's mode. An existing file is left alone.
+    With mustExist nothing is made, here or by SQLite, which would else make a
+    file that went away in between: a missing one is an fs.ErrNotExist.
+
 func FindingOrigin(title string) string
     FindingOrigin is where the finding titled title comes from, by the judge's
     suffix: OriginFallout, OriginMissedEarlier or OriginNew. The fix loop's cap
@@ -51760,6 +51771,9 @@ type Options struct {
 	// connection: every write through the handle fails (a migration's too),
 	// so a reader of another program's registry never changes it.
 	QueryOnly bool
+	// MustExist opens only a file that is there: OpenWith makes neither the
+	// directory nor the file, and a missing one is an fs.ErrNotExist.
+	MustExist bool
 }
     Options tune OpenWith.
 

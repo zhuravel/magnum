@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -75,6 +76,9 @@ type Options struct {
 	// connection: every write through the handle fails (a migration's too),
 	// so a reader of another program's registry never changes it.
 	QueryOnly bool
+	// MustExist opens only a file that is there: OpenWith makes neither the
+	// directory nor the file, and a missing one is an fs.ErrNotExist.
+	MustExist bool
 }
 
 // OpenWith is Open with options.
@@ -85,21 +89,15 @@ func OpenWith(path string, opts Options) (*Store, error) {
 	if strings.ContainsRune(path, '?') {
 		return nil, fmt.Errorf("store: database path must not contain '?': %s", path)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("store: create dir: %w", err)
-	}
-	// Create the file private from the start: SQLite gives the -wal and -shm
-	// files the main file's mode. An existing file is left alone (chmod below).
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	name, err := FileToOpen(path, opts.MustExist)
 	if err != nil {
-		return nil, fmt.Errorf("store: create %s: %w", path, err)
+		return nil, fmt.Errorf("store: %w", err)
 	}
-	f.Close()
 	// temp_store(MEMORY): a sort or temp table that outgrows the page cache
 	// stays in RAM; the driver's default spills it to an etilqs_* file in
 	// $TMPDIR, which the board's 5 s refresh turned into about 50 GB of disk
 	// writes a day.
-	dsn := path + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)" +
+	dsn := name + "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)" +
 		"&_pragma=temp_store(MEMORY)&_txlock=immediate"
 	if opts.QueryOnly {
 		dsn += "&_pragma=query_only(1)"
@@ -133,6 +131,30 @@ func OpenWith(path string, opts Options) (*Store, error) {
 		}
 	}
 	return s, nil
+}
+
+// FileToOpen makes the database file at path ready for SQLite and returns the
+// start of its DSN, up to where the pragmas go. The file and its directory
+// are made when they are missing, private from the start: SQLite gives the
+// -wal and -shm files the main file's mode. An existing file is left alone.
+// With mustExist nothing is made, here or by SQLite, which would else make a
+// file that went away in between: a missing one is an fs.ErrNotExist.
+func FileToOpen(path string, mustExist bool) (string, error) {
+	if mustExist {
+		if _, err := os.Stat(path); err != nil {
+			return "", err
+		}
+		u := url.URL{Scheme: "file", OmitHost: true, Path: path, RawQuery: "mode=rw&"}
+		return u.String(), nil
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("create dir: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("create %s: %w", path, err)
+	}
+	return path + "?", f.Close()
 }
 
 // OpenDB is OpenWith for a database the caller opened: the in-memory
