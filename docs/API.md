@@ -4912,11 +4912,39 @@ loop, a machine stop, an approval posted as you), and each daemon's heartbeat,
 into one directory a watcher of the server reads and posts from. magnum never
 holds the watcher's webhook and never posts: it only writes these files. A
 record carries no free text (no pane line, PR title, error string or repository
-name): enums, a tool's name, numbers in fixed ranges and times. Its one read
+name): enums, a tool's name, numbers in fixed ranges and times. One file
+beside the records does hold text, needs-<daemon>.json (needs.go, PutNeeds):
+what waits on you, with titles and questions, so that a page can say which task
+asks what. Its text comes from tickets, PRs and agents, so it is untrusted,
+plain and unescaped: each reader escapes it for where it shows it, and a watcher
+that does not read it loses nothing of the records. The package's one read
 (Unresumed) is a daemon's own pauses that no resume followed, for the factory,
 whose pauses a restart drops. It imports the standard library and fsx alone.
 
 CONSTANTS
+
+const (
+	MaxNeedsBytes = 16 << 10 // the file
+	MaxNeeds      = 5        // its items; count says how many wait in all
+	MaxOptions    = 6        // an item's options
+
+)
+    The bounds of needs-<daemon>.json. Lengths are in characters (runes);
+    a longer text is cut on a word and ends in "…".
+
+const (
+	NeedTask    = "task"
+	NeedPR      = "pr"
+	NeedFactory = "factory"
+	NeedPause   = "pause"
+)
+    The kinds of a Need, needyou's.
+
+const (
+	ScreenFactory = "factory" // `magnum factory`, the factory screen
+	ScreenBoard   = "tui"     // `magnum tui`, the PR board
+)
+    The screens OpenCommand opens.
 
 const (
 	KeepFor = 7 * 24 * time.Hour
@@ -4954,6 +4982,26 @@ func Check(data []byte) error
 func CheckHeartbeat(data []byte) error
     CheckHeartbeat validates a heartbeat file's bytes: exactly v, at, daemon and
     tick, a whole number.
+
+func CheckNeeds(data []byte) error
+    CheckNeeds validates needs-<daemon>.json's bytes as a reader must:
+    at most MaxNeedsBytes, exactly the contract's fields, each of its type,
+    within its length and with no character that hides (cleanText), the command
+    one of OpenCommand's, the link https. It is the golden fixtures' test.
+
+func Clean(s string) string
+    Clean is s on one line, its invisible characters gone (a tab or a line's end
+    is a space). A producer scrubs a text's secrets after it.
+
+func NeedsName(d Daemon) string
+    NeedsName is the name of daemon d's file of what waits on you.
+
+func OpenCommand(screen, key string) string
+    OpenCommand is the command line that opens the wait of key in the terminal
+    it is typed in, a plain SSH login's too: the screen on that wait's card or
+    row (`magnum factory --goto 13`), quoted for a shell. It is not `magnum
+    goto`, which shows a screen in the pane server's own window. A key a shell
+    line cannot safely carry opens the screen alone.
 
 func ToolOf(name string) string
     ToolOf is name as a record's tool, lowercased ("MySQL" is "mysql"), or ""
@@ -5017,6 +5065,49 @@ const (
 func Kinds() []Kind
     Kinds are the kinds of contract v1, in its order.
 
+type Need struct {
+	// KeyID is the wait's stable key: the "key" of its item in `magnum
+	// needs --json` ("13", "example/shop#7"), printable ASCII and never cut:
+	// an item whose key is not is left out. A new question of the same task
+	// keeps it: QuestionID and QuestionRevision tell those apart.
+	KeyID string
+	Kind  string // NeedTask, NeedPR, NeedFactory or NeedPause
+	Wait  string // its short wait: "questions", "your call"
+	Key   string // the name you know it by: "PR-12345", "example/shop#7"
+	Title string
+	Task  int64  // the factory task's id
+	Repo  string // owner/name
+	PR    int
+	Since time.Time // when the wait began
+
+	// Question is the first question that waits for your answer, Questions
+	// how many do. QuestionID is the factory's id of a task's question, or
+	// the id of the review comment a fixer's call is about;
+	// QuestionRevision the revision its card binds an answer to: of the
+	// task's questions, or of the PR's head and the choices of its calls.
+	Question         string
+	QuestionID       int64
+	QuestionRevision int
+	Questions        int
+	Options          []string // the question's answers, short labels
+	Recommended      *int     // the recommended option's index in Options, nil for none
+
+	URL     string // the ticket's or the PR's page
+	Command string // opens this item in the terminal it is typed in (OpenCommand)
+}
+    Need is one thing that waits on you. Its zero fields are left out of the
+    file, but for the four every item has: KeyID, Kind, Key and Command.
+
+type Needs struct {
+	At    time.Time
+	Count int
+	Items []Need
+}
+    Needs is the content of needs-<daemon>.json: how many things wait on you
+    (Count, the number the count record carries) and the first MaxNeeds of them
+    in the daemon's own order (mostly the oldest wait first), as they were at At
+    (written_at).
+
 type Reason string
     Reason is why a kind paused or a cap was crossed.
 
@@ -5055,6 +5146,9 @@ type Record struct {
 type Spool struct {
 	Dir    string
 	Daemon Daemon
+	// ReplaceNeeds writes the file of PutNeeds in the place of its rename
+	// in Dir, for a test of a disk that fails or hangs; nil in a daemon.
+	ReplaceNeeds func(data []byte) error
 
 	// Has unexported fields.
 }
@@ -5069,8 +5163,23 @@ func (s *Spool) Beat(at time.Time, tick uint64) error
     Beat replaces heartbeat-<daemon>.json with the tick that just ended:
     its number and at, when it ended.
 
+func (s *Spool) FlushNeeds(limit time.Duration)
+    FlushNeeds waits at most limit for the writes PutNeeds began or holds,
+    so that a daemon that stops leaves its last state in the file, and a disk
+    that hangs does not hold the stop.
+
 func (s *Spool) On() bool
     On reports whether s writes.
+
+func (s *Spool) PutNeeds(log *slog.Logger, record time.Time, build func() Needs)
+    PutNeeds has needs-<daemon>.json hold what build gives, and returns at once:
+    a goroutine of its own runs build, with whatever it reads, and writes the
+    file, one at a time, so a disk that hangs on either never holds the daemon's
+    tick. While one runs, only the newest state waits for it. The daemon calls
+    it each tick: a state the file holds already, its time aside, is not
+    written again unless record, when the daemon wrote its newest count record,
+    moved since; and a write that failed is tried again by the next call,
+    warned once while it keeps failing (Failing).
 
 func (s *Spool) Unresumed() ([]Record, error)
     Unresumed is the newest kind_paused record of each tool that s's daemon
@@ -5081,6 +5190,10 @@ func (s *Spool) Unresumed() ([]Record, error)
     and kind_resumed files, each a regular file of at most MaxRecordBytes
     (fsx.ReadRegularIn: a FIFO is never waited on). A file the contract refuses
     is skipped. An unset spool, or no directory, has none.
+
+func (s *Spool) WaitNeeds()
+    WaitNeeds waits until no write of needs-<daemon>.json runs or waits, for the
+    tests: a daemon waits for its bound alone (FlushNeeds).
 
 func (s *Spool) Write(r Record) error
     Write checks r against the contract and writes it as
@@ -15309,14 +15422,15 @@ type Deps struct {
 	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
 	// FromApp sets off a dry run; nil = off.
 	Alerts *alertspool.Spool
-	// ReviewNeeds counts the items of `magnum needs` that come from the
-	// review daemon: the CLI's own read of that list (the registries and
+	// ReviewNeeds are the items of `magnum needs` that come from the
+	// review daemon, their number and the first of them for the spool's
+	// needs-review.json (its time is the engine's): the CLI's own read of that list (the registries and
 	// local files only), which the daemon's wiring sets, since the engine
 	// imports neither the CLI nor the screens; an error when magnum's
 	// registry or your own PRs were not read. Read once a tick, only while the spool is on and
-	// within reviewNeedsTimeout, for the review_needs_you record
+	// within reviewNeedsTimeout, for the review_needs_you record and the file
 	// (review_needs.go). nil = no record.
-	ReviewNeeds func(ctx context.Context) (n int, err error)
+	ReviewNeeds func(ctx context.Context) (alertspool.Needs, error)
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -20226,6 +20340,13 @@ func Blocks(r evalrun.LocalResult) (blocks, unavailable bool, why string)
     result says (Review Focus 1). why says which, in plain words that carry no
     finding's text ("" when nothing blocks).
 
+func CallNeed(card *tui.QuestionCard, n *alertspool.Need)
+    CallNeed gives n the first call of card, a PR's call card (nil: none),
+    as the card asks it: the question of the fixer's details, else the fixer's
+    own words, its options, and the revision an answer binds to. The card's
+    items that are no call (CardQuestion.Item) take no answer, so they are no
+    question here.
+
 func CheckEnd(fact string, dir string, since time.Time, roles ...string) (ok bool, why string)
     CheckEnd reports whether end fact fact holds in task directory dir for a
     stage that started at since; why names the file at fault and what is wrong
@@ -20656,6 +20777,10 @@ func ScreenData(ctx context.Context, reg *registry.Registry, agents *store.Store
     nil (no agent ran yet): the tasks then have no agents. reg may be nil (the
     factory has no registry yet: no task was ever started): home then has no
     task, news or alert, and lists your PRs alone.
+
+func ScrubNeed(n *alertspool.Need)
+    ScrubNeed scrubs n's texts of secrets, cleaned first: a character that shows
+    nothing would split a secret the scrub looks for.
 
 func SkillCopyDir(l paths.Layout) string
     SkillCopyDir is where the factory daemon copies its fixer's skill at its
@@ -39805,6 +39930,9 @@ func DaemonKey(daemon string) string
     DaemonKey is the key of an alert about a daemon that stopped or stands
     still: "daemon:review".
 
+func Kinds() []string
+    Kinds are the kinds of an Item, KindPause (mustact.go) among them.
+
 func PRKey(repo string, number int) string
     PRKey is PR repo#number as Item.PRKey says it.
 
@@ -39838,6 +39966,10 @@ func Sort(items []Item)
     Sort orders items: the pauses only you can end first, then the PRs in
     needs_attention, then the rest (rank), each oldest wait first, one of no
     known start last, ties by key, as the factory's needs.json is.
+
+func Title(title string, keys ...string) string
+    Title is title on one line without the tracker keys it starts with, as Topic
+    takes them off, and never cut.
 
 func Topic(title string, keys ...string) string
     Topic is what a PR's title or a ticket's summary is about, short enough to

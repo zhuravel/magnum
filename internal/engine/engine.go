@@ -512,14 +512,15 @@ type Deps struct {
 	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
 	// FromApp sets off a dry run; nil = off.
 	Alerts *alertspool.Spool
-	// ReviewNeeds counts the items of `magnum needs` that come from the
-	// review daemon: the CLI's own read of that list (the registries and
+	// ReviewNeeds are the items of `magnum needs` that come from the
+	// review daemon, their number and the first of them for the spool's
+	// needs-review.json (its time is the engine's): the CLI's own read of that list (the registries and
 	// local files only), which the daemon's wiring sets, since the engine
 	// imports neither the CLI nor the screens; an error when magnum's
 	// registry or your own PRs were not read. Read once a tick, only while the spool is on and
-	// within reviewNeedsTimeout, for the review_needs_you record
+	// within reviewNeedsTimeout, for the review_needs_you record and the file
 	// (review_needs.go). nil = no record.
-	ReviewNeeds func(ctx context.Context) (n int, err error)
+	ReviewNeeds func(ctx context.Context) (alertspool.Needs, error)
 	// CodexHome is the Codex home a session of a role reads
 	// (agents.Manager.CodexHome, which FromApp sets); nil = herdr's Codex
 	// session hook is not watched (codex_session_hook.go).
@@ -995,12 +996,14 @@ type Engine struct {
 	alertMu sync.Mutex
 	lowDisk map[string]bool
 	// needsSpooled is the count of the last review_needs_you record this
-	// engine wrote (spoolNeeds, review_needs.go), nil before the first;
+	// engine wrote (spoolNeeds, review_needs.go), nil before the first, and
+	// needsSpooledAt that record's time;
 	// needsReading is set while a read of the count runs, which can outlive
 	// its tick past its timeout. needsRead and needsWrite are the warnings
 	// of the count's read and write, beatFailing the heartbeat's
 	// (spoolBeat, alerts.go): once while they keep failing.
 	needsSpooled                       *int
+	needsSpooledAt                     time.Time
 	needsReading                       atomic.Bool
 	needsRead, needsWrite, beatFailing alertspool.Failing
 
@@ -1718,6 +1721,7 @@ const shutdownWait = 30 * time.Second
 // A GitHub write as the operator a round's goroutine started finishes within
 // that wait (shutdownWait): its grace (writeContext) is no longer than it.
 func (e *Engine) shutdown() {
+	defer e.d.Alerts.FlushNeeds(needsFlush) // review_needs.go: the last state of what waits on you
 	e.mu.Lock()
 	for _, h := range e.rounds {
 		h.cancel()

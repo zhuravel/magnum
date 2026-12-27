@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -23,6 +25,7 @@ import (
 type needsCounter struct {
 	mu    sync.Mutex
 	n     int
+	items []alertspool.Need
 	err   error
 	calls int
 }
@@ -39,11 +42,11 @@ func (c *needsCounter) asked() int {
 	return c.calls
 }
 
-func (c *needsCounter) count(context.Context) (int, error) {
+func (c *needsCounter) count(context.Context) (alertspool.Needs, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.calls++
-	return c.n, c.err
+	return alertspool.Needs{Count: c.n, Items: c.items}, c.err
 }
 
 func withNeeds(c *needsCounter) func(*harness) {
@@ -182,11 +185,11 @@ func TestASlowReadOfTheCountTimesOutAndWritesNothing(t *testing.T) {
 	reviewNeedsTimeout = 50 * time.Millisecond
 	release := make(chan struct{})
 	var calls atomic.Int32
-	slow := func(ctx context.Context) (int, error) {
+	slow := func(ctx context.Context) (alertspool.Needs, error) {
 		if calls.Add(1) == 1 {
 			<-release // the first read ignores its context
 		}
-		return 3, nil
+		return alertspool.Needs{Count: 3}, nil
 	}
 	logs := &syncBuffer{}
 	h, dir := newSpoolHarness(t, func(h *harness) {
@@ -294,12 +297,12 @@ func TestAReadOfTheCountThatPanicsWritesNothingAndTheDaemonGoesOn(t *testing.T) 
 	var calls atomic.Int32
 	panics := atomic.Bool{}
 	panics.Store(true)
-	read := func(context.Context) (int, error) {
+	read := func(context.Context) (alertspool.Needs, error) {
 		calls.Add(1)
 		if panics.Load() {
 			panic("runtime error: index out of range [3] with length 0")
 		}
-		return 2, nil
+		return alertspool.Needs{Count: 2}, nil
 	}
 	h, dir := newSpoolHarness(t, func(h *harness) {
 		h.d.ReviewNeeds = read
@@ -336,9 +339,9 @@ func TestAReadThatEndsAtItsDeadlineIsWarnedOnce(t *testing.T) {
 	reviewNeedsTimeout = 20 * time.Millisecond
 	logs := &syncBuffer{}
 	h, dir := newSpoolHarness(t, func(h *harness) {
-		h.d.ReviewNeeds = func(ctx context.Context) (int, error) {
+		h.d.ReviewNeeds = func(ctx context.Context) (alertspool.Needs, error) {
 			<-ctx.Done()
-			return 0, ctx.Err()
+			return alertspool.Needs{}, ctx.Err()
 		}
 		h.d.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	})
@@ -354,5 +357,92 @@ func TestAReadThatEndsAtItsDeadlineIsWarnedOnce(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), "what waits on you not read"); n != 1 {
 		t.Fatalf("%d warnings of a read that keeps running out of time, want 1:\n%s", n, logs.String())
+	}
+}
+
+// reviewNeedsFile is the spool's needs-review.json in dir once its writes
+// ended, held to the contract.
+func (h *harness) reviewNeedsFile(dir string) []byte {
+	h.t.Helper()
+	h.d.Alerts.WaitNeeds()
+	b, err := os.ReadFile(filepath.Join(dir, alertspool.NeedsName(alertspool.Review)))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err := alertspool.CheckNeeds(b); err != nil {
+		h.t.Fatalf("%v:\n%s", err, b)
+	}
+	return b
+}
+
+// Beside the count record stands what those waits are, and it follows them
+// while their number holds: one PR's wait ends and another's begins.
+func TestTheFileOfWhatWaitsOnYouFollowsTheWaitsWhileTheirCountHolds(t *testing.T) {
+	need := func(key string) []alertspool.Need {
+		return []alertspool.Need{{KeyID: key, Kind: alertspool.NeedPR, Key: key, Command: alertspool.OpenCommand(alertspool.ScreenBoard, key)}}
+	}
+	c := &needsCounter{n: 1, items: need("example/shop#7")}
+	h, dir := newSpoolHarness(t, withNeeds(c))
+	h.tick()
+	if b := h.reviewNeedsFile(dir); !bytes.Contains(b, []byte(`"key_id":"example/shop#7"`)) {
+		t.Fatalf("the file: %s", b)
+	}
+	c.mu.Lock()
+	c.items = need("example/shop#8")
+	c.mu.Unlock()
+	h.tick()
+	if b := h.reviewNeedsFile(dir); !bytes.Contains(b, []byte(`"key_id":"example/shop#8"`)) || bytes.Contains(b, []byte("shop#7")) {
+		t.Fatalf("the file after the wait changed: %s", b)
+	}
+	if got := needsCounts(t, dir); !slices.Equal(got, []int{1}) {
+		t.Fatalf("counts %v, want one record: the number did not change", got)
+	}
+}
+
+// A disk that hangs on that file never holds the engine's loop: the ticks
+// end and the count records and heartbeats go on.
+func TestAHungWriteOfTheFileOfWhatWaitsOnYouHoldsNoTick(t *testing.T) {
+	c := &needsCounter{n: 1}
+	h, dir := newSpoolHarness(t, withNeeds(c))
+	release, started := make(chan struct{}), make(chan string, 9)
+	open := sync.OnceFunc(func() { close(release) })
+	h.d.Alerts.ReplaceNeeds = func(data []byte) error { started <- string(data); <-release; return nil }
+	t.Cleanup(open)
+	h.tick()
+	<-started
+	for n := 2; n <= 4; n++ {
+		c.set(n, nil)
+		h.tick()
+	}
+	if got := needsCounts(t, dir); !slices.Equal(got, []int{1, 2, 3, 4}) || len(started) != 0 {
+		t.Fatalf("counts %v and %d writers beside the hung one; want 1 to 4 and none", got, len(started))
+	}
+	open()
+	h.d.Alerts.WaitNeeds()
+	if last := <-started; !strings.Contains(last, `"count":4`) || len(started) != 0 {
+		t.Fatalf("after the disk came back: %s, want the newest state alone", last)
+	}
+}
+
+// A stop leaves the last state in needs-review.json, though its write still
+// waits for the disk when the stop begins.
+func TestAStopWritesTheLastStateOfTheReviewDaemonsNeeds(t *testing.T) {
+	h, _ := newSpoolHarness(t, withNeeds(&needsCounter{n: 1}))
+	release, started := make(chan struct{}), make(chan string, 9)
+	h.d.Alerts.ReplaceNeeds = func(data []byte) error { started <- string(data); <-release; return nil }
+	ctx, cancel := context.WithCancel(t.Context())
+	done := h.goRun(ctx, Options{})
+	<-started
+	cancel()
+	h.d.Alerts.PutNeeds(h.e.log, h.clock.Now(), func() alertspool.Needs { return alertspool.Needs{At: h.clock.Now(), Count: 7} })
+	close(release)
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(started) == 0 {
+		t.Fatal("the stop did not wait for the last write")
+	}
+	if last := <-started; !strings.Contains(last, `"count":7`) {
+		t.Fatalf("the last write %s", last)
 	}
 }

@@ -22,6 +22,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
@@ -260,6 +261,7 @@ func gatherNeedsRows(ctx context.Context, c *Context, st *store.Store) (needyou.
 type needsRead struct {
 	list    needyou.List
 	rows    []tui.PRBoardRow
+	calls   map[string]*tui.QuestionCard // your own PRs' call cards, by needyou.PRKey
 	ownRead bool
 }
 
@@ -272,7 +274,11 @@ func gatherNeedsRead(ctx context.Context, c *Context, st *store.Store) needsRead
 	defer review.close()
 	waits := review.waits(ctx, inspNow())
 	hitems, hok, own := home.read(ctx, pid)
-	return needsRead{list: needsOf(fitems, fok, hitems, hok, waits, inspNow()), rows: waits.rows, ownRead: own}
+	r := needsRead{list: needsOf(fitems, fok, hitems, hok, waits, inspNow()), rows: waits.rows, ownRead: own}
+	if calls := home.src.homeCalls.Load(); calls != nil {
+		r.calls = *calls
+	}
+	return r
 }
 
 // errReviewUnread is reviewNeedsCount's error when the list could not read
@@ -292,20 +298,30 @@ var errOwnUnread = errors.New("your own PRs were not read")
 // failed, and when ctx ended before the read did. A factory registry this
 // build does not read leaves your own PRs read, so the count stands.
 func reviewNeedsCount(ctx context.Context, c *Context, st *store.Store) (int, error) {
+	n, err := reviewNeeds(ctx, c, st)
+	return n.Count, err
+}
+
+// reviewNeeds is reviewNeedsCount's read with the first of its items as
+// the alert spool's needs-review.json has them (needs_file.go).
+func reviewNeeds(ctx context.Context, c *Context, st *store.Store) (alertspool.Needs, error) {
 	r := gatherNeedsRead(ctx, c, st)
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return alertspool.Needs{}, err
 	}
 	if !r.list.Review {
-		return 0, errReviewUnread
+		return alertspool.Needs{}, errReviewUnread
 	}
 	if !r.ownRead {
-		return 0, errOwnUnread
+		return alertspool.Needs{}, errOwnUnread
 	}
-	n := 0
+	var n alertspool.Needs
 	for _, it := range r.list.Items {
-		if it.Daemon == needyou.DaemonReview {
-			n++
+		if it.Daemon != needyou.DaemonReview {
+			continue
+		}
+		if n.Count++; len(n.Items) < alertspool.MaxNeeds {
+			n.Items = append(n.Items, reviewNeed(c.Config, it, r.rows, r.calls))
 		}
 	}
 	return n, nil
@@ -323,7 +339,7 @@ func daemonNeeds(c *Context, a *app.App) func(*engine.Deps) {
 			return
 		}
 		st := a.Store
-		d.ReviewNeeds = func(ctx context.Context) (int, error) { return reviewNeedsCount(ctx, c, st) }
+		d.ReviewNeeds = func(ctx context.Context) (alertspool.Needs, error) { return reviewNeeds(ctx, c, st) }
 	}
 }
 
@@ -606,6 +622,7 @@ func (s *factoryScreenSource) homeNeeds(ctx context.Context, pid int, reg *regis
 		}
 		d, err := factory.ScreenData(ctx, reg, agents, s.now(), time.Time{}, factory.ScreenOptions{Config: s.c.Config, Layout: s.c.Layout,
 			DaemonDown: pid == 0, DaemonPID: pid, Magnum: magnum})
+		s.homeCalls.Store(ownCalls(d))
 		return tui.HomeNeeds(d.Rows), own == nil || !own.failed, err
 	}
 	items, ok, err := read(reg)

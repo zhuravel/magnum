@@ -5,7 +5,8 @@ package factory
 // disk, a service), a stall of the loop and its recovery, and each change of
 // the number of what waits on you write one record; each tick ends by
 // replacing the factory's heartbeat. The runtime writes its kinds' pauses
-// (runtime/health.go). Records carry no free text, and the factory has no
+// (runtime/health.go). Records carry no free text (what waits on you, in
+// words, goes into a file of its own: needs_file.go), and the factory has no
 // dry run. A spool that is off (the default) writes nothing.
 
 import (
@@ -63,12 +64,13 @@ func (e *Engine) spoolNeeds(n int) {
 	if !e.d.Alerts.On() || (e.needsSpooled != nil && *e.needsSpooled == n) {
 		return
 	}
-	err := e.d.Alerts.WriteLogged(e.log, alertspool.Record{At: e.now(), Kind: alertspool.FactoryNeedsYou, Count: new(min(n, 10000))})
+	at := e.now()
+	err := e.d.Alerts.WriteLogged(e.log, alertspool.Record{At: at, Kind: alertspool.FactoryNeedsYou, Count: new(min(n, 10000))})
 	if e.needsFailing.Log(e.log, err, "alert spool: factory_needs_you not written; tried again on the next tick",
 		"alert spool: factory_needs_you written again") {
 		return
 	}
-	e.needsSpooled = new(n)
+	e.needsSpooled, e.needsSpooledAt = new(n), at
 }
 
 // spoolBeat replaces the factory's heartbeat with the tick that ended; a

@@ -31,6 +31,9 @@ const (
 	KindFactory = "factory"
 )
 
+// Kinds are the kinds of an Item, KindPause (mustact.go) among them.
+func Kinds() []string { return []string{KindTask, KindPR, KindFactory, KindPause} }
+
 // The daemons an item comes from (Item.Daemon).
 const (
 	DaemonFactory = "factory"
@@ -117,14 +120,7 @@ var leadKeyRe = regexp.MustCompile(`^(?:\[[A-Z][A-Z0-9]*-\d+\]\s*:?|[A-Z][A-Z0-9
 // before a colon, a dash or a space; cut on a word boundary to TopicRunes
 // runes with an ellipsis; "" for a title that says nothing more.
 func Topic(title string, keys ...string) string {
-	t := strings.Join(strings.Fields(title), " ")
-	for {
-		rest := stripLead(t, keys)
-		if rest == t {
-			break
-		}
-		t = rest
-	}
+	t := Title(title, keys...)
 	r := []rune(t)
 	if len(r) <= TopicRunes {
 		return t
@@ -134,6 +130,19 @@ func Topic(title string, keys ...string) string {
 		cut = cut[:i]
 	}
 	return strings.TrimRight(string(cut), " ,;:.-") + "…"
+}
+
+// Title is title on one line without the tracker keys it starts with, as
+// Topic takes them off, and never cut.
+func Title(title string, keys ...string) string {
+	t := strings.Join(strings.Fields(title), " ")
+	for {
+		rest := stripLead(t, keys)
+		if rest == t {
+			return t
+		}
+		t = rest
+	}
 }
 
 // lastSpace is the rune index of r's last space, -1 for none.

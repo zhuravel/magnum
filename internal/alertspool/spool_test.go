@@ -306,6 +306,41 @@ func TestCheckRefusesWhatTheWatcherDrops(t *testing.T) {
 	}
 }
 
+// The newest count of each daemon says what waits now: neither its age nor
+// the records after it remove it.
+func TestPruningKeepsEachDaemonsNewestCount(t *testing.T) {
+	s, dir := testSpool(t)
+	now := at.AddDate(0, 0, 30)
+	for i, k := range []Kind{ReviewNeedsYou, ReviewNeedsYou, FactoryNeedsYou, FactoryNeedsYou} {
+		s.Daemon = Review
+		if k == FactoryNeedsYou {
+			s.Daemon = Factory
+		}
+		if err := s.Write(Record{At: at.Add(time.Duration(i) * time.Second), Kind: k, Count: new(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 1005 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d-review-kind_held.json", now.Add(-time.Hour).UnixNano()+int64(i))), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Write(Record{At: now, Kind: PanesUp}); err != nil {
+		t.Fatal(err)
+	}
+	var counts []string
+	for _, name := range records(t, dir) {
+		if strings.HasSuffix(name, "_needs_you.json") {
+			counts = append(counts, name)
+		}
+	}
+	want := []string{fmt.Sprintf("%d-review-review_needs_you.json", at.Add(time.Second).UnixNano()),
+		fmt.Sprintf("%d-factory-factory_needs_you.json", at.Add(3*time.Second).UnixNano())}
+	if !slices.Equal(counts, want) {
+		t.Fatalf("%q, want %q", counts, want)
+	}
+}
+
 // Every golden fixture of testdata/v1 passes the validator, and the
 // writer's output for its record equals it byte for byte: the infra's
 // watcher tests copy these files as the contract test.
@@ -326,6 +361,9 @@ func TestTheGoldenFixturesAreTheWritersOutput(t *testing.T) {
 			if err := CheckHeartbeat(want); err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
+			continue
+		}
+		if strings.HasPrefix(name, "needs-") { // needs_test.go
 			continue
 		}
 		if err := Check(want); err != nil {

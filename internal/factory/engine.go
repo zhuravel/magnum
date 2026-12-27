@@ -684,10 +684,11 @@ type Engine struct {
 	// needs.json (saveNeeds), its time left out; nil before the first write.
 	needsSaved []byte
 	// needsSpooled is the number of what waits on you the alert spool last
-	// got (spoolNeeds), nil before the first; needsFailing and beatFailing
-	// are the warnings of its write and of the heartbeat's (spoolBeat):
-	// once while they keep failing.
+	// got (spoolNeeds), nil before the first, needsSpooledAt that record's
+	// time; needsFailing and beatFailing are the warnings of its write and of
+	// the heartbeat's (spoolBeat): once while they keep failing.
 	needsSpooled              *int
+	needsSpooledAt            time.Time
 	needsFailing, beatFailing alertspool.Failing
 	// pruned is when the screen's own requests were last pruned
 	// (pruneScreenRequests), savesPruned the checkouts' saves (pruneSaves),
@@ -1361,6 +1362,7 @@ func (e *Engine) RunLocked(ctx context.Context) error {
 	// must not go on in a copy after it exits. The staging client closes
 	// after it, once no Refresh runs.
 	defer e.closeStaging()
+	defer e.d.Alerts.FlushNeeds(needsFlush) // needs_file.go: the last state of what waits on you
 	defer e.stopBackground()
 	// A QA run's server and browser stop with the daemon, a drain's or a
 	// signal's, on a context of their own (it runs before stopBackground).

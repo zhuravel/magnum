@@ -40,6 +40,7 @@ package factory
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,6 +59,7 @@ import (
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/scrub"
+	"github.com/zhuravel/magnum/internal/services"
 )
 
 // The kinds of what waits on you (NeedItem.Kind), needyou's.
@@ -253,17 +255,48 @@ func (e *Engine) alertNeedKey(ev registry.Event) string {
 
 // blockerKeys are the keys of the factory's blockers as what waits on you
 // (NeedItem.Key), by their holds' keys: "factory:" and the hold's key
-// scrubbed, as its words are (a service's hold names its host), and a
-// second that scrubs the same gets " (2)".
+// scrubbed, as its words are, and a second that scrubs the same gets " (2)".
+// A service's names its kind alone (serviceKeyNames).
 func (e *Engine) blockerKeys() map[string]string {
 	out := make(map[string]string, len(e.blockers))
 	taken := map[string]int{}
+	names := e.serviceKeyNames()
 	for _, k := range slices.Sorted(maps.Keys(e.blockers)) {
-		key := NeedFactory + ":" + scrub.Text(k)
+		key := NeedFactory + ":" + scrub.Text(cmp.Or(names[k], k))
 		if taken[key]++; taken[key] > 1 {
 			key += fmt.Sprintf(" (%d)", taken[key])
 		}
 		out[k] = key
+	}
+	return out
+}
+
+// serviceKeyNames are the names of the services' holds in blockerKeys, by
+// their holds' keys: the kind alone ("infra@mysql"), since an address may be
+// a socket's path. Several of one kind get their place among those the
+// config names ("infra@postgres (2)"), whichever of them are down, so a key
+// never moves to another service.
+func (e *Engine) serviceKeyNames() map[string]string {
+	out := map[string]string{}
+	for k := range e.blockers { // one no repository needs any more has no place
+		if s, ok := strings.CutPrefix(k, HoldInfra+"@"); ok {
+			kind, _, _ := strings.Cut(s, " ")
+			out[k] = HoldInfra + "@" + strings.ToLower(kind)
+		}
+	}
+	if e.d.Services == nil {
+		return out
+	}
+	byKind := map[string][]string{}
+	for _, n := range services.FactoryNeeds(e.cfg, e.d.Services.MySQL()) {
+		byKind[n.Service.Kind] = append(byKind[n.Service.Kind], serviceHoldKey(n.Service))
+	}
+	for kind, keys := range byKind {
+		for i, k := range keys {
+			if out[k] = HoldInfra + "@" + strings.ToLower(kind); len(keys) > 1 {
+				out[k] += fmt.Sprintf(" (%d)", i+1)
+			}
+		}
 	}
 	return out
 }
@@ -381,7 +414,7 @@ func (e *Engine) saveNeeds(ctx context.Context) {
 		return
 	}
 	items := e.needsOf(ctx, tasks, e.standingAlerts(ctx, tasks))
-	e.spoolNeeds(len(items)) // alerts_spool.go
+	e.spoolWaits(ctx, tasks, items) // needs_file.go
 	pid := os.Getpid()
 	same, err := json.Marshal(NeedsRecord{PID: pid, Items: items})
 	if err != nil || (e.needsSaved != nil && bytes.Equal(same, e.needsSaved)) {

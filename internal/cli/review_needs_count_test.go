@@ -55,7 +55,8 @@ func daemonCount(t *testing.T, f *inspFixture) (int, error) {
 	if d.ReviewNeeds == nil {
 		t.Fatal("the daemon's wiring gives its engine no count of what waits on you")
 	}
-	return d.ReviewNeeds(context.Background())
+	n, err := d.ReviewNeeds(context.Background())
+	return n.Count, err
 }
 
 // The review daemon's review_needs_you count is the review daemon's part of
@@ -151,16 +152,16 @@ func TestTheCountFailsWhenTheRegistryIsNotReadOrItsTimeRanOut(t *testing.T) {
 	var d engine.Deps
 	daemonNeeds(c, &app.App{Config: c.Config, Layout: c.Layout})(&d)
 	if n, err := d.ReviewNeeds(context.Background()); !errors.Is(err, errReviewUnread) {
-		t.Fatalf("without a registry: %d, %v; want errReviewUnread", n, err)
+		t.Fatalf("without a registry: %d, %v; want errReviewUnread", n.Count, err)
 	}
 	f.store().Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if n, err := d.ReviewNeeds(ctx); !errors.Is(err, context.Canceled) {
-		t.Fatalf("after its time ran out: %d, %v; want the context's error", n, err)
+		t.Fatalf("after its time ran out: %d, %v; want the context's error", n.Count, err)
 	}
-	if n, err := d.ReviewNeeds(context.Background()); err != nil || n != 0 {
-		t.Fatalf("with an empty registry: %d, %v; want 0", n, err)
+	if n, err := d.ReviewNeeds(context.Background()); err != nil || n.Count != 0 {
+		t.Fatalf("with an empty registry: %d, %v; want 0", n.Count, err)
 	}
 }
 
