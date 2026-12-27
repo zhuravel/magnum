@@ -21,3 +21,8 @@ CREATE TABLE answer_receipts (
   result      TEXT NOT NULL DEFAULT '',   -- the request's answer, once everything the answer does was done
   at          TEXT NOT NULL
 );
+
+-- requests.receipt is the receipt of the click that sent the request ('' for any other request), set as the request is
+-- enqueued and kept when its payload is emptied: one click is one request, and its state and result are found by it.
+ALTER TABLE requests ADD COLUMN receipt TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX requests_receipt ON requests(receipt) WHERE receipt <> '';
