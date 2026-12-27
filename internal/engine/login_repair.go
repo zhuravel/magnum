@@ -30,6 +30,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/attention"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
@@ -626,11 +627,7 @@ func (e *Engine) requeueMovedLogin(ctx context.Context) {
 		if !ok || e.LoginPaused(ctx, role.AgentKind()) {
 			continue
 		}
-		path := deref(j.prompted.ReportPath)
-		if path == "" {
-			path = filepath.Join(e.d.Layout.ReviewDir(repo.Owner, repo.Name, pr.Number, j.marker.TargetSHA), role.ReportFile())
-		}
-		if _, posted := pipeline.LateReview(path, j.marker.ID, j.prompted.ID); posted {
+		if e.judgePosted(repo, pr, j, role) {
 			continue
 		}
 		why := fmt.Sprintf("the login is back, and a push replaced %s, which its paused round reviewed", textx.ShortSHA(j.marker.TargetSHA))
@@ -648,4 +645,15 @@ func (e *Engine) requeueMovedLogin(ctx context.Context) {
 		}
 		e.delKV(ctx, KVPRDeltaCheck(pr.ID), kvPRFullPassRound(pr.ID), kvPRApprovalHoldRound(pr.ID)) // that round's kind ends with it (finish)
 	}
+}
+
+// judgePosted reports whether j, the judge of pr's paused round in role,
+// wrote that it posted its review.
+func (e *Engine) judgePosted(repo store.Repo, pr store.PR, j roundJudge, role config.Role) bool {
+	path := deref(j.prompted.ReportPath)
+	if path == "" {
+		path = filepath.Join(e.d.Layout.ReviewDir(repo.Owner, repo.Name, pr.Number, j.marker.TargetSHA), role.ReportFile())
+	}
+	_, posted := pipeline.LateReview(path, j.marker.ID, j.prompted.ID)
+	return posted
 }

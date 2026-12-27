@@ -2327,6 +2327,8 @@ type fakeSlots struct {
 	// (a person's agent in it, say); a hold_reason is returned as
 	// slots.Guard does.
 	guardErr error
+	// dirtySlot makes GuardClean find changes in the checkout.
+	dirtySlot bool
 	// checkoutGate, when set, makes Checkout signal checkoutStarted and wait
 	// for a value (or ctx): a round held in its checkout / deps step.
 	checkoutGate    chan struct{}
@@ -2552,6 +2554,9 @@ func (f *fakeSlots) Release(ctx context.Context, slot store.Slot, _ config.Pool,
 	if hook != nil {
 		hook(slot)
 	}
+	if cerr := f.ClickStands(ctx, slot, config.Pool{}); cerr != nil {
+		return cerr
+	}
 	if err != nil {
 		if touches {
 			_ = f.st.UpdateSlotFields(ctx, slot.ID, func(u *store.SlotUpdate) { u.Set("last_error", err.Error()) })
@@ -2599,6 +2604,40 @@ func (f *fakeSlots) Guard(ctx context.Context, slot store.Slot) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.guardErr
+}
+
+// GuardClean refuses what Guard does and a checkout with changes
+// (dirtySlot), as slots.GuardClean.
+func (f *fakeSlots) GuardClean(ctx context.Context, slot store.Slot, _ config.Pool) error {
+	f.record("guard_clean:" + slot.Name)
+	if err := f.Guard(ctx, slot); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.dirtySlot {
+		return slots.NotCleanError{Why: slot.Name + " has changes that are not committed (1 tracked change(s))"}
+	}
+	return nil
+}
+
+// ClickStands is slots.ClickStands on the fake's GuardClean.
+func (f *fakeSlots) ClickStands(ctx context.Context, slot store.Slot, pool config.Pool) error {
+	c, ok, err := f.st.OpenReleaseClick(ctx, slot.ID)
+	if err != nil || !ok || c.MovedTo != "" {
+		return err
+	}
+	if err = f.st.ReleaseClickStands(ctx, c); err == nil {
+		err = f.GuardClean(ctx, slot, pool)
+	}
+	why := slots.ClickRefusal(err)
+	if why == "" {
+		return err
+	}
+	if err := f.st.EndReleaseClick(ctx, c, why); err != nil {
+		return err
+	}
+	return slots.ReleaseKeptError{Why: why}
 }
 
 // GuardLive is Guard: the fake saves nothing either way.

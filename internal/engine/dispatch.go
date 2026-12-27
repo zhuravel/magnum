@@ -39,6 +39,10 @@ type roundJob struct {
 	// lost, or its checkout is gone).
 	continued bool
 
+	// click: the click in Slack that asked for this round, whose head alone
+	// it may review (review_click.go); nil for any other round.
+	click *store.Click
+
 	// requested: a review request no round has served yet (pendingRequest)
 	// started this round; like a forced one, it does not count against the
 	// daily cap.
@@ -334,16 +338,19 @@ func (e *Engine) dispatch(ctx context.Context, ts tickState) {
 	}
 	cands = append(cands, queued...)
 	cands = append(cands, e.relaxedCandidates(ctx, params, queued, now)...)
+	clicked := e.clickedReviews(ctx) // review_click.go
 
 	working := ts.workingCodex
 	for _, pr := range cands {
 		if e.flagHolds(ctx, pr) {
 			continue // Codex flagged it and no fallback judge takes over: no round of any kind (codex_flag.go)
 		}
-		if paused != "" && !pr.Forced {
+		held := pr // what holds the PR as one nobody forced, when a click in Slack forced it
+		held.Forced = pr.Forced && !clicked[pr.ID]
+		if paused != "" && !held.Forced || pr.Muted && clicked[pr.ID] {
 			continue // waitFor says why
 		}
-		if e.memoryHolds(ctx, pr) {
+		if e.memoryHolds(ctx, held) {
 			continue // waitFor says why (memory_hold.go)
 		}
 		if limit := e.cfg.Daemon.MaxConcurrentReviews; limit > 0 && e.reviewRounds()+e.plannedRounds() >= limit {
@@ -352,7 +359,7 @@ func (e *Engine) dispatch(ctx context.Context, ts tickState) {
 				text: fmt.Sprintf("%s%d rounds running (max_concurrent_reviews %d)", gateCapacity, e.reviewRounds()+e.plannedRounds(), limit)})
 			continue
 		}
-		if e.snoozeHolds(ctx, pr, now) {
+		if e.snoozeHolds(ctx, held, now) {
 			continue // waitFor says why (snooze.go)
 		}
 		if e.fixHolds(ctx, pr) {
@@ -600,6 +607,9 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 		_, job.requested = e.pendingRequest(ctx, pr)
 	} else {
 		job.fixRef, job.fixRefRaw = e.fixRefOf(ctx, pr.ID) // fix_factory.go
+	}
+	if !e.bindClick(ctx, job) { // review_click.go: the review a click asked for is over
+		return false, 0, gate{}
 	}
 	_, job.fallbackDue = e.fallbackDueOf(ctx, pr.ID)
 	if job.kind == pipeline.KindRereview {

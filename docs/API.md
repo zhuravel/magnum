@@ -8439,7 +8439,7 @@ type Board struct {
     Board tunes the PR board ([board]).
 
 type Buttons struct {
-	// Enabled lets the factory take clicks in Slack; false (the default)
+	// Enabled lets the daemons take clicks from Slack; false (the default)
 	// refuses every request of that surface.
 	Enabled bool `toml:"enabled"`
 	// SlackTeam and SlackUser are the ids (not the names) of the workspace
@@ -8447,10 +8447,11 @@ type Buttons struct {
 	SlackTeam string `toml:"slack_team"`
 	SlackUser string `toml:"slack_user"`
 }
-    Buttons is [buttons]: answers to the factory's questions, and the go-on
-    of a task that waits on you, from Slack. The factory daemon takes such a
-    click only while it is on and only from the one Slack user it names, whom it
-    checks itself, whatever sent the request. magnum holds no Slack token.
+    Buttons is [buttons]: clicks in Slack. The factory daemon takes an answer
+    to a question and the go-on of a task that waits on you, and the review
+    daemon a review of a parked PR or the release of a held slot, only while it
+    is on and only from the one Slack user it names, whom each checks itself,
+    whatever sent the request. magnum holds no Slack token.
 
 type Config struct {
 	Daemon     Daemon     `toml:"daemon"`
@@ -13682,6 +13683,10 @@ const StagingStallGrace = 2 * staging.ConfirmAfterCI
     again for the deployment. A deploy on its normal path records its deployment
     within it, so it never reads as stalled meanwhile.
 
+const SurfaceSlack = "slack"
+    SurfaceSlack is the surface of a request a click in Slack sent. Only
+    ReqReview and ReqRelease take it.
+
 const WhiteboardCommand = "whiteboard"
     WhiteboardCommand is the Whiteboard CLI magnum runs: `whiteboard` on PATH
     (the daemon's LaunchAgent PATH has ~/.local/bin).
@@ -15019,6 +15024,26 @@ type CleanupPayload struct {
     CleanupPayload is a cleanup request: Plan (re-checked by Apply) or Options
     (planned again by the daemon). Confirmed is the typed confirmation for
     actions that need it.
+
+type Click struct {
+	Surface string   `json:"surface,omitempty"` // SurfaceSlack, or "" for a request given elsewhere
+	Receipt string   `json:"receipt,omitempty"` // the click's id: one receipt acts once
+	By      *ClickBy `json:"by,omitempty"`
+}
+    Click is what the request of a click in Slack carries beside what its button
+    was made for (the payload's Expect): every field, or none for a request of
+    anything else.
+
+func (c Click) RequestReceipt() string
+    RequestReceipt is the receipt of the click in Slack that sent the request,
+    "" for one given elsewhere: the registry keeps it on the request
+    (store.Receipted).
+
+type ClickBy struct {
+	Team string `json:"team"`
+	User string `json:"user"`
+}
+    ClickBy is who clicked: the ids of the Slack team and user.
 
 type CodexFlag struct {
 	Kind   string    `json:"kind"`
@@ -17150,6 +17175,41 @@ type RefusedClass struct {
     the PR's own (public on the PR), sorted, at most maxClassFiles of them
     (Files), and how many more (More).
 
+type ReleaseExpect struct {
+	SlotID     int64 `json:"slot_id"`
+	PRID       int64 `json:"pr_id"`
+	Assignment int64 `json:"assignment"`
+}
+    ReleaseExpect is what a button for a release was made for: a pool slot, the
+    PR it holds and this hand-out of it, all by their registry ids. Assignment
+    is another one each time the slot is given out, also to the same PR.
+
+func OfferRelease(f ReleaseFacts) (ReleaseExpect, string)
+    OfferRelease is what a button that releases the slot of f is made for,
+    or why it gets none, in plain words ("" when it may have one).
+
+type ReleaseFacts struct {
+	SlotID     int64
+	Slot       string // its name
+	Kind       string // store.SlotKindPool, …
+	State      string
+	PRID       int64  // the PR it holds; 0 = none
+	Assignment int64  // this hand-out of it (the open assignment)
+	Pooled     bool   // a configured pool has it, for a PR of the pool's repository
+	Pinned     bool   // the slot or its PR
+	Held       string // the hold a guard saved on it (hold_reason)
+	Open       bool   // `magnum open` holds it for you, or you typed in its panes a moment ago
+	Working    string // the role of an agent of its PR that works or waits on a dialog
+	Round      bool   // a round of its PR runs, or is paused and goes on in it
+	Fixing     bool   // a fix of its PR runs, or waits in it
+}
+    ReleaseFacts are what decides whether a button may offer to release a slot
+    (ReleaseFactsOf reads them). Whether its checkout is clean is not among
+    them: only the daemon looks into a checkout, when the click comes.
+
+func ReleaseFactsOf(ctx context.Context, st *store.Store, cfg *config.Config, slotID int64, now time.Time) (ReleaseFacts, error)
+    ReleaseFactsOf reads the facts of slot slotID at now from the registry.
+
 type RepairPayload struct {
 	Slot string `json:"slot"`
 }
@@ -17252,6 +17312,44 @@ type RetroSummary struct {
 }
     RetroSummary is what the last retro did (KVRetroLast).
 
+type ReviewAgainFacts struct {
+	PRID       int64
+	State      string // automation state (prs.state)
+	GHState    string
+	Head       string
+	Attention  string    // the kind of its attention (attention.Kinds)
+	Since      time.Time // since when it is up (store.BoardRow.AttentionSince)
+	Watched    bool
+	Muted      bool
+	CodexHeld  bool // Codex flagged it, and no fallback judge takes it over
+	HeldReview bool // a held review waits for you
+	Fixing     bool // a fix loop works on its findings
+}
+    ReviewAgainFacts are what decides whether a button may offer another review
+    of a PR (ReviewAgainFactsOf reads them).
+
+func ReviewAgainFactsOf(ctx context.Context, st *store.Store, cfg *config.Config, prID int64) (ReviewAgainFacts, error)
+    ReviewAgainFactsOf reads the facts of the PR prID from the registry.
+
+type ReviewExpect struct {
+	PRID      int64     `json:"pr_id"`
+	Head      string    `json:"head"`
+	Attention string    `json:"attention"`
+	Since     time.Time `json:"since"`
+}
+    ReviewExpect is what a button for a review was made for: the head Head of
+    the PR (its registry id), in the attention of kind Attention that is up
+    since Since (store.BoardRow.AttentionSince).
+
+func OfferReviewAgain(f ReviewAgainFacts) (ReviewExpect, string)
+    OfferReviewAgain is what a button for another review of the PR of f is
+    made for, or why it gets none, in plain words ("" when it may have one).
+    Only an attention that another round of the same head can end is offered
+    one: a round that failed (attention.KindFailed), an agent's API that was
+    overloaded (KindOverloaded) and a judge that posted nothing (KindNoReview).
+    Each other kind waits for another act of yours, and so does one this build
+    does not know.
+
 type ReviewPayload struct {
 	PRTarget
 	// Again is ignored: a forced round reviews the head even when it was
@@ -17299,6 +17397,11 @@ type ReviewPayload struct {
 	// re-review with the round as its prior round.
 	FixRef     *fixwork.FixRef     `json:"fix_ref,omitempty"`
 	LocalRound *fixwork.LocalRound `json:"local_round,omitempty"`
+	// Click and Expect are a click in Slack and what its button was made
+	// for (clicks.go): an ordinary forced round of that head, with none of
+	// the options above.
+	Click
+	Expect *ReviewExpect `json:"expect,omitempty"`
 }
     ReviewPayload is a `magnum review` request: a forced round that bypasses
     eligibility, the throttle and quiet hours. On a PR GitHub merged it is a
@@ -17536,6 +17639,10 @@ type Slots interface {
 	CheckoutFetched(ctx context.Context, slot store.Slot, pr store.PR, pool config.Pool, targetSHA, fetched string) error
 	CreatePRWorktree(ctx context.Context, watch config.Watch, repo string, pr store.PR, targetSHA string) (store.Slot, error)
 	Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error
+	// GuardClean and ClickStands guard a release that a click in Slack asked
+	// for (release_click.go): before it is taken, and before it goes on.
+	GuardClean(ctx context.Context, slot store.Slot, pool config.Pool) error
+	ClickStands(ctx context.Context, slot store.Slot, pool config.Pool) error
 	ProvisionPool(ctx context.Context, pool config.Pool, n int) error
 	NextSlotNumber(ctx context.Context, pool config.Pool) (int, error)
 	Pin(ctx context.Context, slot store.Slot) error
@@ -17966,6 +18073,10 @@ type TargetPayload struct {
 	// round): only a round whose request carries that same fix is stopped,
 	// or taken back while it waits in line (fix_factory.go).
 	FixRef *fixwork.FixRef `json:"fix_ref,omitempty"`
+	// Click and Expect are a click in Slack and what its button was made
+	// for (clicks.go), on a release alone.
+	Click
+	Expect *ReleaseExpect `json:"expect,omitempty"`
 }
     TargetPayload names a PR or a slot (release, pin, unpin, mute, unmute).
 
@@ -47052,6 +47163,10 @@ func CheckClone(ctx context.Context, git *gitx.Client, cloneRoot, repo, mainClon
     no git repository, one with no origin and one whose origin git cannot read
     are refused in words of their own. Every refusal is a *CloneRefusal.
 
+func ClickRefusal(err error) string
+    ClickRefusal is why err, of GuardClean, the store or a release, refuses a
+    click's release, in plain words; "" for an error of another kind.
+
 func CloneRoot(watch config.Watch) string
     CloneRoot is the watch's expanded clone_root (DefaultCloneRoot when unset).
 
@@ -47480,6 +47595,14 @@ func (m *Manager) ClearPin(ctx context.Context, slot store.Slot) error
     it on the slot `magnum open` pinned: the person's work stays protected,
     the pin alone no longer holds the review.
 
+func (m *Manager) ClickStands(ctx context.Context, slot store.Slot, pool config.Pool) error
+    ClickStands is nil unless a click asked for slot's release and that must
+    not go on: something changed since the click was taken, or the slot is
+    not clean (GuardClean). The click then ends and the slot is held again
+    (a ReleaseKeptError). A look that failed ends nothing. It looks until the
+    release's reset is done: from there on nothing of the PR is left in the
+    slot, and the release goes on.
+
 func (m *Manager) CreatePRWorktree(ctx context.Context, watch config.Watch, repo string, pr store.PR, targetSHA string) (store.Slot, error)
     CreatePRWorktree checks pr out into its own detached worktree for a repo
     without a pool. The main clone is found with MainClonePath (an existing
@@ -47590,6 +47713,15 @@ func (m *Manager) GuardChanges(ctx context.Context, slot store.Slot) error
     under a live hold, was its first body, and a person's changes made in their
     own session at a claim's retry went at the next release once they left (C1
     of T3b's third check).
+
+func (m *Manager) GuardClean(ctx context.Context, slot store.Slot, pool config.Pool) error
+    GuardClean refuses pool slot slot, and saves nothing, when it holds anything
+    a reset could take from somebody: a pin (the PR's too) or a hold, a person's
+    agent or process in it or in its PR's workspace (GuardLive's), a PR of
+    another repository, a HEAD magnum did not check out, commits on no remote,
+    a git operation in progress, or any change of the tree, untracked files
+    included. The local mise file magnum rendered and the pool's copy_files are
+    its own and count for nothing.
 
 func (m *Manager) GuardLive(ctx context.Context, slot store.Slot) error
     GuardLive is the part of Guard that saves nothing: it refuses a pinned or
@@ -47736,7 +47868,10 @@ func (m *Manager) Release(ctx context.Context, slot store.Slot, pool config.Pool
     whatever a human did since the last attempt refuses the release before its
     next destructive step. One past its reset starts again at the fetch when
     origin/<base> moved since (releaseOnNewBase): what failed may be fixed
-    there. Per-PR slots are removed instead (RemovePRWorktree semantics).
+    there. A release that a click in Slack asked for, already in releasing,
+    discards nothing: until its reset is done, ClickStands runs before the
+    guard, the abort and the reset, and an error of it stops there. Per-PR slots
+    are removed instead (RemovePRWorktree semantics).
 
 func (m *Manager) Remove(ctx context.Context, slot store.Slot, pool config.Pool, force bool) error
     Remove tears a pool slot down: steps of subject "slot:<name>:remove" are
@@ -47923,6 +48058,11 @@ type MySQL interface {
 }
     MySQL is the part of *mysqlx.Client the slots package uses.
 
+type NotCleanError struct{ Why string }
+    NotCleanError refuses a click's release of a slot, Why in plain words.
+
+func (e NotCleanError) Error() string
+
 type PerPRPlan struct {
 	Source          string
 	Slug            string
@@ -47965,6 +48105,12 @@ type RecreateRefusal struct{ Slot, Why string }
     MySQL's own failure during a recreation is none.
 
 func (r RecreateRefusal) Error() string
+
+type ReleaseKeptError struct{ Why string }
+    ReleaseKeptError ends a release that a click asked for, Why in plain words:
+    the click is over, and the slot is held for its PR as it was.
+
+func (e ReleaseKeptError) Error() string
 
 type RubyPinned struct {
 	Source  string // the file: .mise.local.toml, mise.local.toml, .mise.toml, mise.toml or .ruby-version
@@ -49547,6 +49693,12 @@ const (
     The factory's lift is the same kind at level "info".
 
 const (
+	ClickReview  = "review"
+	ClickRelease = "release"
+)
+    The actions a click may ask for (Click.Action).
+
+const (
 	DeclineFixed     = "fixed"     // changed the code as the finding asked
 	DeclineDeclined  = "declined"  // will not change it
 	DeclineDeferred  = "deferred"  // agreed, for later (a ticket, a follow-up PR)
@@ -50003,6 +50155,14 @@ const (
     Verdicts: what a review concluded, whatever its repository lets it post
     (ReviewSummary.Verdict).
 
+const ClickKeep = 90 * 24 * time.Hour
+    ClickKeep is how long Prune keeps a click's request and its record at least,
+    whatever [daemon] keep_requests says: longer than any message offers its
+    buttons, so a click that comes again always finds them.
+
+const ClickReleased = "released"
+    ClickReleased is the Outcome of a click whose slot was released.
+
 const FreshFullPass = "full"
     FreshFullPass is the KVPRFresh value of a requested full pass.
 
@@ -50041,6 +50201,10 @@ const MissReasonCovered = "covered"
     classifier named the finding, and its review came before the comment
     (learn.LinkRejected).
 
+const NewerCommit = "the PR has a newer commit"
+    NewerCommit is why a click for a review ends when the PR's head is not the
+    one it was offered for.
+
 const NotesUnusedRounds = 20
     NotesUnusedRounds is how many judge rounds a harness file must have existed
     for, with no recorded use, to be a curation candidate.
@@ -50077,6 +50241,13 @@ const TimeFormat = "2006-01-02T15:04:05.000000000Z07:00"
 
 VARIABLES
 
+var (
+	// ErrReceiptUsed is returned for a receipt that did something else before.
+	ErrReceiptUsed = errors.New("store: the receipt of another click")
+	// ErrClickExpired is returned for a click whose request is too old to
+	// be taken now: whoever clicked was told that nothing was done.
+	ErrClickExpired = errors.New("store: the click's request is too old")
+)
 var AutoLiveStates = []string{AutoPosting, AutoStanding, AutoDismissing}
     AutoLiveStates are the states of a PR's one live automatic approval.
 
@@ -50785,6 +50956,32 @@ func (c CheckResult) Key() CheckKey
     status's context. Two workflow files that declare the same name are two
     workflows, and a status is never a run of a check run's check, so neither
     replaces the other's runs.
+
+type Click struct {
+	Receipt        string
+	Action         string
+	PRID           int64
+	Head           string
+	Attention      string
+	AttentionSince time.Time
+	SlotID         int64
+	AssignmentID   int64
+	Result         string
+	MovedTo        string
+	At             time.Time
+	EndedAt        *time.Time
+	Outcome        string
+}
+    Click is what one click in Slack did, by its Receipt: Action, on the PR
+    PRID, and for a review the Head and the attention (its kind and since when)
+    it was offered for, for a release the slot and its assignment. While EndedAt
+    is nil the click binds what it started. Result is what it was told first,
+    Outcome how it ended, and MovedTo the other head a round of its review
+    found, or the commit its release reset the slot to.
+
+func (c Click) Moved(head string) bool
+    Moved reports whether the review of c is over for head, the PR's head now:
+    that is another one than it was offered for, or its round found one.
 
 type CritiqueEnd struct {
 	Outcome  string // Critique*
@@ -51605,6 +51802,15 @@ type NotesVersionInput struct {
 }
     NotesVersionInput is a state to record (RecordNotesVersion).
 
+type OfferOverError struct{ Why string }
+    OfferOverError refuses a click whose offer no longer stands, Why in plain
+    words. It is an ErrConflict.
+
+func (o OfferOverError) Error() string
+
+func (o OfferOverError) Is(target error) bool
+    Is reports whether target is ErrConflict.
+
 type Options struct {
 	// BeforeMigrate, when set, runs before pending migrations are applied,
 	// with the file's schema version and this binary's. An error refuses the
@@ -51892,6 +52098,10 @@ type Querier interface {
 }
     Querier is what the reads take: a *sql.DB or a *sql.Tx.
 
+type Receipted interface{ RequestReceipt() string }
+    Receipted is a payload that a click in Slack may have sent: EnqueueRequest
+    keeps its receipt ("" for a request of anything else) on the request.
+
 type RehomeCount struct {
 	Table string
 	What  string
@@ -51944,6 +52154,15 @@ func ReadRehome(ctx context.Context, q Querier) (Rehomed, bool, int64, error)
     for none) and counts the rows written after it: slots changed, sessions
     started and runs made since. The CLI refuses a rehome of a registry put
     elsewhere than its --from-data, and one run again once they are not zero.
+
+type ReleaseTake struct {
+	Click  Click
+	MaxAge time.Duration
+	Steps  string
+}
+    ReleaseTake is a click for a release as TakeReleaseClick takes it: Click,
+    whose request came no more than MaxAge ago. Steps is the subject of the
+    release's steps.
 
 type Reply struct {
 	At     time.Time `json:"at"`
@@ -51998,6 +52217,7 @@ type Request struct {
 	Result    *string         `json:"result"`
 	CreatedAt time.Time       `json:"created_at"`
 	HandledAt *time.Time      `json:"handled_at"`
+	Receipt   string          `json:"receipt,omitempty"` // the click in Slack that sent it, "" for none (Receipted)
 }
     Request is a CLI → daemon work item.
 
@@ -52127,6 +52347,18 @@ func (s ReviewSummary) WorkCounts() [4]int
 func (s ReviewSummary) WorkFindings() int
     WorkFindings is the number of the round's new findings that are fix work
     (WorkCounts).
+
+type ReviewTake struct {
+	Click        Click
+	MaxAge       time.Duration
+	AttentionKey string
+	To           string
+	Set          func(*PRUpdate)
+}
+    ReviewTake is a click for a review as TakeReviewClick takes it: Click, whose
+    request came no more than MaxAge ago, moves its PR from needs_attention to
+    state To with Set applied. AttentionKey is the key-value row that holds the
+    attention's kind.
 
 type ReviewedPR struct {
 	ID       int64
@@ -52492,6 +52724,10 @@ func (s *Store) ClaimSlot(ctx context.Context, prID, slotID int64, dbNames ...st
     dbNames recorded as db_names_json). Any lost race is ErrConflict and leaves
     every row untouched.
 
+func (s *Store) ClickByReceipt(ctx context.Context, receipt string) (c Click, ok bool, err error)
+    ClickByReceipt is what the click of receipt did; ok is false when it was
+    never taken.
+
 func (s *Store) Close() error
     Close closes the database.
 
@@ -52625,13 +52861,25 @@ func (s *Store) DeliverySent(ctx context.Context, id int64) error
     returned. A record no longer in intent (settled meanwhile) is ErrConflict,
     one that is not there ErrNotFound.
 
+func (s *Store) EndClick(ctx context.Context, receipt, outcome string) error
+    EndClick ends the click of receipt with outcome; one that ended keeps its
+    outcome.
+
 func (s *Store) EndCritique(ctx context.Context, id int64, in CritiqueEnd) error
     EndCritique records how critique id ended, once: ErrConflict when it ended
     already.
 
+func (s *Store) EndReleaseClick(ctx context.Context, c Click, why string) error
+    EndReleaseClick ends the click of a release that did not go on, because
+    of why, and gives the slot back to its PR (releasing to held), in one
+    transaction. The release's own error leaves the slot's row: nothing is wrong
+    with the slot.
+
 func (s *Store) EnqueueRequest(ctx context.Context, kind string, payload any) (int64, error)
     EnqueueRequest inserts a pending request with payload marshalled as JSON
-    (nil = {}) and returns its id.
+    (nil = {}) and returns its id. A Receipted payload is one request for good:
+    with a receipt a request has already, nothing is inserted, whatever became
+    of that request, and its id is returned.
 
 func (s *Store) EventsBySubject(ctx context.Context, subject string, limit int) ([]Event, error)
     EventsBySubject returns a subject's events oldest first; limit > 0 keeps
@@ -52884,6 +53132,12 @@ func (s *Store) NoApprovalReviews(ctx context.Context) (map[int64]NoApprovalRevi
     NoApprovalReviews reads every PR's KVPRNoApprovalReview record in one query,
     by PR id (a value that does not parse is left out).
 
+func (s *Store) NoteClickMoved(ctx context.Context, receipt, sha string) error
+    NoteClickMoved records the MovedTo of the open click of receipt. For a
+    review that is the other head its round found: the review ends, also after a
+    restart, whatever the PR's row says by then. For a release it is the commit
+    the slot was reset to: from there on the release only goes on.
+
 func (s *Store) NotesCritiques(ctx context.Context, f NotesCritiqueFilter) ([]NotesCritique, error)
     NotesCritiques lists the critiques f selects.
 
@@ -52943,6 +53197,15 @@ func (s *Store) OpenDelivery(ctx context.Context, d Delivery, displace bool) (De
 func (s *Store) OpenDeliveryOf(ctx context.Context, sessionID int64) (Delivery, error)
     OpenDeliveryOf returns session id's open record (ErrNotFound when it has
     none).
+
+func (s *Store) OpenReleaseClick(ctx context.Context, slotID int64) (c Click, ok bool, err error)
+    OpenReleaseClick is the click whose release of slot slotID has not ended.
+
+func (s *Store) OpenReviewClick(ctx context.Context, prID int64) (c Click, ok bool, err error)
+    OpenReviewClick is the click whose review of PR prID has not ended.
+
+func (s *Store) OpenReviewClicks(ctx context.Context) ([]Click, error)
+    OpenReviewClicks are the clicks whose reviews have not ended, oldest first.
 
 func (s *Store) PRByID(ctx context.Context, id int64) (PR, error)
     PRByID looks up a PR by id.
@@ -53045,6 +53308,11 @@ func (s *Store) Prune(ctx context.Context, keepEvents, keepRequests time.Duratio
     never pruned, however old: it still holds its session's next prompt where
     the backend waits for its proof.
 
+    The request of a click in Slack stays for ClickKeep at least, and so does
+    the record of what the click did (click_receipts), counted from its end:
+    the same click again must find what it did the first time. A click whose
+    review or release has not ended stays, however old.
+
 func (s *Store) PruneDeliveries(ctx context.Context, keep time.Duration) (int64, error)
     PruneDeliveries deletes the settled delivery records created more than keep
     ago (by the store's clock), as Prune does with keepEvents, and nothing else;
@@ -53106,6 +53374,12 @@ func (s *Store) Rehome(ctx context.Context, p RehomePlan) ([]RehomeCount, error)
 func (s *Store) RehomeWrites(ctx context.Context) (Rehomed, bool, int64, error)
     RehomeWrites is ReadRehome of the registry.
 
+func (s *Store) ReleaseClickStands(ctx context.Context, c Click) error
+    ReleaseClickStands is nil while the release of click c may still reset
+    its slot: the slot is releasing for the PR and the assignment of c,
+    neither is pinned, nothing holds the slot and no run of the PR is in flight.
+    Else it is an OfferOverError.
+
 func (s *Store) ReleaseNotesClaim(ctx context.Context, id int64) (NotesProposal, error)
     ReleaseNotesClaim moves proposal id from applying back to pending, its
     claim cleared (decider, prior version and target): the apply wrote nothing,
@@ -53124,6 +53398,10 @@ func (s *Store) RepoByID(ctx context.Context, id int64) (Repo, error)
 
 func (s *Store) RequestByID(ctx context.Context, id int64) (Request, error)
     RequestByID looks up a request by id.
+
+func (s *Store) RequestByReceipt(ctx context.Context, receipt string) (Request, error)
+    RequestByReceipt is the request that the click of receipt sent, ErrNotFound
+    when none did.
 
 func (s *Store) RequestsSince(ctx context.Context, kind string, since time.Time) ([]Request, error)
     RequestsSince returns the requests of kind created at or after since,
@@ -53284,6 +53562,23 @@ func (s *Store) StopOpenCritiques(ctx context.Context, detail string, at time.Ti
     StopOpenCritiques ends every critique still running (a daemon that stopped
     mid-critique: no critique survives a restart) as stopped, with detail,
     and reports how many.
+
+func (s *Store) TakeReleaseClick(ctx context.Context, t ReleaseTake) (c Click, first bool, err error)
+    TakeReleaseClick takes a click for a release: in one transaction it checks
+    that the slot is a held pool slot with the PR and the assignment the click
+    was offered for, that neither is pinned, that no guard holds the slot
+    and that no run of the PR is in flight, starts the release (the slot is
+    releasing, its steps a new generation) and records the click. The results
+    are those of TakeReviewClick. A slot in releasing is free for no claim,
+    so nobody gets it before the release ends.
+
+func (s *Store) TakeReviewClick(ctx context.Context, t ReviewTake) (c Click, first bool, err error)
+    TakeReviewClick takes a click for a review: in one transaction it compares
+    the PR's head and its attention with the ones the click was offered for,
+    moves the PR and records the click. first is false for a receipt taken
+    before, whose record is returned and nothing done. An offer that no longer
+    stands is an OfferOverError, a receipt of another click ErrReceiptUsed,
+    and one that came too late ErrClickExpired.
 
 func (s *Store) TakeSpareSlot(ctx context.Context, slotID int64, to, key, value string) error
     TakeSpareSlot atomically moves pool slot slotID from free (unpinned,

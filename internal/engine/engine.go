@@ -270,6 +270,10 @@ type Slots interface {
 	CheckoutFetched(ctx context.Context, slot store.Slot, pr store.PR, pool config.Pool, targetSHA, fetched string) error
 	CreatePRWorktree(ctx context.Context, watch config.Watch, repo string, pr store.PR, targetSHA string) (store.Slot, error)
 	Release(ctx context.Context, slot store.Slot, pool config.Pool, reason string) error
+	// GuardClean and ClickStands guard a release that a click in Slack asked
+	// for (release_click.go): before it is taken, and before it goes on.
+	GuardClean(ctx context.Context, slot store.Slot, pool config.Pool) error
+	ClickStands(ctx context.Context, slot store.Slot, pool config.Pool) error
 	ProvisionPool(ctx context.Context, pool config.Pool, n int) error
 	NextSlotNumber(ctx context.Context, pool config.Pool) (int, error)
 	Pin(ctx context.Context, slot store.Slot) error
@@ -1842,6 +1846,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.sweepLeaseUnreads(ctx)   // fix_lease.go: a failed read of the factory's lease lasts only while it does
 	_ = e.autofixOpen(ctx)     // fix_open.go: a loop it starts reserves its PR before dispatch can claim it
 	e.tendLogins(ctx, ts)      // login_repair.go: the agents stuck on a lost login, once it is back
+	e.endReviewClicks(ctx)     // review_click.go: the reviews clicked in Slack that ended, or whose head a push replaced
 	e.requeueMovedLogin(ctx)   // login_repair.go: a round a login paused never goes on at a head a push replaced
 	e.restartSessions(ctx, ts) // session_restart.go: a PR whose marked sessions park now waits in dispatch
 	e.checkServices(ctx)       // services.go: the machine's services the pools need, said once; their probes run off the tick

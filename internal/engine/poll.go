@@ -1021,32 +1021,7 @@ func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Wat
 	switch pr.State {
 	case store.PRBaseline, store.PRIneligible, store.PRNeedsAttention, store.PRReviewed,
 		store.PRQueued, store.PRRereviewPending:
-		why := "new head " + textx.ShortSHA(pr.HeadSHA)
-		if !pr.Forced {
-			if dec := e.classify(ctx, w, pr, now); !dec.Eligible {
-				return e.markIneligible(ctx, pr, []string{pr.State}, dec.Reason, true, now)
-			}
-			if rs := deref(pr.ReviewedSHA); rs != "" && rs == pr.HeadSHA {
-				return e.alreadyReviewed(ctx, repo, pr)
-			}
-			// A push of comments, whitespace or docs only: the review
-			// stands for the new head (and its approval with it), unless
-			// it leaves something to fix before merge (delta_open.go).
-			settled, more, err := e.settlePush(ctx, repo, w, pr)
-			if settled {
-				return err
-			}
-			if more != "" {
-				why += "; " + more
-			}
-			if followedDraft(w, pr) {
-				why += "; " + followedDraftWhy
-			}
-		}
-		// An App approval of an older commit goes before the re-review is
-		// queued.
-		e.followApproval(ctx, repo, pr)
-		return e.queue(ctx, pr, w, []string{pr.State}, true, now, why)
+		return e.settleNewHead(ctx, repo, w, pr, now)
 	case store.PRClaiming, store.PRReviewing, store.PRVerifying, store.PRPaused:
 		e.followApproval(ctx, repo, pr)
 		// The round in flight reviews the old head: while its reviewers run
@@ -1058,6 +1033,38 @@ func (e *Engine) onHeadChange(ctx context.Context, repo store.Repo, w config.Wat
 		})
 	}
 	return nil
+}
+
+// settleNewHead moves pr, which no round holds, for the push of its head: a
+// forced one is due now; else the watch's rules, the review it had and what
+// the push changed decide.
+func (e *Engine) settleNewHead(ctx context.Context, repo store.Repo, w config.Watch, pr store.PR, now time.Time) error {
+	why := "new head " + textx.ShortSHA(pr.HeadSHA)
+	if !pr.Forced {
+		if dec := e.classify(ctx, w, pr, now); !dec.Eligible {
+			return e.markIneligible(ctx, pr, []string{pr.State}, dec.Reason, true, now)
+		}
+		if rs := deref(pr.ReviewedSHA); rs != "" && rs == pr.HeadSHA {
+			return e.alreadyReviewed(ctx, repo, pr)
+		}
+		// A push of comments, whitespace or docs only: the review
+		// stands for the new head (and its approval with it), unless
+		// it leaves something to fix before merge (delta_open.go).
+		settled, more, err := e.settlePush(ctx, repo, w, pr)
+		if settled {
+			return err
+		}
+		if more != "" {
+			why += "; " + more
+		}
+		if followedDraft(w, pr) {
+			why += "; " + followedDraftWhy
+		}
+	}
+	// An App approval of an older commit goes before the re-review is
+	// queued.
+	e.followApproval(ctx, repo, pr)
+	return e.queue(ctx, pr, w, []string{pr.State}, true, now, why)
 }
 
 // alreadyReviewed settles a PR whose new head is the commit it was last
