@@ -1,6 +1,7 @@
 package buttonwire
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,7 +25,7 @@ func goodWait() Wait {
 }
 
 func goodTake() Take {
-	return Take{Offer: offer, Team: "T0EXAMPLE", User: "U0EXAMPLE", Envelope: "env-1", Channel: "C0EXAMPLE", TS: "1700000000.000100"}
+	return Take{Offer: offer, Team: "T0EXAMPLE", User: "U0EXAMPLE", Envelope: "env-1", Channel: "C0EXAMPLE", TS: "1700000000.000100", At: time.Unix(1700000001, 0).UTC()}
 }
 
 // raw gives a connection whose other side wrote s after its hello.
@@ -203,6 +204,15 @@ func TestValidateRefusesWhatTheProtocolDoesNotKnow(t *testing.T) {
 		if !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
+	}
+}
+
+func TestATakeOfABuildWithoutItsTimeIsValid(t *testing.T) {
+	t.Parallel()
+	k := goodTake()
+	k.At = time.Time{}
+	if b, err := json.Marshal(k); err != nil || strings.Contains(string(b), `"at"`) || (Request{Type: RequestTake, Take: &k}).Validate() != nil {
+		t.Errorf("%s, %v", b, err)
 	}
 }
 

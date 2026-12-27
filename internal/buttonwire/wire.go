@@ -103,6 +103,9 @@ type Take struct {
 	Channel  string `json:"channel"`
 	TS       string `json:"ts"`
 	Text     string `json:"text,omitempty"`
+	// At is when magnum-slack got the click, by its own clock: serve can hear of it up to half an hour later. A take
+	// without it counts from its arrival.
+	At time.Time `json:"at,omitzero"`
 }
 
 // Posted says which message shows a wait's revision, and with it its offers. It is sent before a take of
@@ -206,7 +209,8 @@ type Offer struct {
 	Number int `json:"number,omitempty"`
 }
 
-// Ended says that the waits of Key up to Revision are over, in words ("Ended in magnum at 14:05").
+// Ended says that the waits of Key up to Revision are over, in words ("Answered in magnum at 14:05"). Everybody in
+// the channel reads them, so they never quote an answer.
 type Ended struct {
 	Key      string `json:"key"`
 	Revision int64  `json:"revision"`
@@ -228,7 +232,9 @@ const (
 	StateUnknown State = "unknown"
 )
 
-// Result is the outcome of a click. Receipt is set at least while it runs.
+// Result is the outcome of a click. Receipt is set at least while it runs. The words of a used one can quote the
+// answer that stands, so magnum-slack shows them to the clicker alone; the words of every other state can stand in
+// the channel and never quote an answer.
 type Result struct {
 	State   State  `json:"state"`
 	Words   string `json:"words"`
