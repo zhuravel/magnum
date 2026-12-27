@@ -39,7 +39,8 @@ type Timing struct {
 func DefaultTiming() Timing {
 	return Timing{
 		List: 5 * time.Second, Follow: 2 * time.Second, Health: 15 * time.Second, Pace: 1100 * time.Millisecond,
-		Ping: 20 * time.Second, PongWait: 10 * time.Second, Click: 2300 * time.Millisecond, Ack: 2900 * time.Millisecond, GiveUp: 30 * time.Minute, Drain: 30 * time.Second,
+		Ping: 20 * time.Second, PongWait: 10 * time.Second, Drain: 30 * time.Second,
+		Click: 2300 * time.Millisecond, Ack: 2900 * time.Millisecond, GiveUp: 30 * time.Minute,
 		BackoffMin: time.Second, BackoffMax: time.Minute, Refused: time.Minute, API: 10 * time.Second,
 	}
 }
@@ -170,7 +171,8 @@ func (b *Bridge) saveLocked() bool {
 	return err == nil
 }
 
-// call makes one call of Slack's API, or none while Slack takes no call of this method. It outlives the end of ctx: a post that was cut off may have appeared.
+// call makes one call of Slack's API, or none while Slack takes no call of this method. It outlives the end of
+// ctx: a post that was cut off may have appeared.
 func (b *Bridge) call(ctx context.Context, method string, token Token, body any) (answer, error) {
 	b.mu.Lock()
 	left := time.Until(b.until[method])
