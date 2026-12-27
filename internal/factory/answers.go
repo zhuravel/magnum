@@ -36,6 +36,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/jira"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -802,6 +803,25 @@ func readAsksIn(dir string) (map[string]ask, error) {
 	out := map[string]ask{}
 	for _, a := range list {
 		out[QuestionKey(a.Text)] = a
+	}
+	return out, nil
+}
+
+// AskedOfOthers are the open questions of revision among questions, task
+// taskID's, that you asked of someone else, by their index: the ones
+// needs-factory.json passes over (taskQuestion). It reads asks.json alone,
+// whatever the kinds of the questions. With an error it is not known who is
+// asked: no question is then known to wait on you.
+func AskedOfOthers(l paths.Layout, taskID int64, revision int, questions []registry.Question) (map[int]bool, error) {
+	asks, err := readAsksIn(l.FactoryTaskDir(taskID))
+	if err != nil {
+		return nil, err
+	}
+	out := map[int]bool{}
+	for _, q := range questions {
+		if _, asked := asks[QuestionKey(q.Text)]; asked && q.Revision == revision && q.State == registry.QuestionOpen {
+			out[q.Index] = true
+		}
 	}
 	return out, nil
 }
