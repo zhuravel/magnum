@@ -12740,14 +12740,17 @@ question and its buttons, and a click ends the wait. It is off until the server 
 - **What it does.** It asks `magnum buttons serve` what waits, posts one message per wait, and edits that message
   when the question changes or the wait ends. It passes a click on, and serve carries it out. More than 5 options
   are a menu. "Answer in my words" opens a form. An option that does more than answer has no button: the message
-  says "only in magnum". After a click the buttons go, and the message says what was chosen, when, and the result.
+  says "only in magnum". After a click the buttons go, and once magnum took the
+  answer the message says who chose what, when, and the result. For an answer in your own words it says only that.
 - **Who may click.** One person, by the team and user ids in its config. Anybody else gets a note that only they see.
-  Their click never reaches serve. magnum-slack's own log names the user id and the time, and it is the only click
-  log for these.
+  Their click never reaches serve. Each click, a stranger's too, leaves one line in magnum-slack's own log: the user
+  id, a hash of the button's id and the outcome, never a text.
 - **Why it is a program of its own.** The agents run as the account that owns magnum, so that account must not hold
   the tokens. magnum-slack runs as another system user on Linux. It reads no registry, no repository and no login.
-- **When magnum does not answer.** The message says that nothing was done or that the result is not known. The
-  buttons stay, and a second click is safe: serve carries out one choice per question.
+- **When magnum does not answer.** magnum-slack writes a click down before it tells Slack that it has it. It sends the
+  same click again until serve has it, for 30 minutes, also over a restart, and the message says so meanwhile. After
+  that it says that nothing was done, or that the result is not known, and the buttons are back. A second click is safe:
+  one choice counts per question, and the person whose click did not count gets a note that only they see.
 
 Build it from a clean checkout of a pushed commit. Two builds of the same commit with the same Go give the same bytes:
 
@@ -12774,15 +12777,16 @@ else can write it. Every key is required, and an unknown key is an error:
 - `socket` is serve's Unix socket. The process that listens on it must run as `serve_uid`, in exactly the
   cgroup `serve_cgroup`. That is the complete cgroup v2 path of serve's unit, as `/proc/<pid>/cgroup` shows it after
   `0::`. A child cgroup does not count, and a path below a `user@<uid>.service` is refused, since that account can make
-  any unit there. magnum-slack says nothing to any other process. Its own unit must not hide other users' processes (`ProtectProc=`), and serve must open the socket itself (no socket activation).
-- `state_dir` keeps which message shows which wait, so a restart posts nothing twice.
+  any unit there. magnum-slack says nothing to any other process. This needs Linux 6.5 or later. Its own unit must not hide other users' processes (`ProtectProc=`), and serve must open the socket itself (no socket activation).
+- `state_dir` keeps which message shows which wait, and the clicks on their way, so a restart posts nothing twice and
+  loses no click. Typed words are deleted from it once serve has them.
 - `health_file` is replaced every 15 seconds and at each change, with mode 0640. Its folder must exist. The file
   holds `written_at`, the `state` (`ok`, `connecting`, `no_socket`, `version_mismatch` or `slack_refused`),
   `slack_ok_at`, and the `posted` waits. Each has its `key` and the `revision` of the question in magnum (0 for a wait
   without a question). A wait is in `posted` only while its message shows that question with open buttons.
 
 The tokens are the systemd credentials `slack-app-token` and `slack-bot-token`. The Slack app needs Socket Mode and
-interactivity, the bot scope `chat:write`, and an app-level token with `connections:write`. Invite the app to the
+interactivity, the bot scope `chat:write`, and an app-level token with `connections:write`. Leave token rotation off: a rotated token ends after 12 hours and is refused. Invite the app to the
 channel. `magnum-slack whoami --json` reads the bot token alone and prints its team, its bot user and its scopes.
 `magnum-slack hello --channel <name or id> --json` reads the bot token alone too. It posts "magnum is connected." in the
 channel and prints `{"v":1,"channel_id":"C...","ts":"..."}`: that id is the config's `channel`. A public channel can be

@@ -91,6 +91,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [services](#services) | Package services is the check of the machine's services that both daemons' work needs: the MySQL the review slots and the factory's copies use, the Redis of a repository whose copies use Redis, and any service a [[pool]] or a [[factory.repo]] lists (Postgres among them). |
 | [settings](#settings) | Package settings is the core of the settings screen (`magnum settings`): the typed allowlist of the settings it may change (Fields), what the user config says for each (Snapshot), the roles a draft resolves to after a restart (Preview), and the save: the draft becomes in-place edits of ~/.config/magnum/config.toml (internal/confedit), checked as `magnum config` checks a file, shown as a diff (Plan), then written atomically with the previous file kept in the config history (Commit), and the daemon asked to restart on it when idle (RequestRestart). |
 | [slackbridge](#slackbridge) | Package slackbridge is magnum-slack: it shows what waits on you as messages with buttons in one Slack channel and passes your click on to `magnum buttons serve` (internal/buttonwire), which carries it out. |
+| [slacktest](#slacktest) | Package slacktest is a fake Slack for tests: its Web API and its Socket Mode on loopback, held to the rules of docs.slack.dev that magnum-slack depends on. |
 | [slots](#slots) | Package slots manages the checkouts magnum reviews in: the Talkable pool slots (~/Projects/talkable.reviewN, provisioned once with bin/worktree-setup and reused) and per-PR worktrees for small repositories, next to the repository's main clone whatever it is named (~/Projects/<owner>-<name>__worktrees/pr-N). |
 | [sqlitetest](#sqlitetest) | Package sqlitetest keeps a test's SQLite database in memory: a private database on one connection, loaded from the image of a database a test binary migrated once, so the test writes no database file. |
 | [staging](#staging) | Package staging tells, for each open PR and each staging environment of its repository, whether the PR is live there (latest), pushed but not yet confirmed by a deployment (pushed), on staging at an older commit (outdated), absent (none), or unknown. |
@@ -46533,8 +46534,11 @@ type Timing struct {
 	Ping   time.Duration // between two pings of a Socket Mode connection
 	// PongWait is how long a ping may stay without an answer.
 	PongWait time.Duration
-	// Click bounds the way of a click to serve and back: Slack wants the acknowledgement within 3 seconds.
-	Click time.Duration
+	// Click bounds the wait of a form for serve's first word, Ack the whole way to the acknowledgement: Slack wants
+	// it within 3 seconds.
+	Click, Ack time.Duration
+	// GiveUp is how long a click that serve cannot take is sent again.
+	GiveUp time.Duration
 	// Drain is how long a connection that Slack replaces still takes what comes on it.
 	Drain time.Duration
 	// BackoffMin and BackoffMax bound the growing wait after a failure, Refused is the wait after a refusal.
@@ -46577,6 +46581,138 @@ type Who struct {
 
 func Whoami(ctx context.Context, base string, bot Token) (Who, error)
     Whoami asks Slack whose token it is (auth.test). A refusal is a *SlackError.
+
+```
+
+## slacktest
+
+```text
+package slacktest // import "github.com/zhuravel/magnum/internal/slackbridge/slacktest"
+
+Package slacktest is a fake Slack for tests: its Web API and its Socket Mode
+on loopback, held to the rules of docs.slack.dev that magnum-slack depends on.
+It imports nothing of magnum.
+
+CONSTANTS
+
+const (
+	Team    = "T0EXAMPLE"
+	User    = "U0EXAMPLE"
+	Channel = "C0EXAMPLE"
+	AppID   = "A0EXAMPLE"
+	Ticket  = "ticket-of-the-link"
+)
+    The ids that the fake knows, and the ticket in the URLs of its connections,
+    which no log may hold.
+
+
+FUNCTIONS
+
+func Dig(v any, path ...any) any
+    Dig follows path, names and indexes, into decoded JSON.
+
+func Eventually(t *testing.T, what string, ok func() bool)
+    Eventually waits up to 10 seconds for ok.
+
+func JSON(v any) string
+    JSON writes v on one line, with <, > and & as they are.
+
+func Reply(w http.ResponseWriter, v Object)
+    Reply answers a call.
+
+func Str(v any, path ...any) string
+    Str is Dig for a string, "" when there is none.
+
+func Token(kind string) string
+    Token makes a string with the shape of a Slack token of this kind ("xoxb"),
+    so that no file holds one.
+
+
+TYPES
+
+type Conn struct {
+	Query string
+
+	// Has unexported fields.
+}
+    Conn is one Socket Mode connection. Query is its URL's, which holds the
+    ticket.
+
+func (c *Conn) Close()
+    Close ends the connection from Slack's side.
+
+type Object = map[string]any
+    Object is a JSON object.
+
+func ClickOn(ts, block string, action Object) Object
+    ClickOn makes the payload of a click by User with one action.
+
+func Submission(meta, text string) Object
+    Submission makes the payload of a sent form. meta is the private_metadata
+    its view was opened with.
+
+type Slack struct {
+	Bot, App string // the two tokens
+	// BotApp is the app that the bot's token belongs to: AppID, unless a test sets another before the first call.
+	BotApp string
+	// Silent: a connection never reads, so it answers no ping. A test sets it before the first call.
+	Silent bool
+
+	// Has unexported fields.
+}
+    Slack is Slack's Web API and Socket Mode on loopback.
+
+func New(t *testing.T) *Slack
+    New starts a Slack that ends with the test.
+
+func (s *Slack) API() string
+    API is the base URL of the Web API; a Socket Mode URL here is ws, not wss.
+
+func (s *Slack) Ack(envelope string) Object
+    Ack waits for the acknowledgement of envelope.
+
+func (s *Slack) Acked(envelope string) bool
+    Acked says whether envelope was acknowledged.
+
+func (s *Slack) Click(ts, label string) Object
+    Click makes the payload of a click on the button named label.
+
+func (s *Slack) Close()
+    Close ends the server: nobody listens any more.
+
+func (s *Slack) Conn(i int) *Conn
+    Conn waits for the i-th connection.
+
+func (s *Slack) Delete(ts string)
+    Delete removes a message, as a person can.
+
+func (s *Slack) Deliver(envelope string, payload Object) Object
+    Deliver sends an interaction on the newest connection and waits for its
+    acknowledgement.
+
+func (s *Slack) Do(w http.ResponseWriter, method string, body Object)
+    Do is Slack's own answer.
+
+func (s *Slack) Element(ts, label string) (block string, el Object)
+    Element finds a button or menu of a message by its label's end.
+
+func (s *Slack) Made(method string) []Object
+    Made gives the bodies of the calls of method so far.
+
+func (s *Slack) Message(i int) string
+    Message waits for the i-th message posted and gives its ts.
+
+func (s *Slack) OnCall(f func(w http.ResponseWriter, method string, body Object) bool)
+    OnCall lets f answer a call itself (true: it did); nil ends that.
+
+func (s *Slack) Send(c *Conn, v any)
+    Send writes one frame on c.
+
+func (s *Slack) Shown(ts string) string
+    Shown gives the message as it stands, in JSON.
+
+func (s *Slack) Shows(ts, words string)
+    Shows waits until the message holds words.
 
 ```
 

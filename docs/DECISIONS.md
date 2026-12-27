@@ -30232,7 +30232,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - A binary and a system user apart: the agents run as the account that owns magnum, which can read and replace what
     it owns. magnum-slack holds the two tokens and passes a click on; it reads no registry, repository or login.
   - serve's socket is in that same account's hands, so magnum-slack asks the kernel who listens: the user id, and the
-    process's cgroup, with the process held by a pidfd while the cgroup is read. The cgroup must be exactly the configured
+    process's cgroup, with the process held by a pidfd from the socket itself (`SO_PEERPIDFD`, Linux 6.5; an
+    older kernel is refused, since a pid alone can name another process by then) while the cgroup is read. The cgroup must be exactly the configured
     path: serve's unit runs in the account's slice, where root alone makes units. A path below the account's own
     systemd manager (`user@<uid>.service`) is refused in the config, since the account makes any unit there.
   - The health file names magnum's question revision (`asked_revision`), not the message's, which grows for a reminder
@@ -30240,13 +30241,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - `magnum-slack hello` finds the channel's id by a post, since `chat:write` cannot list channels. It posts once: after an
     unknown result a second try could post twice.
   - One connection per question to serve, so a late answer never meets another question.
-  - A click is passed on before Slack gets its acknowledgement, within 2.5 s. With no answer in time the message says
-    that the result is not known, never that nothing happened, and keeps its buttons: serve takes one choice only.
+  - A click is on disk before Slack gets its acknowledgement: Slack never sends an acknowledged click again. It goes to
+    serve under one envelope until serve gives a receipt, for 30 minutes at most, over a restart of either program, and
+    its receipt is followed then. After the 30 minutes the message says that nothing was done, or that the result is not
+    known when one sending had no answer. Typed words leave the state once serve has them, so the message never shows them.
+  - The message names who chose only after magnum did it. An outcome for an older revision, or of a click that lost, goes
+    to its user alone and never changes another card.
+  - A rotated token is refused at the start: it ends after 12 hours, and refreshing it needs a secret on the server.
   - A message is written down before it is posted, by a random id that its block ids hold. The scope `chat:write` cannot
     read the channel, so after a crash between the post and its record a second message appears; a click on the
     first still counts, since Slack sends the block id with it. At most 5 posts of a wait go without an answer.
   - Only a wait that serve names as ended closes its message. A changed question edits the message; the next one after an
-    answer or a reminder is a new message, since Slack announces no edit.
+    answer or a due reminder is a new message, since Slack announces no edit.
   - The WebSocket is github.com/coder/websocket (ISC, no dependencies of its own): Socket Mode needs one, the standard
     library has none. The six Web API calls are net/http, with no redirect followed.
   - Rejected: Slack's own SDK or Bolt (far more than six calls), response_url for the note to a stranger (a URL from a
@@ -30288,7 +30294,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     hash: who reads the journal can press nothing.
   - Rejected: a state on each offer (the registry's question is asked instead, which cannot disagree with itself), and
     deciding in serve which of two clicks wins (the daemon's transaction does).
-  Tests: `internal/buttonserve/*_test.go` (the real protocol and the real factory engine over a registry file),
+  Tests: `internal/buttonserve/*_test.go` (the real protocol and the real factory engine over a registry file;
+  `joint_test.go` runs the real magnum-slack bridge against the real serve, with a small Slack of `slacktest`),
   `internal/waitact/waitact_test.go`, `internal/cli/buttons_test.go`, `internal/factory/registry/offers_test.go`. No new
   dependencies.
 - **A page can say which task asks what: `needs-<daemon>.json` beside the alert spool's records** (2026-12-27). On the
