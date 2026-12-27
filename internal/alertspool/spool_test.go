@@ -328,6 +328,9 @@ func TestTheGoldenFixturesAreTheWritersOutput(t *testing.T) {
 			}
 			continue
 		}
+		if strings.HasPrefix(name, "needs-") { // needs_test.go
+			continue
+		}
 		if err := Check(want); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}

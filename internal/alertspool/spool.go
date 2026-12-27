@@ -5,9 +5,14 @@
 // and posts from. magnum never holds the watcher's webhook and never posts:
 // it only writes these files. A record carries no free text (no pane line,
 // PR title, error string or repository name): enums, a tool's name,
-// numbers in fixed ranges and times. Its one read (Unresumed) is a
-// daemon's own pauses that no resume followed, for the factory, whose
-// pauses a restart drops. It imports the standard library and fsx alone.
+// numbers in fixed ranges and times. One file beside the records does hold
+// text, needs-<daemon>.json (needs.go, PutNeeds): what waits on you, with
+// titles and questions, so that a page can say which task asks what. Its
+// text comes from tickets, PRs and agents, so it is untrusted, plain and
+// unescaped: each reader escapes it for where it shows it, and a watcher
+// that does not read it loses nothing of the records. The package's one
+// read (Unresumed) is a daemon's own pauses that no resume followed, for
+// the factory, whose pauses a restart drops. It imports the standard library and fsx alone.
 package alertspool
 
 import (
@@ -253,6 +258,11 @@ func heartbeat(d Daemon, at time.Time, tick uint64) []byte {
 type Spool struct {
 	Dir    string
 	Daemon Daemon
+	// ReplaceNeeds writes the file of PutNeeds in the place of its rename
+	// in Dir, for a test of a disk that fails or hangs; nil in a daemon.
+	ReplaceNeeds func(data []byte) error
+
+	needs needsFile // PutNeeds, under a lock of its own (needs.go)
 
 	mu      sync.Mutex
 	last    int64   // the newest record's name time, so two records never share a name
