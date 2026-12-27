@@ -3325,6 +3325,7 @@ func (h *harness) stop() {
 		e.stagingWG.Wait()
 		e.sweepWG.Wait()
 		e.shellWG.Wait()
+		h.d.Alerts.WaitNeeds()
 		h.replies.Wait() // last: the jobs above submit the prompts
 		close(done)
 	}()

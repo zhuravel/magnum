@@ -22,6 +22,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/engine"
@@ -292,20 +293,30 @@ var errOwnUnread = errors.New("your own PRs were not read")
 // failed, and when ctx ended before the read did. A factory registry this
 // build does not read leaves your own PRs read, so the count stands.
 func reviewNeedsCount(ctx context.Context, c *Context, st *store.Store) (int, error) {
+	n, err := reviewNeeds(ctx, c, st)
+	return n.Count, err
+}
+
+// reviewNeeds is reviewNeedsCount's read with the first of its items as
+// the alert spool's needs-review.json has them (needs_file.go).
+func reviewNeeds(ctx context.Context, c *Context, st *store.Store) (alertspool.Needs, error) {
 	r := gatherNeedsRead(ctx, c, st)
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return alertspool.Needs{}, err
 	}
 	if !r.list.Review {
-		return 0, errReviewUnread
+		return alertspool.Needs{}, errReviewUnread
 	}
 	if !r.ownRead {
-		return 0, errOwnUnread
+		return alertspool.Needs{}, errOwnUnread
 	}
-	n := 0
+	var n alertspool.Needs
 	for _, it := range r.list.Items {
-		if it.Daemon == needyou.DaemonReview {
-			n++
+		if it.Daemon != needyou.DaemonReview {
+			continue
+		}
+		if n.Count++; len(n.Items) < alertspool.MaxNeeds {
+			n.Items = append(n.Items, reviewNeed(c.Config, it, r.rows))
 		}
 	}
 	return n, nil
@@ -323,7 +334,7 @@ func daemonNeeds(c *Context, a *app.App) func(*engine.Deps) {
 			return
 		}
 		st := a.Store
-		d.ReviewNeeds = func(ctx context.Context) (int, error) { return reviewNeedsCount(ctx, c, st) }
+		d.ReviewNeeds = func(ctx context.Context) (alertspool.Needs, error) { return reviewNeeds(ctx, c, st) }
 	}
 }
 
