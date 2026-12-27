@@ -37,6 +37,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [alertspool](#alertspool) | Package alertspool writes magnum's alert spool, contract v1: fixed-shape JSON records of the daemons' changes of state that need you (a kind paused, a stalled loop, a machine stop, an approval posted as you), and each daemon's heartbeat, into one directory a watcher of the server reads and posts from. |
 | [app](#app) | Package app wires magnum's components from config.toml: the store, the subprocess runner (wrapped in execx.DryRun under --dry-run), the herdr, GitHub, MySQL and git clients, the identities, and the slots, inventory, agents, pipeline, cleanup and notify layers built on top of them. |
 | [attention](#attention) | Package attention explains why a PR needs the user. |
+| [buttonwire](#buttonwire) | Package buttonwire is the protocol between `magnum buttons serve`, which knows what waits on you and carries out an answer, and magnum-slack, which shows a wait in Slack and passes a click on: the messages, their limits, and the strict reader and writer both ends use. |
 | [cleanup](#cleanup) | Package cleanup builds and applies storage cleanup plans: releasing the slots of closed PRs, removing per-PR worktrees and surplus pool slots, dropping orphan per-worktree databases and resetting a manual worktree (talkable.repoN). |
 | [cli](#cli) | Package cli wires the subcommands into a cobra command tree built per call. |
 | [confedit](#confedit) | Package confedit edits a TOML config file in place: a value replaced, a key or a table added, a key removed, and every other byte (comments, alignment, blank lines, line endings) kept as it was. |
@@ -88,6 +89,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [scrub](#scrub) | Package scrub masks the secrets, emails and host names in text before magnum keeps or shows it. |
 | [services](#services) | Package services is the check of the machine's services that both daemons' work needs: the MySQL the review slots and the factory's copies use, the Redis of a repository whose copies use Redis, and any service a [[pool]] or a [[factory.repo]] lists (Postgres among them). |
 | [settings](#settings) | Package settings is the core of the settings screen (`magnum settings`): the typed allowlist of the settings it may change (Fields), what the user config says for each (Snapshot), the roles a draft resolves to after a restart (Preview), and the save: the draft becomes in-place edits of ~/.config/magnum/config.toml (internal/confedit), checked as `magnum config` checks a file, shown as a diff (Plan), then written atomically with the previous file kept in the config history (Commit), and the daemon asked to restart on it when idle (RequestRestart). |
+| [slackbridge](#slackbridge) | Package slackbridge is magnum-slack: it shows what waits on you as messages with buttons in one Slack channel and passes your click on to `magnum buttons serve` (internal/buttonwire), which carries it out. |
 | [slots](#slots) | Package slots manages the checkouts magnum reviews in: the Talkable pool slots (~/Projects/talkable.reviewN, provisioned once with bin/worktree-setup and reused) and per-PR worktrees for small repositories, next to the repository's main clone whatever it is named (~/Projects/<owner>-<name>__worktrees/pr-N). |
 | [sqlitetest](#sqlitetest) | Package sqlitetest keeps a test's SQLite database in memory: a private database on one connection, loaded from the image of a database a test binary migrated once, so the test writes no database file. |
 | [staging](#staging) | Package staging tells, for each open PR and each staging environment of its repository, whether the PR is live there (latest), pushed but not yet confirmed by a deployment (pushed), on staging at an older commit (outdated), absent (none), or unknown. |
@@ -6213,6 +6215,281 @@ func Explain(kind, msg, ref string) Reason
     Explain reads why a PR needs the user from the stored error msg (the PR's
     last_error) and kind (the engine's why, "" when unknown: then inferred).
     ref is how the user names the PR (talkable#9992), used in Fix.
+
+```
+
+## buttonwire
+
+```text
+package buttonwire // import "github.com/zhuravel/magnum/internal/buttonwire"
+
+Package buttonwire is the protocol between `magnum buttons serve`, which knows
+what waits on you and carries out an answer, and magnum-slack, which shows a
+wait in Slack and passes a click on: the messages, their limits, and the strict
+reader and writer both ends use. It imports only the standard library.
+
+The transport is a Unix stream socket that serve listens on. Each side first
+writes one Hello line, then magnum-slack writes Request lines and serve answers
+each with one Reply line, in order. A line is one JSON object that ends in a
+newline and has at most MaxLine bytes. A reader ignores a field it does not know
+and refuses an enum value it does not know, a count or a text over its limit,
+and a line that is too long: after a refusal the connection is over. Every text
+is plain text: magnum-slack alone escapes it for Slack.
+
+CONSTANTS
+
+const (
+	MaxLine     = 256 << 10
+	MaxWaits    = 50
+	MaxEnded    = 200
+	MaxOptions  = 20
+	MaxOffers   = 30
+	MaxKey      = 200
+	MaxTitle    = 300
+	MaxLink     = 2000
+	MaxKind     = 100
+	MaxQuestion = 3000
+	MaxContext  = 2000
+	MaxLabel    = 200
+	MaxMeans    = 1000
+	MaxWords    = 1000
+	// MaxText bounds a free answer: the most a Slack text input takes.
+	MaxText = 3000
+)
+    The limits of a message. Counts are entries, the others characters (not
+    bytes), except MaxLine.
+
+const Version = 1
+    Version is the protocol's version. Another one in a Hello means that the two
+    programs do no work together.
+
+
+VARIABLES
+
+var (
+	// ErrVersion says that the other side speaks another version of the protocol.
+	ErrVersion = errors.New("the other side speaks another version of the protocol")
+	// ErrTooLong says that a line is longer than MaxLine.
+	ErrTooLong = fmt.Errorf("a line is longer than %d bytes", MaxLine)
+	// ErrInvalid says that a message breaks a rule of the protocol. The error that wraps it names the field, never its value.
+	ErrInvalid = errors.New("not a valid message")
+)
+
+FUNCTIONS
+
+func IsOfferID(s string) bool
+    IsOfferID says whether s has the shape of an offer's id.
+
+func IsSlackID(s string) bool
+    IsSlackID says whether s has the shape of a Slack id (a team, a user,
+    a channel, an app).
+
+func IsTS(s string) bool
+    IsTS says whether s has the shape of a Slack message's timestamp, which is
+    its id in its channel.
+
+
+TYPES
+
+type Conn struct {
+	// Peer is the other side's hello.
+	Peer Hello
+
+	// Has unexported fields.
+}
+    Conn is one connection after its hellos.
+
+func Handshake(rw io.ReadWriter, own Hello) (*Conn, error)
+    Handshake writes own as the first line and reads the other side's. Another
+    version is ErrVersion. The caller sets the deadlines on rw, and has checked
+    who is at the other end first.
+
+func (c *Conn) ReadReply() (Reply, error)
+    ReadReply reads the answer to the last request written.
+
+func (c *Conn) ReadRequest() (Request, error)
+    ReadRequest reads the next request. io.EOF: the other side is done.
+
+func (c *Conn) WriteReply(r Reply) error
+    WriteReply writes the answer to the last request read.
+
+func (c *Conn) WriteRequest(r Request) error
+    WriteRequest and ReadRequest move one request; both refuse one that breaks
+    the protocol.
+
+type Ended struct {
+	Key      string `json:"key"`
+	Revision int64  `json:"revision"`
+	Words    string `json:"words"`
+}
+    Ended says that the waits of Key up to Revision are over, in words ("Ended
+    in magnum at 14:05").
+
+type Group string
+    Group says what an offer does.
+
+const (
+	GroupOption   Group = "option"
+	GroupOwnWords Group = "own_words"
+	GroupRemind   Group = "remind"
+)
+    The groups: an option of the question, an answer in your own words (a form),
+    and a later reminder.
+
+type Hello struct {
+	V       int    `json:"v"`
+	Program string `json:"program"`
+	Commit  string `json:"commit"`
+}
+    Hello is the first line each side writes.
+
+type List struct {
+	Waits []Wait  `json:"waits"`
+	Ended []Ended `json:"ended"`
+}
+    List is what waits, and what no longer does. A wait that is in neither is
+    left as it is: only an entry of Ended closes a message, so a partial read of
+    the waits closes nothing. Serve names an ended wait for at least as long as
+    its offers could live (7 days).
+
+type Offer struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Style Style  `json:"style,omitempty"`
+	Group Group  `json:"group"`
+}
+    Offer is one button. ID is random and secret to the message: whoever sends
+    it in a take, as the user serve knows, makes the choice. The label of an
+    option's offer is the option's.
+
+type Option struct {
+	Label string `json:"label"`
+	Means string `json:"means,omitempty"`
+	// OnlyInMagnum: the option does more than answer, so it has no offer.
+	OnlyInMagnum bool `json:"only_in_magnum,omitempty"`
+}
+    Option is one answer the question names.
+
+type Posted struct {
+	Key      string `json:"key"`
+	Revision int64  `json:"revision"`
+	Channel  string `json:"channel"`
+	TS       string `json:"ts"`
+}
+    Posted says which message shows a wait's revision, and with it its offers.
+    It is sent before a take of that message's offers. A wait can have more than
+    one message: after a crash between the post and its record a second one is
+    posted, and the first is named here when somebody clicks on it.
+
+type Reply struct {
+	Type   ReplyType `json:"type"`
+	List   *List     `json:"list,omitempty"`
+	Result *Result   `json:"result,omitempty"`
+	// Error holds serve's words for a request it could not work on.
+	Error string `json:"error,omitempty"`
+}
+    Reply is one line from serve.
+
+func (r Reply) Validate() error
+    Validate checks the reply against the protocol.
+
+type ReplyType string
+    ReplyType names serve's answer: Waits to a list, Result to a take and to a
+    result, OK to a posted, and Error to any of them.
+
+const (
+	ReplyWaits  ReplyType = "waits"
+	ReplyResult ReplyType = "result"
+	ReplyOK     ReplyType = "ok"
+	ReplyError  ReplyType = "error"
+)
+    The replies.
+
+type Request struct {
+	Type    RequestType `json:"type"`
+	Take    *Take       `json:"take,omitempty"`
+	Posted  *Posted     `json:"posted,omitempty"`
+	Receipt string      `json:"receipt,omitempty"`
+}
+    Request is one line from magnum-slack. Take is set for a take alone,
+    Posted for a posted alone and Receipt for a result alone.
+
+func (r Request) Validate() error
+    Validate checks the request against the protocol.
+
+type RequestType string
+    RequestType names what magnum-slack asks for.
+
+const (
+	RequestList   RequestType = "list"
+	RequestTake   RequestType = "take"
+	RequestPosted RequestType = "posted"
+	RequestResult RequestType = "result"
+)
+    The requests: the waits, a click, where a message stands, and what became of
+    a click that still ran.
+
+type Result struct {
+	State   State  `json:"state"`
+	Words   string `json:"words"`
+	Receipt string `json:"receipt,omitempty"`
+}
+    Result is the outcome of a click. Receipt is set at least while it runs.
+
+type State string
+    State is what became of a click.
+
+const (
+	StateDone    State = "done"
+	StateRunning State = "running"
+	StateRefused State = "refused"
+	StateStale   State = "stale"
+	StateUsed    State = "used"
+	StateUnknown State = "unknown"
+)
+    The states. Done: it is carried out. Running: serve wrote it down and works
+    on it; ask again with the receipt. Refused: nothing was done and the offer
+    still stands, so a form can be sent again. Stale: the offer no longer fits
+    what waits. Used: somebody chose before. Unknown: serve cannot say.
+
+type Style string
+    Style is a button's color.
+
+const (
+	StyleNone    Style = ""
+	StylePrimary Style = "primary"
+	StyleDanger  Style = "danger"
+)
+    The styles: Slack's gray, green (the recommended option) and red.
+
+type Take struct {
+	Offer    string `json:"offer"`
+	Team     string `json:"team"`
+	User     string `json:"user"`
+	Envelope string `json:"envelope"`
+	Channel  string `json:"channel"`
+	TS       string `json:"ts"`
+	Text     string `json:"text,omitempty"`
+}
+    Take is one click, or one form sent. Envelope is Slack's id of the delivery:
+    the same one again gets the first outcome again. Text is the answer of an
+    OwnWords offer and empty for any other.
+
+type Wait struct {
+	Key      string    `json:"key"`
+	Revision int64     `json:"revision"`
+	Title    string    `json:"title"`
+	Link     string    `json:"link,omitempty"` // https, or none
+	Kind     string    `json:"kind"`           // the kind of wait, in words
+	Question string    `json:"question"`
+	Context  string    `json:"context,omitempty"`
+	Options  []Option  `json:"options,omitempty"`
+	Since    time.Time `json:"since"`
+	Offers   []Offer   `json:"offers,omitempty"`
+}
+    Wait is one thing that waits on you. Revision grows each time the message
+    must change: another question, or a reminder that is due. Its offers belong
+    to that revision; magnum-slack shows the ones it read first.
 
 ```
 
@@ -45631,6 +45908,206 @@ type WatchInfo struct {
 	Line    int // its header's line
 }
     WatchInfo is one [[watch]] of the user file.
+
+```
+
+## slackbridge
+
+```text
+package slackbridge // import "github.com/zhuravel/magnum/internal/slackbridge"
+
+Package slackbridge is magnum-slack: it shows what waits on you as messages with
+buttons in one Slack channel and passes your click on to `magnum buttons serve`
+(internal/buttonwire), which carries it out. It holds the Slack tokens and
+nothing of magnum: no registry, no repository, no login.
+
+It is in its own package and binary because the agents run as the account that
+owns magnum: that account can read and replace what it owns, so the tokens live
+with another system user.
+
+CONSTANTS
+
+const (
+	AppCredential = "slack-app-token" //nolint:gosec // a file's name
+	BotCredential = "slack-bot-token" //nolint:gosec // a file's name
+)
+    The credentials' names in systemd's $CREDENTIALS_DIRECTORY.
+
+const SlackAPI = "https://slack.com/api/"
+    SlackAPI is where Slack's Web API answers.
+
+
+VARIABLES
+
+var (
+	// ErrOff: there is no config or no credential, so magnum-slack is not set up.
+	ErrOff = errors.New("magnum-slack is off")
+	// ErrConfig: the config or a credential is there and cannot be used.
+	ErrConfig = errors.New("the setup is not valid")
+	// ErrHealthFolder: the health file's folder is missing or cannot be written.
+	ErrHealthFolder = errors.New("the health file cannot be written")
+	// ErrState: the state directory cannot be used, or its file cannot be read.
+	ErrState = errors.New("the state cannot be used")
+)
+    Why a start is refused. Each error of LoadConfig, ReadToken and New wraps
+    one of them.
+
+var ErrPeer = errors.New("the program on the socket is not magnum buttons serve")
+    ErrPeer says that the process that listens on serve's socket is not serve.
+
+
+TYPES
+
+type Bridge struct {
+	// Has unexported fields.
+}
+    Bridge is one run of magnum-slack.
+
+func New(o Options) (*Bridge, error)
+    New checks that the folders can be written and reads the state. Its errors
+    wrap ErrHealthFolder or ErrState.
+
+func (b *Bridge) Run(ctx context.Context) error
+    Run works until ctx ends, then finishes the clicks and the call in flight.
+    It is called once.
+
+type Config struct {
+	// Socket is the path of serve's Unix socket. ServeUID and ServeUnit say who must listen on it: the user
+	// id, and the systemd system unit whose cgroup the process is in.
+	Socket    string `json:"socket"`
+	ServeUID  int    `json:"serve_uid"`
+	ServeUnit string `json:"serve_unit"`
+	// Team and User are the ids of the one person who may click, Channel the id of the channel.
+	Team    string `json:"team"`
+	User    string `json:"user"`
+	Channel string `json:"channel"`
+	// StateDir keeps which message shows which wait. HealthFile is the file the alerts page reads.
+	StateDir   string `json:"state_dir"`
+	HealthFile string `json:"health_file"`
+}
+    Config is magnum-slack's config file: one JSON object, owned by root,
+    that nobody else can write.
+
+func LoadConfig(path string, owner int) (Config, error)
+    LoadConfig reads the config at path, which must belong to the user id owner
+    (root's) and be writable by nobody else. A key it does not know is an error.
+
+type Health struct {
+	V         int         `json:"v"`
+	WrittenAt time.Time   `json:"written_at"`
+	State     HealthState `json:"state"`
+	// SlackOKAt is when Slack last answered well: a call, a hello or a ping.
+	SlackOKAt time.Time `json:"slack_ok_at,omitzero"`
+	// Posted lists the waits that a message in the channel shows now, at their newest revision.
+	Posted []HealthPosted `json:"posted"`
+}
+    Health is the health file. A reader looks at WrittenAt first: an old file
+    says nothing.
+
+type HealthPosted struct {
+	Key      string    `json:"key"`
+	Revision int64     `json:"revision"`
+	PostedAt time.Time `json:"posted_at"`
+}
+    HealthPosted is one of them.
+
+type HealthState string
+    HealthState is magnum-slack's own word for how it goes.
+
+const (
+	HealthRefused    HealthState = "slack_refused"    // Slack refuses a token, a scope or the channel
+	HealthVersion    HealthState = "version_mismatch" // serve speaks another version of the protocol
+	HealthNoSocket   HealthState = "no_socket"        // serve does not answer, or another program is on its socket
+	HealthConnecting HealthState = "connecting"       // no Socket Mode connection, or magnum-slack ended
+	HealthOK         HealthState = "ok"
+)
+    The states, the one that needs a person first: when several hold, the file
+    names the first.
+
+type Options struct {
+	Config   Config
+	App, Bot Token
+	Peer     PeerCheck
+	Commit   string // for the hello
+	Log      *slog.Logger
+	APIBase  string              // SlackAPI
+	LinkOK   func(*url.URL) bool // whether a Socket Mode URL may be dialed; nil: a wss one of slack.com
+	Timing   Timing
+}
+    Options is what New needs.
+
+type PeerCheck interface {
+	// Check is nil when the other end is serve, and an ErrPeer or the system's error when it is not or
+	// nobody can tell.
+	Check(c *net.UnixConn) error
+}
+    PeerCheck says who is at the other end of a connection, before anything is
+    written to it or read from it.
+
+func NewPeerCheck(int, string) (PeerCheck, error)
+    NewPeerCheck fails here: the check needs Linux's cgroups and systemd.
+
+type SlackError struct {
+	Method string
+	// Code is Slack's error code ("invalid_auth"), or "unknown_error" for one of another shape.
+	Code string
+}
+    SlackError is Slack's refusal of a call.
+
+func (e *SlackError) Error() string
+
+type Timing struct {
+	List   time.Duration // between two looks at what waits
+	Follow time.Duration // between two questions about a click that runs
+	Health time.Duration // between two writes of the health file; a change writes it at once
+	Pace   time.Duration // between two posts: Slack takes about one a second in a channel
+	Ping   time.Duration // between two pings of a Socket Mode connection
+	// PongWait is how long a ping may stay without an answer.
+	PongWait time.Duration
+	// Click bounds the way of a click to serve and back: Slack wants the acknowledgement within 3 seconds.
+	Click time.Duration
+	// Drain is how long a connection that Slack replaces still takes what comes on it.
+	Drain time.Duration
+	// BackoffMin and BackoffMax bound the growing wait after a failure, Refused is the wait after a refusal.
+	BackoffMin, BackoffMax, Refused time.Duration
+	API                             time.Duration // one call of Slack's Web API
+}
+    Timing holds the waits and limits of a run.
+
+func DefaultTiming() Timing
+    DefaultTiming is what magnum-slack runs with.
+
+type Token struct {
+	// Has unexported fields.
+}
+    Token is a Slack token. It never prints itself.
+
+func ReadToken(dir, name string) (Token, error)
+    ReadToken reads the credential name from dir. Its errors never quote what
+    the file holds.
+
+func (Token) Format(f fmt.State, _ rune)
+    Format is String for every verb.
+
+func (Token) GoString() string
+    GoString is String for %#v.
+
+func (Token) LogValue() slog.Value
+    LogValue is String for slog.
+
+func (Token) String() string
+    String gives a placeholder, as every way to print a token does.
+
+type Who struct {
+	V         int      `json:"v"`
+	TeamID    string   `json:"team_id"`
+	BotUserID string   `json:"bot_user_id"`
+	Scopes    []string `json:"scopes"`
+}
+    Who is what `magnum-slack whoami --json` prints of a bot token.
+
+func Whoami(ctx context.Context, base string, bot Token) (Who, error)
+    Whoami asks Slack whose token it is (auth.test). A refusal is a *SlackError.
 
 ```
 
