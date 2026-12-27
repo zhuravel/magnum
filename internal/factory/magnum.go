@@ -94,12 +94,11 @@ func refuseMagnumMigration(from, to int) error {
 // an error and keeps its file; nil and no error when there is no registry,
 // which it never creates.
 func (m *magnumRegistry) open() (*store.Store, error) {
-	if _, err := os.Stat(m.l.DB()); errors.Is(err, fs.ErrNotExist) {
+	st, err := store.OpenWith(m.l.DB(), store.Options{BeforeMigrate: refuseMagnumMigration, QueryOnly: true, MustExist: true})
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
-	} else if err != nil {
-		return nil, fmt.Errorf("magnum's registry: %w", err)
 	}
-	return store.OpenWith(m.l.DB(), store.Options{BeforeMigrate: refuseMagnumMigration, QueryOnly: true})
+	return st, err
 }
 
 // Busy reports whether magnum's review rounds fill its limit

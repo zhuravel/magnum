@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -177,6 +178,9 @@ func (s *factoryScreenSource) agentsStore() (*store.Store, error) {
 		return st, nil
 	}
 	st, err := openFactoryAgentsStore(s.c.Layout)
+	if errors.Is(err, fs.ErrNotExist) { // moved away since
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -191,10 +195,11 @@ func (s *factoryScreenSource) agentsStore() (*store.Store, error) {
 }
 
 // openFactoryAgentsStore opens the factory's agents store, which the CLI
-// never migrates: a store that needs it is the factory daemon's to migrate
+// never makes (a missing one is an fs.ErrNotExist) and never migrates: a
+// store that needs it is the factory daemon's to migrate
 // when it starts on this build.
 func openFactoryAgentsStore(l paths.Layout) (*store.Store, error) {
-	return store.OpenWith(l.FactoryAgentsDB(), store.Options{BeforeMigrate: func(from, to int) error {
+	return store.OpenWith(l.FactoryAgentsDB(), store.Options{MustExist: true, BeforeMigrate: func(from, to int) error {
 		return fmt.Errorf("the factory's agents store is at schema %d and this build needs %d: the factory daemon migrates it "+
 			"when it starts on this build (`magnum factory install`)", from, to)
 	}})

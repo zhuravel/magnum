@@ -25,7 +25,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
@@ -89,15 +88,13 @@ var readLiveSessions = func(ctx context.Context, st *store.Store) ([]store.Sessi
 // that is no database or a store at another schema than this build's. A
 // variable, so that a test counts the opens one refresh makes.
 var openFactoryAgents = func(l paths.Layout) (*store.Store, error) {
-	path := l.FactoryAgentsDB()
-	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	return store.OpenWith(path, store.Options{QueryOnly: true, BeforeMigrate: func(from, to int) error {
+	st, err := store.OpenWith(l.FactoryAgentsDB(), store.Options{QueryOnly: true, MustExist: true, BeforeMigrate: func(from, to int) error {
 		return fmt.Errorf("the factory's agents store is at schema %d and this build reads %d", from, to)
 	}})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return st, err
 }
 
 // readFixerPanes reads the panes at work of one refresh: magnum's open

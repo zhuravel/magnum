@@ -425,11 +425,15 @@ func (s *Server) show(ctx context.Context, x seen, old wait, card int64, now tim
 	return w, offers, nil
 }
 
-// message is the wait of x as magnum-slack shows it, without its revision and buttons.
+// message is the wait of x as magnum-slack shows it, without its revision and buttons. The needs list knows since when
+// a question waits on you; it is read apart from x, so any other card says the start of the very wait it is for.
 func message(x seen, needs []needyou.Item) buttonwire.Wait {
 	ask := x.ask
 	w := buttonwire.Wait{Key: x.key, AskedRevision: int64(ask.Revision), Title: x.title, Kind: ask.Kind, Question: ask.Question, Context: ask.Context,
 		Options: ask.Options, Since: ask.Asked, Link: x.link}
+	if ask.Act != waitact.ActAnswer {
+		return w
+	}
 	if i := slices.IndexFunc(needs, func(it needyou.Item) bool { return it.Key == x.key || slices.Contains(it.Keys, x.key) }); i >= 0 && !needs[i].Since.IsZero() {
 		w.Since = needs[i].Since
 	}
@@ -608,7 +612,11 @@ func (c closure) late() buttonwire.Result {
 	if c.done != "" {
 		return buttonwire.Result{State: buttonwire.StateUsed, Words: "Already " + strings.ToLower(c.done[:1]) + c.done[1:] + c.when() + after(c.answer) + ". This click changed nothing."}
 	}
-	return buttonwire.Result{State: buttonwire.StateStale, Words: fmt.Sprintf("%s%s, so this button does not fit any more. Nothing was done.", c.reason, c.when())}
+	r := buttonwire.Result{State: buttonwire.StateStale, Words: fmt.Sprintf("%s%s, so this button does not fit any more. Nothing was done.", c.reason, c.when())}
+	if c.still { // the card stays, and the next list edits it
+		r.State = buttonwire.StateRefused
+	}
+	return r
 }
 
 func (c closure) when() string {

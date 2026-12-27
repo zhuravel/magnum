@@ -254,7 +254,18 @@ func TestAPathOfTheMachineIsHiddenAndARouteIsNot(t *testing.T) {
 			t.Errorf("%s gives %q", p, got)
 		}
 	}
-	for _, s := range []string{"Add /api/v1/coupons", "Move app/data/export", "Drop /datasets/new and /users/7", "and/or", "Serve /data"} {
+	for in, want := range map[string]string{
+		"Read file:///workspace/customer/plan":        "Read (a path)",
+		"Read (file:///workspace/a,b/customer), then": "Read ((a path)), then",
+		"Read FILE://build-host/workspace/plan now":   "Read (a path) now",
+		"Read `file:/workspace/o'brien/plan`.":        "Read `(a path)`.",
+		"file://localhost/srv/a file:///workspace/b":  "(a path) (a path)",
+	} {
+		if got := Text(in, 100); got != want {
+			t.Errorf("%q became %q, want %q", in, got, want)
+		}
+	}
+	for _, s := range []string{"A profile:/x stays", "Add /api/v1/coupons", "Move app/data/export", "Drop /datasets/new and /users/7", "and/or", "Serve /data"} {
 		if got := Text(s, 100); got != s {
 			t.Errorf("%q became %q", s, got)
 		}

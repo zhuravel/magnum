@@ -12873,9 +12873,11 @@ the click counts.
   in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on" and "Review again" have the same reminders. Two options with the same label get no button. A
   reminder keeps the message quiet, and asks again in a new message if the
   question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets new ones after 5.
-- **What the channel reads.** Secrets and the absolute paths of a machine (`/home/…`, `/srv/…`, `/etc/…`) are masked; a
-  route such as `/api/v1/coupons` stays. A message never shows an answer that you typed, in Slack or in magnum: it says where and
+- **What the channel reads.** Secrets and the absolute paths of a machine (`/home/…`, `/srv/…`, `/etc/…`) are masked, and
+  so is every `file:` link; a route such as `/api/v1/coupons` stays. A message never shows an answer that you typed, in Slack or in magnum: it says where and
   when the question was answered. If you click too late, you alone read the answer that stands.
+- **When you press an old button** and the task or the PR still waits on you, only in other words, nothing is done. The
+  message says why, stays open and gets the new words and buttons.
 - **When a click's daemon does not run.** The message says which one, that nothing was done yet, and until when the daemon
   still takes the click. After that the buttons come back.
 - **Two deadlines of 30 minutes.** The first runs from your click until serve has it. The second runs from the moment
@@ -12898,12 +12900,22 @@ the click counts.
 | `Restart=on-failure`, `RestartPreventExitStatus=2 3 4` | see the statuses below |
 | no `.socket` unit | serve opens the socket itself |
 
-**The two programs can be of different builds.** They are installed apart, and "Go on" and "Review again" changed nothing
+**serve is of the daemons' build.** It reads their two registries, and only at the schemas of its own build: beside a
+daemon of another schema it lists nothing of that registry and takes no click for it, and says so in its log. The
+messages in Slack stay as they are meanwhile. So update serve and both daemons together, from the same build.
+
+**To go back to an older build** you need, with serve and both daemons stopped:
+
+1. The older build for all three. An older serve alone does not help, since it does not read the newer registries.
+2. The registries at the older schemas: a copy from before the update (`magnum registry snapshot` makes one) of each of
+   `magnum.db`, `factory/agents.db` and `factory/factory.db` whose schema the update changed. No build turns a schema back, and an older daemon refuses a newer registry. What happened after the copy is not in it.
+3. serve's file `buttons.db` moved away when its schema changed: an older serve refuses to start on a newer one. The
+   questions that still wait then get new buttons in Slack.
+
+**magnum-slack can be of another build.** It is installed apart and reads no registry, and "Go on" and "Review again" changed nothing
 in how they talk: each is a wait without options and with one plain button, which every magnum-slack shows and passes on.
 So a newer serve with an older magnum-slack shows all cards, these too, and an older serve with a newer magnum-slack shows the
-questions alone. Update serve to get the new cards. serve's file `buttons.db` gets a new schema at the first start of
-the newer build, and an older serve then refuses to start on it: before you go back to an older build, move the file away. The
-cards in Slack get new buttons then.
+questions alone.
 
 It needs no network and no token. Exit statuses: 0 a signal ended it, 1 a failure, 2 wrong usage, 3 `[buttons]` is
 off, 4 the config, the socket's place or this system does not allow it.

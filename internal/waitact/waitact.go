@@ -219,6 +219,10 @@ func sign(a Ask) string {
 // bare "/data", or any other first folder ("/api/v1/coupons"), is more often a route.
 var systemPath = regexp.MustCompile(`(^|[^A-Za-z0-9._~/-])(?:file://)?/(?:srv|opt|etc|usr|mnt|data|run|proc|sys|bin|sbin|nix|Library|System|Applications)/[^\s"'` + "`" + `,;()<>]+`)
 
+// fileURI finds an explicit file: URI, which names a path of the machine whatever its first folder. What can end a
+// sentence or a quote is of the URI only when more of it follows.
+var fileURI = regexp.MustCompile(`(?i)(^|[^a-z0-9])file:/(?:[.!?:,;()<>"'` + "`" + `]*[^\s.!?:,;()<>"'` + "`" + `])*`)
+
 // Text is s as a message may hold it, cleaned as the alert spool cleans its needs file, but with its line breaks: no
 // invisible characters, its secrets masked, its absolute paths hidden, at most limit characters.
 func Text(s string, limit int) string {
@@ -226,7 +230,8 @@ func Text(s string, limit int) string {
 	for i, l := range lines {
 		lines[i] = alertspool.Clean(l) // first: a character that shows nothing would hide a secret from the scrub
 	}
-	s = alertspool.HidePaths(systemPath.ReplaceAllString(scrub.Text(strings.Join(lines, "\n")), "$1(a path)"))
+	s = fileURI.ReplaceAllString(strings.Join(lines, "\n"), "$1(a path)") // before the scrub, which can change its host
+	s = alertspool.HidePaths(systemPath.ReplaceAllString(scrub.Text(s), "$1(a path)"))
 	return textx.Clip(strings.TrimSpace(s), limit)
 }
 

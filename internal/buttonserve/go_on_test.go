@@ -80,11 +80,9 @@ func (r *rig) ended(id int64) buttonwire.Ended {
 func TestATaskThatWaitsToGoOnGetsAButtonAndTheClickMovesIt(t *testing.T) {
 	r := newRig(t)
 	id := r.waitsAt("PR-12345", "narrow_critic")
-	since := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
-	r.needs = []needyou.Item{{Key: strconv.FormatInt(id, 10), Since: since}}
 	r.serve()
 	w := r.post(r.waits(id))
-	if w.Title != "PR-12345: Coupon expiry" || w.Link != "https://example.atlassian.net/browse/PR-12345" || !w.Since.Equal(since) || w.AskedRevision != 0 ||
+	if w.Title != "PR-12345: Coupon expiry" || w.Link != "https://example.atlassian.net/browse/PR-12345" || w.AskedRevision != 0 ||
 		w.Kind != "waits for your go-on" || w.Question != planGone || len(w.Options) != 0 || !strings.Contains(w.Context, "the stage “narrow critic”") ||
 		!strings.Contains(w.Context, "accepts nothing and skips nothing") {
 		t.Fatalf("the wait is %+v", w)
@@ -211,7 +209,7 @@ func TestAWaitInOtherWordsKeepsItsMessageAndItsReminder(t *testing.T) {
 	old := r.post(r.waits(id))
 	r.wants("the reminder", r.take(takeOf(offerOf(t, old, "Remind me in 1 hour"), "e1", "")), buttonwire.StateDone, "Quiet until ")
 	r.waitAgain(id, "the plan is empty")
-	r.wants("the old button", r.take(takeOf(old.Offers[0], "e2", "")), buttonwire.StateStale, "The wait changed at ", "Nothing was done")
+	r.wants("the old button", r.take(takeOf(old.Offers[0], "e2", "")), buttonwire.StateRefused, "The wait changed at ", "Nothing was done")
 	w := r.waits(id)
 	if w.Question != "the plan is empty" || w.Revision <= old.Revision || w.Reminded != 0 || len(w.Offers) != 1 || !strings.HasPrefix(w.Context, "Quiet until ") {
 		t.Errorf("the wait is %+v, want the new words in the same message, quiet still", w)
@@ -641,5 +639,20 @@ func TestAnAnswerDuringALookOffersNoGoOn(t *testing.T) {
 				t.Errorf("the card is %+v, %v, want none", ask, err)
 			}
 		})
+	}
+}
+
+// The factory's list is written now and then: for a moment it still tells of the wait before this one.
+func TestAGoOnSaysSinceWhenItsOwnWaitIs(t *testing.T) {
+	r := newRig(t)
+	id := r.waitsAt("PR-1", "coding")
+	r.needs = []needyou.Item{{Key: strconv.FormatInt(id, 10), Since: time.Now().Add(-3 * time.Hour)}}
+	r.serve()
+	spans, err := r.reg.Spans(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := r.waits(id); !w.Since.Equal(spans[len(spans)-1].At) {
+		t.Errorf("the card says since %s, want the start of its wait, %s", w.Since, spans[len(spans)-1].At)
 	}
 }

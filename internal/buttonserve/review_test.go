@@ -121,11 +121,11 @@ func (r *rig) endedPR(key string) buttonwire.Ended {
 func TestAParkedPRGetsAButtonAndTheClickPutsItsReviewInLine(t *testing.T) {
 	r := newRig(t)
 	id := r.parks(7, attention.KindNoReview)
-	since := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
-	r.needs = []needyou.Item{{Key: parkedKey, Since: since}}
+	stale := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	r.needs = []needyou.Item{{Key: parkedKey, Since: stale}}
 	r.serve()
 	w := r.post(r.waitOf(parkedKey))
-	if w.Title != "example/shop#7: Coupon expiry" || w.Link != "https://github.com/example/shop/pull/7" || !w.Since.Equal(since) || w.AskedRevision != 0 ||
+	if w.Title != "example/shop#7: Coupon expiry" || w.Link != "https://github.com/example/shop/pull/7" || w.Since.IsZero() || w.Since.Equal(stale) || w.AskedRevision != 0 ||
 		w.Kind != "needs your attention" || w.Question != "Its judge posted no review." || len(w.Options) != 0 || !strings.Contains(w.Context, "commit 0123456.") ||
 		!strings.Contains(w.Context, "an ordinary review of that commit, which posts on the PR as always") {
 		t.Fatalf("the wait is %+v", w)
@@ -263,7 +263,7 @@ func TestANewerCommitGivesTheMessageItsOwnButtonAndTheOldOneDoesNothing(t *testi
 	r.server.looking.Lock()
 	r.pushes(id)
 	r.server.looking.Unlock()
-	r.wants("the old button", r.take(takeOf(old.Offers[0], "e1", "")), buttonwire.StateStale, "The PR has a newer commit", "Nothing was done")
+	r.wants("the old button", r.take(takeOf(old.Offers[0], "e1", "")), buttonwire.StateRefused, "The PR has a newer commit", "Nothing was done")
 	w := r.waitOf(parkedKey)
 	if w.Revision <= old.Revision || w.Reminded != old.Reminded || !strings.Contains(w.Context, "commit fedcba9.") {
 		t.Errorf("the wait is %+v, want the newer commit in the same message", w)

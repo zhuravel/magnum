@@ -30462,7 +30462,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - "Nothing was done" needs a read that began after the deadline, and a click whose request is gone is looked for by
     its receipt before it counts as never sent.
   - Absolute paths below a system's usual roots are masked in every text. Not every word with a slash: a title may name
-    a route.
+    a route. An explicit `file:` link is masked whatever its first folder.
+  - A press on an old button of a wait that still stands is refused, not stale: magnum-slack closes a stale card and posts
+    it again, and edits a refused one.
+  - A go-on or a review shows the start of its own wait. The needs list is written apart from it and can still tell of
+    the wait before. A question keeps that list's time.
+  - What serve's needs lookup reads (both registries, the factory's agents store) opens only a file that is there.
+  - serve is of the daemons' build, since it reads their registries at its own schemas alone. magnum-slack is not bound to it.
   Tests: `internal/buttonserve/review_test.go`, `internal/waitact/waitact_test.go`, `internal/slackbridge/parts_test.go`,
   `internal/cli/buttons_test.go`. No new dependencies.
 

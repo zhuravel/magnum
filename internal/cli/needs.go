@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"strings"
 	"sync"
@@ -220,7 +221,7 @@ func (h *homeNeedsRows) read(ctx context.Context, pid int) (items []needyou.Item
 	if h.src.heldRegistry() == nil && fsx.Exists(h.src.c.Layout.FactoryDB()) {
 		if reg, err := openFactoryRead(h.src.c.Layout); err == nil {
 			h.src.setRegistry(reg)
-		} else {
+		} else if !errors.Is(err, fs.ErrNotExist) { // moved away since: there is none
 			whole = false
 		}
 	}
@@ -230,9 +231,10 @@ func (h *homeNeedsRows) read(ctx context.Context, pid int) (items []needyou.Item
 }
 
 // openFactoryRead is the factory's registry for a read that never migrates
-// it: a registry of another schema than this build's is not read.
+// it and never makes it: a registry of another schema than this build's is
+// not read, and a missing one is an fs.ErrNotExist.
 func openFactoryRead(l paths.Layout) (*registry.Registry, error) {
-	return registry.Open(l.FactoryDB(), registry.Options{BeforeMigrate: func(from, to int) error {
+	return registry.Open(l.FactoryDB(), registry.Options{MustExist: true, BeforeMigrate: func(from, to int) error {
 		return fmt.Errorf("the factory registry is at schema %d and this build reads %d", from, to)
 	}})
 }
