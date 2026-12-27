@@ -444,42 +444,6 @@ func TestAFindingWithTheTitleOfAQuestionAnsweredInSlackIsAskedForItself(t *testi
 	}
 }
 
-// A finding, or a stop, asked in the words of an ordinary question that is
-// still open is not asked twice: the open question becomes that decision and
-// takes no answer from Slack.
-func TestAnOpenQuestionInADecisionsWordsBecomesThatDecision(t *testing.T) {
-	for _, kind := range []string{registry.QuestionFinding, registry.QuestionStop} {
-		t.Run(kind, func(t *testing.T) {
-			h := newHarness(t)
-			h.buttonsOn()
-			task := h.kindTask("PR-12652", "feature", "local_review")
-			sq := loopQuestion(registry.Attempt{ID: "a1", Stage: "coding", N: 1}, "fx-writer", "it loops")
-			q := withKind(registry.Question{Text: sq.q.Text, Options: whenQuestion.Options, Recommended: -1, RaisedBy: "fx-judge"},
-				registry.QuestionOrdinary)
-			if err := h.reg.ReplaceQuestions(h.ctx, task.ID, 1, []registry.Question{q}); err != nil {
-				t.Fatal(err)
-			}
-			if kind == registry.QuestionStop {
-				if err := h.e.askStop(h.ctx, h.reload(task.ID), sq); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				h.taskFile(task.ID, roleQuestionsFile("local_review"), questionsJSON(t, reviewQuestion(ReviewItem{Title: q.Text}, 1, 1)))
-				if _, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil {
-					t.Fatal(err)
-				}
-			}
-			got := h.newestQuestions(task.ID)
-			if len(got) != 1 || got[0].Revision != 1 || got[0].Kind != kind {
-				t.Fatalf("questions %+v, want the one question, now %s", got, kind)
-			}
-			if _, err := h.e.answerRequest(h.ctx, click(got[0], "click", got[0].Options[0].Label)); err == nil {
-				t.Error("a click answered it")
-			}
-		})
-	}
-}
-
 // An answer from Slack to an ordinary question is no answer to a stop in the
 // same words that was asked in the same second.
 func TestAStopIsNotDecidedByAnAnswerFromSlack(t *testing.T) {

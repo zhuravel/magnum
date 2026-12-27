@@ -2,7 +2,6 @@ package registry
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -121,9 +120,7 @@ func (r *Registry) RecordInput(ctx context.Context, in Input) (int64, error) {
 }
 
 // insertInput is RecordInput on db, the registry or a transaction of it.
-func (r *Registry) insertInput(ctx context.Context, db interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-}, in Input) (int64, error) {
+func (r *Registry) insertInput(ctx context.Context, db querier, in Input) (int64, error) {
 	if !inputKinds[in.Kind] {
 		return 0, fmt.Errorf("record input: unknown kind %q", in.Kind)
 	}

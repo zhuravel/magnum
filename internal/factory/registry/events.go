@@ -34,22 +34,28 @@ type Event struct {
 // required and phase must be begin, ok, fail or info. Callers scrub text
 // (scrub.Text: secrets, emails and hosts) before they put it into an event.
 func (r *Registry) AppendEvent(ctx context.Context, taskID int64, kind, phase, text string) error {
-	if kind == "" {
+	return r.appendEvent(ctx, r.db, Event{TaskID: taskID, Kind: kind, Phase: phase, Text: text})
+}
+
+// appendEvent writes ev on db, the registry or a transaction of it
+// (AppendEvent).
+func (r *Registry) appendEvent(ctx context.Context, db querier, ev Event) error {
+	if ev.Kind == "" {
 		return errors.New("append event: kind is required")
 	}
-	switch phase {
+	switch ev.Phase {
 	case PhaseBegin, PhaseOK, PhaseFail, PhaseInfo:
 	default:
-		return fmt.Errorf("append event %s: unknown phase %q", kind, phase)
+		return fmt.Errorf("append event %s: unknown phase %q", ev.Kind, ev.Phase)
 	}
 	var task any
-	if taskID != 0 {
-		task = taskID
+	if ev.TaskID != 0 {
+		task = ev.TaskID
 	}
-	_, err := r.db.ExecContext(ctx, "INSERT INTO events (at, task_id, kind, phase, text) VALUES (?, ?, ?, ?, ?)",
-		store.FormatTime(r.now()), task, kind, phase, text)
+	_, err := db.ExecContext(ctx, "INSERT INTO events (at, task_id, kind, phase, text) VALUES (?, ?, ?, ?, ?)",
+		store.FormatTime(r.now()), task, ev.Kind, ev.Phase, ev.Text)
 	if err != nil {
-		return fmt.Errorf("append event %s: %w", kind, mapErr(err))
+		return fmt.Errorf("append event %s: %w", ev.Kind, mapErr(err))
 	}
 	return nil
 }

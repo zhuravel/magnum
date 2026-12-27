@@ -319,11 +319,8 @@ func (e *Engine) askStop(ctx context.Context, t registry.Task, sq stopQuestion) 
 		return err
 	}
 	sq.q = sq.asStop()
-	if err := e.bindOpen(ctx, open, sq.q); err != nil {
-		return err
-	}
 	k := QuestionKey(sq.q.Text)
-	if !slices.ContainsFunc(open, func(q registry.Question) bool { return QuestionKey(q.Text) == k }) {
+	if !slices.ContainsFunc(open, func(q registry.Question) bool { return QuestionKey(q.Text) == k && q.Decides(sq.q.Kind) }) {
 		sq.q.RaisedBy, sq.q.Evidence = factoryAsks, cmp.Or(sq.q.Evidence, "the factory's own stop")
 		if err := e.storeBatch(ctx, t, []registry.Question{sq.q}, "the factory's stop: "+textx.Clip(sq.ask.Why, 200)); err != nil {
 			return err
@@ -371,7 +368,7 @@ func (e *Engine) decideStops(ctx context.Context, t registry.Task) (ended bool, 
 			continue
 		}
 		q, ok := newestRow(qs, a.Text)
-		if !ok || q.State != registry.QuestionAnswered || !q.Decides(registry.QuestionStop, registry.QuestionFault) || q.Answered.Before(a.Asked.Truncate(time.Second)) {
+		if !ok || q.State != registry.QuestionAnswered || q.Answered.Before(a.Asked.Truncate(time.Second)) {
 			continue
 		}
 		a.Decision, a.Words = decideStop(*a, q.Answer)
@@ -400,11 +397,12 @@ func (e *Engine) dropByStop(ctx context.Context, t registry.Task, a stopAsk) err
 		registry.Input{TaskID: t.ID, Kind: registry.InputDrop, Surface: answerSurface, Stage: t.Stage, Role: factoryAsks})
 }
 
-// newestRow is the newest row (by revision) of the question of text in qs.
+// newestRow is the newest row (by revision) in qs of the stop's question of
+// text: one in the same words that was asked as no stop is none.
 func newestRow(qs []registry.Question, text string) (registry.Question, bool) {
 	k := QuestionKey(text)
 	for _, q := range slices.Backward(qs) {
-		if QuestionKey(q.Text) == k {
+		if QuestionKey(q.Text) == k && q.Decides(registry.QuestionStop, registry.QuestionFault) {
 			return q, true
 		}
 	}
@@ -670,7 +668,7 @@ func (e *Engine) closeStops(ctx context.Context, t registry.Task) error {
 	for _, q := range keep {
 		batch = append(batch, carried(q))
 	}
-	if err := e.reg.ReplaceQuestions(ctx, t.ID, cur.QuestionRev+1, e.withPushHolds(cur, batch)); err != nil {
+	if err := e.reg.ReplaceQuestions(ctx, t.ID, cur.QuestionRev+1, e.withPushHolds(ctx, cur, batch)); err != nil {
 		return err
 	}
 	e.event(ctx, t.ID, "stop", registry.PhaseInfo, fmt.Sprintf("your retry closed %s", plural(len(open)-len(keep), "stop question")))

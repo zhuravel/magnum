@@ -11,11 +11,6 @@ package factory
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -34,31 +29,43 @@ const (
 	effectNoIssue   = "no_issue"   // the task has no issue
 )
 
-// questionOf is question q of a file raised by raisedBy as task t's gate asks
-// it: with its kind (kindOf) and its options' effects.
-func (e *Engine) questionOf(t registry.Task, q QuestionFile, raisedBy string, stops stopsRecord) registry.Question {
+// questionOf is question q of a file raised by raisedBy as a gate asks it:
+// with its kind (kindOf, by reviewed, the titles of the task's findings) and
+// its options' effects.
+func questionOf(q QuestionFile, raisedBy string, reviewed map[string]bool) registry.Question {
 	out := toQuestion(q, raisedBy)
-	return withKind(out, e.kindOf(t, out, stops))
+	return withKind(out, kindOf(out, reviewed))
 }
 
-// kindOf is the kind of question q of task t, which a questions file holds:
-// the decision some code of the factory would read its answer as (the
-// reproduction question by its options, intake's by who raises it, a stop's
-// by its text, a finding's by the review stage that raises it, the
-// factory's own), else ordinary.
-func (e *Engine) kindOf(t registry.Task, q registry.Question, stops stopsRecord) string {
+// kindOf is the kind of question q of a questions file, which an agent may
+// have written, whatever the file's name says: a finding when it asks what
+// the review's result does (reviewed holds its title, and its options are
+// reviewQuestion's), the reproduction question when it offers that one's
+// options, else ordinary. Intake's question and a stop's never come from a
+// file: the factory stores them itself.
+func kindOf(q registry.Question, reviewed map[string]bool) string {
 	switch {
 	case offersReproduction(q.Options):
 		return registry.QuestionReproduction
-	case isWhichIssue(q), q.RaisedBy == intakeRole:
-		return registry.QuestionIntake
-	case q.RaisedBy == factoryAsks, stops.isStopQuestion(q):
-		return registry.QuestionStop
-	}
-	if st, ok := e.stageOf(t, q.RaisedBy); ok && st.Type == config.FactoryStageReview {
+	case reviewed[titleHash(q.Text)] && slices.EqualFunc(q.Options, []string{changeIt, keepIt}, func(o registry.Option, label string) bool { return o.Label == label }):
 		return registry.QuestionFinding
 	}
 	return registry.QuestionOrdinary
+}
+
+// reviewedTitles are the titles (titleHash) of the findings task id's local
+// review raised, as the registry has them of the review's own results
+// (seeFindings): no agent writes there.
+func (e *Engine) reviewedTitles(ctx context.Context, id int64) (map[string]bool, error) {
+	fs, err := e.reg.Findings(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	titles := map[string]bool{}
+	for _, f := range fs {
+		titles[f.TitleHash] = true
+	}
+	return titles, nil
 }
 
 // withKind is q of kind, each option with the effect the reader of such a
@@ -155,13 +162,15 @@ func wordsEffect(words string) string {
 
 // holdsPush reports whether an open question of task t, at its stage, is
 // what the push of a finished change waits for: from there on to the next
-// decision no stage writes, reviews or tests the change any more, so the
-// answer leads straight to the ready card, which your standing rule may push
-// (push_when_recommended, on now or later). It walks the stages as the task
-// will (nextStage: a stage the task skips counts for nothing), and a check
-// that passed the task's head already does not run again (passedHead). A
-// task whose place in its kind is not known is held.
-func (e *Engine) holdsPush(t registry.Task) bool {
+// decision no round of the local review is certain any more, so the answer
+// may lead straight to the ready card, which your standing rule may push
+// (push_when_recommended, on now or later). A round is certain only while a
+// review stage is ahead (nextStage: as the task will walk) and the task had
+// none yet: after the first one the stage has ways to pass without another
+// (its head passed, your end, a fix past the cap, a merge of the base). QA
+// may find nothing to test, so it holds back no push. A task whose place in
+// its kind, or whose rounds, are not known is held.
+func (e *Engine) holdsPush(ctx context.Context, t registry.Task) bool {
 	kind, ok := e.cfg.Factory.Kinds[t.Kind]
 	i := stageIndex(kind, t.Stage)
 	if !ok || i < 0 && t.Stage != "" {
@@ -172,47 +181,30 @@ func (e *Engine) holdsPush(t registry.Task) bool {
 		if i = stageIndex(kind, name); i < 0 {
 			return false // no push ahead
 		}
-		switch st := kind.Stages[i]; {
-		case st.Type == config.FactoryStageDecision, st.Type == config.FactoryStageEffect:
+		switch kind.Stages[i].Type {
+		case config.FactoryStageDecision, config.FactoryStageEffect:
 			return true
-		case st.Type == config.FactoryStageAgents && st.End == config.FactoryEndProof:
-			return false
-		case (st.Type == config.FactoryStageReview || st.Type == config.FactoryStageQA) && !e.passedHead(t, st):
-			return false
+		case config.FactoryStageReview:
+			cycles, err := e.reg.Cycles(ctx, t.ID)
+			if err != nil {
+				e.log.Warn("read the rounds of the local review for what an answer leads to", "task", t.ID, "err", err)
+			}
+			return err != nil || len(cycles) > 0
 		}
 	}
 }
 
-// passedHead reports whether review or qa stage st ended on task t's head
-// already, so that it passes with no look at the change: its summary names
-// that head. One that cannot be read counts as such a pass.
-func (e *Engine) passedHead(t registry.Task, st config.FactoryStage) bool {
-	if st.Type == config.FactoryStageQA && e.qaProblem(t) == "" {
-		return true
-	}
-	name := reviewSummaryFile
-	if st.Type == config.FactoryStageQA {
-		name = qaSummaryFile
-	}
-	b, err := os.ReadFile(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
-	var sum struct{ Head string }
-	return err != nil || json.Unmarshal(b, &sum) != nil || sum.Head == t.HeadSHA
-}
-
 // withPushHolds is batch, a new revision of task t's questions, with each
 // ordinary question that holds the push of that kind: one coding went on
-// (provisional.json holds its text), or any past the last review
+// (provisional.json holds its text), or any with no review certain ahead
 // (holdsPush). While the record cannot be read no question is known to be
-// ordinary.
-func (e *Engine) withPushHolds(t registry.Task, batch []registry.Question) []registry.Question {
+// ordinary (registry.QuestionUnknown).
+func (e *Engine) withPushHolds(ctx context.Context, t registry.Task, batch []registry.Question) []registry.Question {
 	recs, err := readProvisional(e.d.Layout.FactoryTaskDir(t.ID))
 	if err != nil {
 		e.log.Warn("read the questions coding went on for the kinds of a new revision", "task", t.ID, "err", err)
 	}
-	past := e.holdsPush(t)
+	past := e.holdsPush(ctx, t)
 	for i, q := range batch {
 		if q.Kind != registry.QuestionOrdinary {
 			continue
@@ -222,7 +214,7 @@ func (e *Engine) withPushHolds(t registry.Task, batch []registry.Question) []reg
 		case went || past:
 			batch[i].Kind = registry.QuestionPushHold
 		case err != nil:
-			batch[i].Kind = ""
+			batch[i].Kind = registry.QuestionUnknown
 		}
 	}
 	return batch
@@ -256,32 +248,45 @@ func carried(q registry.Question) registry.Question {
 }
 
 // askedAs is askedStates of the questions have as a question of kind finds
-// them: an answer that is no decision of kind does not count for a decision,
-// so a finding with the title of an ordinary question you answered is asked
-// for itself. For any other question every answer in its words counts.
+// them. A decision counts only the questions that were asked as one of its
+// kind (Question.Decides), open or answered: any other in its words had
+// another text around it and other options, so its answer decides nothing.
+// For any other question every row in its words counts.
 func askedAs(have []registry.Question, kind string) map[string]string {
 	if !registry.IsDecision(kind) {
 		return askedStates(have)
 	}
-	return askedStates(slices.DeleteFunc(slices.Clone(have), func(q registry.Question) bool {
-		return q.State == registry.QuestionAnswered && !q.Decides(kind)
-	}))
+	return askedStates(slices.DeleteFunc(slices.Clone(have), func(q registry.Question) bool { return !q.Decides(kind) }))
 }
 
-// bindOpen makes the open questions of have in the words of decision q that
-// are none yet decisions of q's kind (registry.BindQuestionKind): a decision
-// asked in the same words is not asked again, so the question that stands
-// for it must be read as one, and must not take an answer from Slack.
-func (e *Engine) bindOpen(ctx context.Context, have []registry.Question, q registry.Question) error {
-	if !registry.IsDecision(q.Kind) {
-		return nil
+// carriedWith are the open questions of task id that its next revision
+// carries beside the new ones qs: all but those a decision of qs asks in the
+// same words, which its own full question replaces. One you had asked of
+// someone else ends that ask: the decision waits on you.
+func (e *Engine) carriedWith(id int64, open, qs []registry.Question) ([]registry.Question, error) {
+	decision := map[string]bool{}
+	for _, q := range qs {
+		if registry.IsDecision(q.Kind) {
+			decision[QuestionKey(q.Text)] = true
+		}
 	}
-	for _, x := range have {
-		if x.State == registry.QuestionOpen && QuestionKey(x.Text) == QuestionKey(q.Text) {
-			if err := e.reg.BindQuestionKind(ctx, x.ID, q.Kind); err != nil {
-				return err
+	var out []registry.Question
+	for _, q := range open {
+		k := QuestionKey(q.Text)
+		if registry.IsDecision(q.Kind) || !decision[k] {
+			out = append(out, carried(q))
+			continue
+		}
+		asks, err := e.readAsks(id)
+		if err != nil {
+			return nil, err
+		}
+		if _, asked := asks[k]; asked {
+			delete(asks, k)
+			if err := e.writeAsks(id, asks); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return out, nil
 }
