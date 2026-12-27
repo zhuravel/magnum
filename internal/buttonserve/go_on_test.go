@@ -150,7 +150,7 @@ func TestTheDaemonsWordThatTheTaskWentOnStandsAlsoWhenItWaitsAgain(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := failed(t.Context(), d, offer{purpose: waits[w.Key].purpose}, "went on already: PR-1 is at coding, nothing was done")
+	res, err := failed(t.Context(), d, offer{purpose: waits[w.Key].purpose}, request{failed: true, used: true, result: "went on already: PR-1 is at coding, nothing was done"})
 	if err != nil || res == nil || res.State != buttonwire.StateUsed || !strings.Contains(res.Words, "went on already") {
 		t.Errorf("the outcome is %+v, %v; want that another one counted", res, err)
 	}

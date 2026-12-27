@@ -17,13 +17,12 @@ import (
 // desk is where the click of an act goes: the daemon that takes it, and that daemon's registry, open for one look and
 // read-only. A click's way (take, follow, remind) knows no more of an act than this.
 type desk interface {
-	// sent is the request that a click's receipt sent; nil: none ever was.
-	sent(ctx context.Context, receipt string) (*request, error)
+	// sent is the request that click c sent; nil: none ever was.
+	sent(ctx context.Context, c click) (*request, error)
 	// unfit is why the wait of o takes no click any more, nil when it does.
 	unfit(ctx context.Context, o offer) (*buttonwire.Result, error)
 	send(ctx context.Context, c click) error
-	// done are the words of a click on o that counts. The channel reads them.
-	done(o offer) string
+	daemon() string // its name in the words
 	kick() error
 	alive() bool
 	Close() error
@@ -31,8 +30,10 @@ type desk interface {
 
 // request is what became of a click's request.
 type request struct {
-	stored, failed bool // stored: what the click does is, whatever the daemon still does with it
+	stored, failed bool   // stored: what the click does is, whatever the daemon still does with it
+	done           string // the words of a stored one, which the channel reads
 	result         string
+	used, expired  bool // why it failed: another click or magnum was first; the daemon did not run in time
 	created        time.Time
 }
 
@@ -45,6 +46,12 @@ func (s *Server) desk(act waitact.Act) (desk, error) {
 			return nil, err
 		}
 		return factoryDesk{reg, s}, nil
+	case waitact.ActReviewAgain:
+		st, err := s.openMagnum(true)
+		if err != nil {
+			return nil, err
+		}
+		return reviewDesk{st, s}, nil
 	}
 	return nil, fmt.Errorf("a button of an unknown kind (%q)", act)
 }
@@ -55,27 +62,26 @@ type factoryDesk struct {
 	s *Server
 }
 
-func (d factoryDesk) sent(ctx context.Context, receipt string) (*request, error) {
-	q, stored, err := d.RequestByReceipt(ctx, receipt)
+func (d factoryDesk) sent(ctx context.Context, c click) (*request, error) {
+	q, stored, err := d.RequestByReceipt(ctx, c.receipt)
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
 		return nil, nil //nolint:nilnil // no request is an answer, not a failure
 	case err != nil:
 		return nil, err
 	}
-	return &request{stored: stored, failed: q.State == registry.RequestFailed, result: q.Result, created: q.Created}, nil
+	done := wordsDone
+	if c.offer.act == waitact.ActGoOn {
+		done = wordsWentOn
+	}
+	return &request{stored: stored, done: done, failed: q.State == registry.RequestFailed, result: q.Result, created: q.Created,
+		used: factory.WentOnAlready(q.Result), expired: factory.Expired(q.Result)}, nil
 }
 
 func (d factoryDesk) send(ctx context.Context, c click) error { return d.s.enqueue(ctx, c) }
+func (d factoryDesk) daemon() string                          { return "the factory daemon" }
 func (d factoryDesk) kick() error                             { return d.s.o.Kick() }
 func (d factoryDesk) alive() bool                             { return d.s.o.Alive() }
-
-func (d factoryDesk) done(o offer) string {
-	if o.act == waitact.ActGoOn {
-		return wordsWentOn
-	}
-	return wordsDone
-}
 
 func (d factoryDesk) unfit(ctx context.Context, o offer) (*buttonwire.Result, error) {
 	t, err := d.TaskByID(ctx, o.task)

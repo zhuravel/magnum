@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/buttonserve"
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/config"
@@ -17,6 +18,8 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
+	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store"
 )
 
 // newButtonsHarness is a control harness with the buttons on, whose serve ends with stop and trusts every peer.
@@ -100,37 +103,7 @@ func TestButtonsServeListsAQuestionQueuesTheClickAndEndsOnASignal(t *testing.T) 
 		Recommended: -1, Options: []registry.Option{{Label: "Now", Effect: registry.OptionText}}}}); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan int, 1)
-	go func() { done <- execute(h.c, []string{"buttons", "serve", "--peer-uid", "1001"}) }()
-	socket := filepath.Join(dir, buttonsSocket)
-	for end := time.Now().Add(15 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, err := os.Stat(socket); err == nil {
-			break
-		}
-		if time.Now().After(end) {
-			t.Fatal("no socket in 15 s")
-		}
-	}
-	conn, err := new(net.Dialer).DialContext(t.Context(), "unix", socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	w, err := buttonwire.Handshake(conn, buttonwire.Hello{Program: "magnum-slack"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ask := func(req buttonwire.Request) buttonwire.Reply {
-		t.Helper()
-		if err := w.WriteRequest(req); err != nil {
-			t.Fatal(err)
-		}
-		rep, err := w.ReadReply()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rep
-	}
+	done, ask := h.serveButtons(dir)
 	l := ask(buttonwire.Request{Type: buttonwire.RequestList}).List
 	if len(l.Waits) != 1 || !strings.HasPrefix(l.Waits[0].Title, "PR-12345: ") || l.Waits[0].Question != "When?" {
 		t.Fatalf("the list is %+v", l)
@@ -152,5 +125,86 @@ func TestButtonsServeListsAQuestionQueuesTheClickAndEndsOnASignal(t *testing.T) 
 	}
 	if s := h.errb.String(); strings.Contains(s, x.Offers[0].ID) || !strings.Contains(s, "started") || !strings.Contains(s, "ended") {
 		t.Errorf("the log is %s", s)
+	}
+}
+
+// serveButtons runs serve and gives its exit status to come, and what asks it as magnum-slack does.
+func (h *actHarness) serveButtons(dir string) (exit <-chan int, ask func(buttonwire.Request) buttonwire.Reply) {
+	h.t.Helper()
+	t := h.t
+	done := make(chan int, 1)
+	go func() { done <- execute(h.c, []string{"buttons", "serve", "--peer-uid", "1001"}) }()
+	socket := filepath.Join(dir, buttonsSocket)
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(socket); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("no socket in 15 s")
+		}
+	}
+	conn, err := new(net.Dialer).DialContext(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	w, err := buttonwire.Handshake(conn, buttonwire.Hello{Program: "magnum-slack"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask = func(req buttonwire.Request) buttonwire.Reply {
+		t.Helper()
+		if err := w.WriteRequest(req); err != nil {
+			t.Fatal(err)
+		}
+		rep, err := w.ReadReply()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	return done, ask
+}
+
+// A parked PR of magnum's own registry: the click becomes a review request of the review daemon, which is woken, and
+// the factory daemon hears nothing.
+func TestButtonsServeHandsAReviewToTheReviewDaemon(t *testing.T) {
+	h, f, dir, stop := newButtonsHarness(t)
+	h.c.preset.Watches = []config.Watch{{Owner: "example", Include: []string{"*"}, Identity: "zhuravel"}}
+	registrytest.OpenFile(t, h.c.Layout.FactoryDB(), registry.Options{})
+	kicks := 0
+	buttonsSys.Kick = func(paths.Layout) (int, error) { kicks++; return 3, nil }
+	buttonsSys.Alive = func(paths.Layout) (int, error) { return 3, nil }
+	repo, err := h.st.UpsertRepo(t.Context(), store.Repo{NodeID: "R_shop", Owner: "example", Name: "shop", Mode: store.RepoModePool})
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := h.st.UpsertPRFromGitHub(t.Context(), store.GitHubPR{RepoID: repo.ID, NodeID: "PR_7", Number: 7, URL: "https://github.com/example/shop/pull/7",
+		HeadSHA: "0123456789abcdef", GHState: store.GHOpen, InitialState: store.PRNeedsAttention, Identity: "zhuravel"})
+	if err == nil {
+		err = h.st.SetKV(t.Context(), engine.KVPRAttention(up.PR.ID), attention.KindNoReview)
+	}
+	if err == nil {
+		_, err = h.st.AppendEvent(t.Context(), store.Event{Level: "warn", Subject: new("pr:example/shop#7"), Kind: store.EventPRNeedsAttention, Message: attention.KindNoReview})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, ask := h.serveButtons(dir)
+	l := ask(buttonwire.Request{Type: buttonwire.RequestList}).List
+	if len(l.Waits) != 1 || l.Waits[0].Key != "example/shop#7" || l.Waits[0].Offers[0].Label != "Review again" {
+		t.Fatalf("the list is %+v", l)
+	}
+	x := l.Waits[0]
+	ask(buttonwire.Request{Type: buttonwire.RequestPosted, Posted: &buttonwire.Posted{Key: x.Key, Revision: x.Revision, Channel: "C0000000000", TS: "1.1"}})
+	ask(buttonwire.Request{Type: buttonwire.RequestTake, Take: &buttonwire.Take{Offer: x.Offers[0].ID, Team: "T0000000000", User: "U0000000000",
+		Envelope: "e1", Channel: "C0000000000", TS: "1.1"}})
+	stop()
+	if code := <-done; code != 0 {
+		t.Errorf("exit %d after a signal, want 0: %s", code, h.errb.String())
+	}
+	reqs, err := h.st.RecentRequests(t.Context(), 10)
+	if err != nil || len(reqs) != 1 || reqs[0].Kind != engine.ReqReview || reqs[0].Receipt == "" || kicks != 1 || f.kicks != 0 {
+		t.Errorf("the requests are %+v, %v, with %d kicks of the review daemon and %d of the factory's; want one review and one kick", reqs, err, kicks, f.kicks)
 	}
 }

@@ -8,12 +8,11 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/buttonwire"
-	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/waitact"
 )
 
 const (
-	// requestLife is how long the factory daemon still takes a request (its requestTTL); after requestOver no daemon
+	// requestLife is how long a daemon still takes a request (the factory's requestTTL, the engine's clickTTL); after requestOver no daemon
 	// that starts takes it any more.
 	requestLife = 30 * time.Minute
 	requestOver = requestLife + time.Minute
@@ -28,9 +27,9 @@ const (
 	wordsDecides = "Nothing was done: this question decides more than an answer now. Answer in magnum."
 	wordsNoRead  = "Nothing was done: magnum's registry cannot be read now. Press again later, or do it in magnum."
 	wordsNewer   = "A newer message shows this. Nothing was done: use its buttons."
-	wordsNoSend  = "Nothing was done: this could not be handed to the factory daemon. Press again later, or do it in magnum."
-	wordsTooLate = "Nothing was done: the factory daemon did not run in time to take it. Choose again."
-	wordsStopped = "Nothing was done yet: the factory daemon does not run. It takes this click if it starts by %s. After that the buttons come back."
+	wordsNoSend  = "Nothing was done: this could not be handed to %s. Press again later, or do it in magnum."
+	wordsTooLate = "Nothing was done: %s did not run in time to take it. Choose again."
+	wordsStopped = "Nothing was done yet: %s does not run. It takes this click if it starts by %s. After that the buttons come back."
 )
 
 func refused(words string) buttonwire.Result {
@@ -228,23 +227,23 @@ func (s *Server) step(ctx context.Context, c click) (*buttonwire.Result, error) 
 		return nil, err
 	}
 	defer func() { _ = d.Close() }()
-	q, err := d.sent(ctx, c.receipt)
+	q, err := d.sent(ctx, c)
 	switch {
 	case err != nil:
 		return nil, err
 	case q == nil:
 		return s.first(ctx, d, c)
 	case q.stored: // it counts, whatever the daemon still does with it
-		return &buttonwire.Result{State: buttonwire.StateDone, Words: d.done(c.offer)}, nil
+		return &buttonwire.Result{State: buttonwire.StateDone, Words: q.done}, nil
 	case q.failed:
-		return failed(ctx, d, c.offer, q.result)
+		return failed(ctx, d, c.offer, *q)
 	case s.now().Sub(q.created) > requestOver: // no daemon takes it any more, also one that only looks alive
-		r := refused(wordsTooLate)
+		r := refused(fmt.Sprintf(wordsTooLate, d.daemon()))
 		return &r, nil
 	}
 	words := wordsRuns
 	if !d.alive() {
-		words = fmt.Sprintf(wordsStopped, at(q.created.Add(requestLife)))
+		words = fmt.Sprintf(wordsStopped, d.daemon(), at(q.created.Add(requestLife)))
 	}
 	return nil, s.j.say(ctx, c.receipt, words)
 }
@@ -255,7 +254,7 @@ func (s *Server) first(ctx context.Context, d desk, c click) (*buttonwire.Result
 		return r, nil
 	}
 	if s.now().Sub(c.at) > requestLife {
-		r := refused(wordsTooLate)
+		r := refused(fmt.Sprintf(wordsTooLate, d.daemon()))
 		return &r, nil
 	}
 	if over, err := d.unfit(ctx, c.offer); err != nil || over != nil {
@@ -266,8 +265,8 @@ func (s *Server) first(ctx context.Context, d desk, c click) (*buttonwire.Result
 	defer cancel()
 	if err := d.send(ctx, c); err != nil {
 		s.o.Log.Error("a click was not handed to its daemon", "err", err)
-		if q, err := d.sent(ctx, c.receipt); err == nil && q == nil {
-			r := refused(wordsNoSend)
+		if q, err := d.sent(ctx, c); err == nil && q == nil {
+			r := refused(fmt.Sprintf(wordsNoSend, d.daemon()))
 			return &r, nil
 		}
 		return nil, nil // it is there after all, or a later look says
@@ -280,20 +279,20 @@ func (s *Server) first(ctx context.Context, d desk, c click) (*buttonwire.Result
 
 // failed is the outcome of a request the daemon refused. The registry says whether the wait is over; while it is not,
 // the buttons still stand.
-func failed(ctx context.Context, d desk, o offer, result string) (*buttonwire.Result, error) {
+func failed(ctx context.Context, d desk, o offer, q request) (*buttonwire.Result, error) {
 	over, err := d.unfit(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	if factory.WentOnAlready(result) && (over == nil || over.State != buttonwire.StateUsed) { // the daemon saw who won
-		return &buttonwire.Result{State: buttonwire.StateUsed, Words: says(result, "The task went on already.")}, nil
+	if q.used && (over == nil || over.State != buttonwire.StateUsed) { // the daemon saw who won
+		return &buttonwire.Result{State: buttonwire.StateUsed, Words: says(q.result, "The task went on already.")}, nil
 	}
 	if over != nil {
 		return over, nil
 	}
-	r := refused("Nothing was done: " + says(result, "the factory daemon refused it."))
-	if factory.Expired(result) {
-		r = refused(wordsTooLate)
+	r := refused("Nothing was done: " + says(q.result, d.daemon()+" refused it."))
+	if q.expired {
+		r = refused(fmt.Sprintf(wordsTooLate, d.daemon()))
 	}
 	return &r, nil
 }

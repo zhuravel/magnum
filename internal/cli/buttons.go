@@ -19,6 +19,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/paths"
 )
 
 const buttonsServeUsage = "buttons serve --peer-uid <uid> [--socket <path>]"
@@ -40,7 +41,9 @@ var buttonsSys = struct {
 	Getenv  func(string) string
 	Peer    func(uid int) (buttonserve.PeerCheck, error)
 	Timing  func() buttonserve.Timing
-}{signalContext, os.Getenv, buttonserve.NewPeerCheck, buttonserve.DefaultTiming}
+	Kick    func(l paths.Layout) (int, error) // wakes the review daemon
+	Alive   func(l paths.Layout) (int, error) // its pid, 0 for none
+}{signalContext, os.Getenv, buttonserve.NewPeerCheck, buttonserve.DefaultTiming, engine.KickDaemon, engine.DaemonPID}
 
 func newButtonsCmd(c *Context) *cobra.Command {
 	cmd := newCommand(groupDaemon, "buttons serve", "the magnum side of the Slack buttons (a systemd unit runs it)",
@@ -49,9 +52,10 @@ func newButtonsCmd(c *Context) *cobra.Command {
 	cmd.Hidden = true
 	var uid int
 	var socket string
-	serve := newCommand("", "serve --peer-uid <uid> [--socket <path>]", "offer the factory's questions and go-ons to magnum-slack and carry its clicks to the daemon",
-		"Read which tasks of the factory wait on you, offer the answers to their questions, or their go-on, to magnum-slack over a "+
-			"Unix socket, and carry each click to the factory daemon as an answer or a retry. It holds no Slack token, never migrates a registry, and refuses to start while [buttons] is off. "+
+	serve := newCommand("", "serve --peer-uid <uid> [--socket <path>]", "offer what waits on you to magnum-slack and carry its clicks to the daemons",
+		"Read which tasks of the factory and which PRs wait on you, offer the answers to a task's questions, its go-on, or another "+
+			"review of a PR to magnum-slack over a Unix socket, and carry each click to the factory daemon as an answer or a retry, "+
+			"or to the review daemon as a review. It holds no Slack token, never migrates a registry, and refuses to start while [buttons] is off. "+
 			"It runs on Linux only: the kernel must say who connects.\n\n"+
 			"--peer-uid is the user id magnum-slack runs as: every other connection is closed unread. --socket is the socket's path "+
 			"(default: "+buttonsSocket+" in $RUNTIME_DIRECTORY, which systemd sets for a unit with RuntimeDirectory=). Its mode is 0660.\n\n"+
@@ -119,13 +123,16 @@ func runButtonsServe(c *Context, uid int, socket string) int {
 	defer journal.Close()
 	log := slog.New(slog.NewTextHandler(c.Stderr, nil))
 	s, err := buttonserve.New(buttonserve.Options{
-		Config: c.Config, Journal: journal, FactoryDB: c.Layout.FactoryDB(), Needs: func(ctx context.Context) []needyou.Item { return buttonsNeeds(ctx, c) },
+		Config: c.Config, Journal: journal, FactoryDB: c.Layout.FactoryDB(), MagnumDB: c.Layout.DB(),
+		Needs: func(ctx context.Context) []needyou.Item { return buttonsNeeds(ctx, c) },
 		Asked: func(task int64, revision int, qs []registry.Question) (map[int]bool, error) {
 			return factory.AskedOfOthers(c.Layout, task, revision, qs)
 		},
-		Kick:  func() error { _, err := controlSys.FactoryKick(c.Layout); return err },
-		Alive: func() bool { return controlSys.FactoryAlive(c.Layout) > 0 },
-		Peer:  peer, Commit: engine.CurrentBuild(c.Version, "").Revision, Log: log, Now: inspNow, Timing: buttonsSys.Timing(),
+		Kick:        func() error { _, err := controlSys.FactoryKick(c.Layout); return err },
+		Alive:       func() bool { return controlSys.FactoryAlive(c.Layout) > 0 },
+		KickReview:  func() error { _, err := buttonsSys.Kick(c.Layout); return err },
+		AliveReview: func() bool { pid, err := buttonsSys.Alive(c.Layout); return err == nil && pid > 0 },
+		Peer:        peer, Commit: engine.CurrentBuild(c.Version, "").Revision, Log: log, Now: inspNow, Timing: buttonsSys.Timing(),
 	})
 	if err != nil {
 		return fail(1, err)

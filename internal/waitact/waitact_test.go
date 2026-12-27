@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 )
@@ -220,5 +221,27 @@ func TestAnAnswersSignHoldsNothingOfTheActs(t *testing.T) {
 	a, _ := Of([]registry.Question{question(0, registry.QuestionOrdinary, registry.OptionText)}, 2, nil)
 	if b, err := json.Marshal(a); err != nil || strings.Contains(string(b), "Act") || strings.Contains(string(b), "Expect") {
 		t.Errorf("the sign is made of %s, %v", b, err)
+	}
+}
+
+func TestAReviewAgainSaysTheReasonInMagnumsWordsAndIsBoundToItsAttention(t *testing.T) {
+	since := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	head := "0123456789abcdef0123456789abcdef01234567"
+	a := ReviewAgain(`{"pr_id":7}`, attention.KindFailed, head, since)
+	if a.Act != ActReviewAgain || a.Expect != `{"pr_id":7}` || a.Question != "Its review kept failing." || a.Kind != "needs your attention" || !a.Asked.Equal(since) ||
+		!strings.Contains(a.Context, "commit 0123456.") || strings.Contains(a.Context, head) || len(a.Options) != 0 {
+		t.Errorf("the card is %+v", a)
+	}
+	if len(a.Choices) != 4 || a.Choices[0].Label != "Review again" || a.Choices[0].Group != buttonwire.GroupOption || a.Choices[0].Number != 0 {
+		t.Errorf("the choices are %+v", a.Choices)
+	}
+	for name, b := range map[string]Ask{"another attention": ReviewAgain(`{"pr_id":8}`, attention.KindFailed, head, since),
+		"another reason": ReviewAgain(`{"pr_id":7}`, attention.KindNoReview, head, since)} {
+		if b.Sign == a.Sign {
+			t.Errorf("%s has the same sign", name)
+		}
+	}
+	if u := ReviewAgain("{}", "of_a_later_build", head, since); u.Question != "Its review stopped." {
+		t.Errorf("a kind without words says %q", u.Question)
 	}
 }

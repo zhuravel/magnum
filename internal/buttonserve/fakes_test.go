@@ -19,12 +19,16 @@ import (
 
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/factory/runtime"
+	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/store/storetest"
 )
 
 const team, user, channel, ts = "T0000000000", "U0000000000", "C0000000000", "1700000000.000001"
@@ -37,13 +41,22 @@ func (noRuntime) GuardStages(runtime.StageGuard) {}
 func (noRuntime) GuardAsks(runtime.AskGuard)     {}
 func (noRuntime) Shift(time.Duration)            {}
 
-// rig is a factory registry in a file, the real factory engine over it as its daemon, and a server on a real socket.
+// noPanes is a pane server that is down: the review daemon below starts no round.
+type noPanes struct{}
+
+func (noPanes) Snapshot(context.Context) (herdr.Snapshot, error) {
+	return herdr.Snapshot{}, errors.New("no panes in this test")
+}
+
+// rig is both registries in files, the real engines over them as the two daemons, and a server on a real socket.
 type rig struct {
 	t       *testing.T
 	cfg     *config.Config
 	layout  paths.Layout
 	reg     *registry.Registry
 	engine  *factory.Engine
+	st      *store.Store
+	review  *engine.Engine
 	journal *Journal
 	socket  string
 	server  *Server
@@ -60,6 +73,7 @@ type rig struct {
 	first   time.Duration              // Timing.First of the next run
 	cards   map[string]buttonwire.Card // what Slack shows, as magnum-slack names it
 	dbGone  string                     // after the registry's path: it is not there
+	stGone  string                     // likewise for magnum's
 }
 
 func newRig(t *testing.T) *rig {
@@ -74,6 +88,9 @@ func newRig(t *testing.T) *rig {
 	r.cfg.Buttons = config.Buttons{Enabled: true, SlackTeam: team, SlackUser: user}
 	r.cfg.Board.Trackers = []string{"https://example.atlassian.net/browse/PR-{num}"}
 	r.reg = registrytest.OpenFile(t, r.layout.FactoryDB(), registry.Options{})
+	r.cfg.Watches = []config.Watch{{Owner: "example", Include: []string{"*"}, Identity: "zhuravel"}}
+	r.st = storetest.OpenFile(t, r.layout.DB())
+	r.review = engine.New(engine.Deps{Config: r.cfg, Layout: r.layout, Store: r.st, Herdr: noPanes{}, GitHub: func(string) engine.GitHub { return nil }})
 	r.reopen()
 	t.Cleanup(func() { _ = r.journal.Close() })
 	// Without panes no stage runs, and the requests are answered all the same.
@@ -107,6 +124,25 @@ func (r *rig) tick() {
 	_ = r.engine.Tick(context.WithoutCancel(r.t.Context())) // it says that there are no panes
 }
 
+// tickReview is one pass of the review daemon.
+func (r *rig) tickReview() {
+	r.ticking.Lock()
+	defer r.ticking.Unlock()
+	if err := r.review.Tick(context.WithoutCancel(r.t.Context())); err != nil {
+		r.t.Logf("the review daemon: %v", err)
+	}
+}
+
+func (r *rig) kickReview() error {
+	r.mu.Lock()
+	run := r.up && !r.held
+	r.mu.Unlock()
+	if run {
+		r.tickReview()
+	}
+	return nil
+}
+
 func (r *rig) kick() error {
 	r.mu.Lock()
 	run := r.up && !r.held
@@ -134,7 +170,8 @@ func (r *rig) serve() {
 	r.t.Helper()
 	r.reopen()
 	timing := Timing{Look: 20 * time.Millisecond, First: r.first, PollMin: 5 * time.Millisecond, PollMax: 20 * time.Millisecond, Idle: 10 * time.Second}
-	s, err := New(Options{Config: r.cfg, Journal: r.journal, FactoryDB: r.layout.FactoryDB() + r.dbGone, Kick: r.kick, Alive: r.alive, Commit: "abc", Now: r.now,
+	s, err := New(Options{Config: r.cfg, Journal: r.journal, FactoryDB: r.layout.FactoryDB() + r.dbGone, Kick: r.kick, Alive: r.alive,
+		MagnumDB: r.layout.DB() + r.stGone, KickReview: r.kickReview, AliveReview: r.alive, Commit: "abc", Now: r.now,
 		Asked: func(id int64, rev int, qs []registry.Question) (map[int]bool, error) {
 			return factory.AskedOfOthers(r.layout, id, rev, qs)
 		},
@@ -291,13 +328,18 @@ func (r *rig) until(what string, cond func(buttonwire.List) bool) buttonwire.Lis
 // waits looks now and gives the wait of task id as listed.
 func (r *rig) waits(id int64) buttonwire.Wait {
 	r.t.Helper()
+	return r.waitOf(strconv.FormatInt(id, 10))
+}
+
+func (r *rig) waitOf(key string) buttonwire.Wait {
+	r.t.Helper()
 	r.server.look(r.t.Context())
 	for _, w := range r.list().Waits {
-		if w.Key == strconv.FormatInt(id, 10) {
+		if w.Key == key {
 			return w
 		}
 	}
-	r.t.Fatalf("task %d is not in the list %+v", id, r.list())
+	r.t.Fatalf("%s is not in the list %+v", key, r.list())
 	return buttonwire.Wait{}
 }
 
@@ -354,4 +396,15 @@ func (r *rig) wants(what string, res buttonwire.Result, state buttonwire.State, 
 			r.t.Errorf("%s: the words %q do not say %q", what, res.Words, w)
 		}
 	}
+}
+
+// magnumDB is rawDB for magnum's registry.
+func (r *rig) magnumDB() *sql.DB {
+	r.t.Helper()
+	db, err := sql.Open("sqlite", r.layout.DB()+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { _ = db.Close() })
+	return db
 }

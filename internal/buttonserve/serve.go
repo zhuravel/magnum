@@ -1,9 +1,9 @@
-// Package buttonserve is `magnum buttons serve`: it reads which tasks of the factory wait on you, offers the answers to
-// their questions, or their go-on, as buttons to magnum-slack over a Unix socket (internal/buttonwire), and carries a
-// click to the factory daemon as the request the screens and the CLI send. It holds no Slack token and decides
-// nothing: the daemon takes or refuses each click, and the factory's registry says what became of it.
+// Package buttonserve is `magnum buttons serve`: it reads which tasks of the factory and which PRs wait on you, offers
+// the answers to a task's questions, its go-on, or another review of a PR, as buttons to magnum-slack over a Unix
+// socket (internal/buttonwire), and carries a click to its daemon as the request the screens and the CLI send. It holds
+// no Slack token and decides nothing: the daemon takes or refuses each click, and its registry says what became of it.
 //
-// It reads the factory's registry read-only and never migrates it. Its own journal holds what it offered and what
+// It reads both registries read-only and never migrates one. Its own journal holds what it offered and what
 // was clicked, so a restart loses no click and answers nothing twice.
 package buttonserve
 
@@ -58,13 +58,18 @@ type Options struct {
 	Config    *config.Config
 	Journal   *Journal
 	FactoryDB string // the factory's registry
+	MagnumDB  string // the review daemon's
 	// Needs is what waits on you as `magnum needs` lists it: since when.
 	Needs func(ctx context.Context) []needyou.Item
 	// Asked is which open questions of a task's revision you asked of someone else, by index (factory.AskedOfOthers).
 	Asked func(task int64, revision int, questions []registry.Question) (map[int]bool, error)
 	// Kick wakes the factory daemon; Alive says whether one runs.
-	Kick   func() error
-	Alive  func() bool
+	Kick  func() error
+	Alive func() bool
+	// KickReview and AliveReview are those of the review daemon.
+	KickReview  func() error
+	AliveReview func() bool
+
 	Peer   PeerCheck
 	Commit string // for the hello
 	Log    *slog.Logger
@@ -141,10 +146,10 @@ type seen struct {
 	over        *closure // why the card that stands is over; nil: it is not, or none stands
 }
 
-// read reads the tasks that need you, and those with a wait that is known and did not end or with a card that is
+// readTasks reads the tasks that need you, and those with a wait that is known and did not end or with a card that is
 // lost. A task that does not read is left out, which ends nothing; one that the registry does not hold is seen as
 // ended.
-func (s *Server) read(ctx context.Context, known map[string]wait, lost map[string]int64) ([]seen, error) {
+func (s *Server) readTasks(ctx context.Context, known map[string]wait, lost map[string]int64) ([]seen, error) {
 	reg, err := registry.OpenReadOnly(s.o.FactoryDB)
 	if err != nil {
 		return nil, err
@@ -172,7 +177,9 @@ func (s *Server) read(ctx context.Context, known map[string]wait, lost map[strin
 		out = append(out, x)
 	}
 	for key := range lost {
-		out = append(out, seen{key: key})
+		if !ofPR(key) {
+			out = append(out, seen{key: key})
+		}
 	}
 	return out, nil
 }
@@ -266,15 +273,15 @@ func (s *Server) lookNow(ctx context.Context) error {
 	s.mu.Lock()
 	lost := s.lost // a list replaces it and never changes it
 	s.mu.Unlock()
-	tasks, err := s.read(ctx, known, lost)
-	if err != nil {
-		return err
-	}
+	// Each registry by itself: what one does not say changes nothing of its waits, and holds up none of the other's.
+	tasks, noTasks := s.readTasks(ctx, known, lost)
+	prs, noPRs := s.readPRs(ctx, known, lost)
+	tasks = append(tasks, prs...)
 	var needs []needyou.Item
 	if len(tasks) > 0 {
 		needs = s.o.Needs(ctx)
 	}
-	var waits []buttonwire.Wait
+	waits := s.unread(noTasks != nil, noPRs != nil)
 	for _, x := range tasks {
 		old := known[x.key]
 		if !x.open {
@@ -307,7 +314,20 @@ func (s *Server) lookNow(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.list = list
-	return nil
+	return errors.Join(noTasks, noPRs)
+}
+
+// unread are the listed waits of the registries that did not read, as they were.
+func (s *Server) unread(tasks, prs bool) []buttonwire.Wait {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []buttonwire.Wait
+	for _, w := range s.list {
+		if ofPR(w.Key) && prs || !ofPR(w.Key) && tasks {
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 // show gives the buttons of x and the wait with the revision they belong to: a new one for another ask, a due reminder,
@@ -474,8 +494,8 @@ type closure struct {
 	why    string // done's own reason, in the registry's words
 	answer string // in quotes
 	reason string
-	at     time.Time
-	still  bool // the task waits on you all the same, for something else or in other words
+	at     time.Time // zero: not known
+	still  bool      // the task waits on you all the same, for something else or in other words
 }
 
 // closed says why the question at asked and idx of task t takes no answer any more; nil while it does, and for a
@@ -510,8 +530,11 @@ func closed(t registry.Task, qs []registry.Question, asked, idx int) *closure {
 
 // ended are the words of a message whose wait is over.
 func (c closure) ended() string {
-	if c.done != "" {
-		return c.done + " at " + at(c.at) + after(c.why) + "."
+	switch {
+	case c.done != "":
+		return c.done + c.when() + after(c.why) + "."
+	case c.at.IsZero():
+		return c.reason + ". This is not asked any more."
 	}
 	return fmt.Sprintf("%s in magnum at %s. This is not asked any more.", c.reason, at(c.at))
 }
@@ -526,9 +549,16 @@ func after(s string) string {
 // late is the outcome of a click that came after the end.
 func (c closure) late() buttonwire.Result {
 	if c.done != "" {
-		return buttonwire.Result{State: buttonwire.StateUsed, Words: "Already " + strings.ToLower(c.done[:1]) + c.done[1:] + " at " + at(c.at) + after(c.answer) + ". This click changed nothing."}
+		return buttonwire.Result{State: buttonwire.StateUsed, Words: "Already " + strings.ToLower(c.done[:1]) + c.done[1:] + c.when() + after(c.answer) + ". This click changed nothing."}
 	}
-	return buttonwire.Result{State: buttonwire.StateStale, Words: fmt.Sprintf("%s at %s, so this button does not fit any more. Nothing was done.", c.reason, at(c.at))}
+	return buttonwire.Result{State: buttonwire.StateStale, Words: fmt.Sprintf("%s%s, so this button does not fit any more. Nothing was done.", c.reason, c.when())}
+}
+
+func (c closure) when() string {
+	if c.at.IsZero() {
+		return ""
+	}
+	return " at " + at(c.at)
 }
 
 // resume follows the clicks that a restart cut.

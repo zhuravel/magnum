@@ -30427,6 +30427,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
   that fails the same way), and `Force` from a phone.
   Tests: `internal/store/clicks_test.go`, `internal/engine/clicks_test.go`, `internal/engine/review_click_test.go`,
   `internal/engine/release_click_test.go`, `internal/slots/release_click_test.go`. No new dependencies.
+- **2026-12-27: a parked PR gets a card with "Review again" in Slack, and a held slot gets none.** `magnum buttons serve`
+  reads magnum's registry beside the factory's, and a click becomes the `review` request that the review daemon takes
+  from Slack.
+  - One rule and one path. `engine.OfferReviewAgain` says whether there is a card, for the list and again at the click.
+    The card adds a desk (`reviewDesk`) and no second way for a click. The binding is the daemon's own `ReviewExpect`.
+  - The key is the PR's in `magnum needs --json` ("example/shop#7"), so the two registries share the list and never a key.
+  - Each registry stands for itself. One that does not read keeps its waits as they were listed and ends nothing, and
+    the other one's cards go on. serve creates and migrates neither.
+  - The reason is one of magnum's fixed words by the attention's kind (`needyou.AttentionWords`). The error beside it can
+    hold a command's output, so it stays in magnum. The PR's title is cleaned as a task's is.
+  - "Done" means that the review is in line. The words come from the click's record (`click_receipts`), not from the
+    request, and never claim a posted review unless the record says `reviewed`: a newer commit can still end it.
+  - Why a card is over comes from the registry: the record of a click of this journal, or the PR's open click after the
+    journal was lost, else the PR's row (reviewed since, closed, a newer commit, forced by `magnum review`).
+    A newer commit in the same attention edits the message; a later attention is a message of its own.
+  - The daemon parks a PR first and writes the event that dates the attention after it. A look between the two reads the
+    attention that an earlier click ended, so a card is not offered for one that a click has taken.
+  - No release card. A held slot is normal, and no wait that `magnum needs` lists says that reviews wait for a slot: the
+    review daemon records that only per PR (its wait of the kind `slot`), as something that ends by itself. A card
+    needs such a wait first.
+  - No change of the protocol and none of the journal's schema.
+  Tests: `internal/buttonserve/review_test.go`, `internal/waitact/waitact_test.go`, `internal/slackbridge/parts_test.go`,
+  `internal/cli/buttons_test.go`. No new dependencies.
 
 ## The factory (2026-11-03)
 

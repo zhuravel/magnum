@@ -1,5 +1,5 @@
 // Package waitact says what a message in Slack shows of a wait on you and which choices get a button: a question of
-// the factory (Of), or a task that only needs to go on (GoOn). It is pure: no registry handle, no clock, no file.
+// the factory (Of), a task that only needs to go on (GoOn), or a PR that may be reviewed again (ReviewAgain). It is pure: no registry handle, no clock, no file.
 //
 // Only an ordinary question gets buttons (registry.QuestionOrdinary), and only its options whose effect is text
 // (registry.OptionText). Anything else, a kind or an effect this build does not know too, is shown without one, and
@@ -18,6 +18,7 @@ import (
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -29,6 +30,8 @@ type Act string
 const (
 	ActAnswer Act = ""
 	ActGoOn   Act = "go_on" // lets a waiting task go on
+	// ActReviewAgain asks for another review of a PR that needs your attention.
+	ActReviewAgain Act = "review_again"
 )
 
 // Reminder says when a wait is shown again.
@@ -132,6 +135,20 @@ func GoOn(t registry.Task, w registry.Wait, since time.Time) Ask {
 		Context: Text(fmt.Sprintf("It waits at the stage “%s”. “Go on” runs that stage again, under the same checks. It accepts nothing and skips nothing.",
 			strings.ReplaceAll(w.Stage, "_", " ")), buttonwire.MaxContext),
 		Choices: withReminders(Choice{Group: buttonwire.GroupOption, Label: "Go on", Style: buttonwire.StylePrimary})}
+	a.Sign = sign(a)
+	return a
+}
+
+// ReviewAgain is the card of a PR that needs your attention of kind (attention.Kinds) since since, at commit head.
+// engine.OfferReviewAgain alone says that it may be reviewed again, and expect is what it gives, in JSON. The reason is
+// in magnum's own words: the error that is kept beside it can hold a command's output.
+func ReviewAgain(expect, kind, head string, since time.Time) Ask {
+	words, _ := needyou.AttentionWords(kind)
+	a := Ask{Act: ActReviewAgain, Expect: expect, Kind: "needs your attention", Asked: since,
+		Question: Text(strings.ToUpper(words[:1])+words[1:]+".", buttonwire.MaxQuestion),
+		Context: Text("It is at commit "+textx.ShortSHA(head)+". “Review again” starts an ordinary review of that commit, which posts on the PR as always. "+
+			"After a newer commit it reviews nothing.", buttonwire.MaxContext),
+		Choices: withReminders(Choice{Group: buttonwire.GroupOption, Label: "Review again", Style: buttonwire.StylePrimary})}
 	a.Sign = sign(a)
 	return a
 }

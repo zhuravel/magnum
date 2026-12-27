@@ -7029,7 +7029,8 @@ offers the button by the same rule.
 Nothing else is taken from Slack there: a stop, a push or a decision of that surface is refused.
 
 The review daemon takes two acts from a click in Slack, by the same `[buttons]` and the same two ids, which it reads at
-its start. Every other request of that surface is refused. No button asks for them yet: this is the daemon's side.
+its start. Every other request of that surface is refused. `magnum buttons serve` offers a button for the first one. No
+button offers a release yet: this is the daemon's side.
 
 - **Review a parked PR again.** Only a PR that needs your attention because its round failed, the model was overloaded,
   or the judge posted nothing. Every other attention has another remedy (a login, a decision, a Codex flag), so it is
@@ -12767,7 +12768,7 @@ the GitHub App's webhooks, which the sleeping Mac behind NAT cannot.
 ## Slack buttons
 
 `magnum-slack` (`cmd/magnum-slack`) shows what waits on you as messages in one Slack channel. Each message holds the
-question, or why a task stopped, and its buttons, and a click ends the wait. It is off until the server has its config and its two tokens.
+question, or why a task or a PR needs you, and its buttons, and a click ends the wait. It is off until the server has its config and its two tokens.
 
 - **What it does.** It asks `magnum buttons serve` what waits, posts one message per wait, and edits that message
   when the question changes or the wait ends. It passes a click on, and serve carries it out. More than 5 options
@@ -12840,30 +12841,41 @@ given by its name, a private one by its id. It posts once and never tries again 
 ### The magnum side: `magnum buttons serve`
 
 `magnum buttons serve --peer-uid <uid> [--socket <path>]` runs beside the daemons as magnum's own account, on Linux
-only. It reads which tasks of the factory wait on you, offers the answers to their questions, or their go-on, over the
-socket, and hands a click to the factory daemon as the same request `magnum factory answer` or `magnum factory retry`
-sends. The daemon decides whether the click counts.
+only. It reads which tasks of the factory and which PRs wait on you, and offers the answers to a task's questions, its
+go-on, or another review of a PR over the socket. It hands a click to the factory daemon as the same request `magnum
+factory answer` or `magnum factory retry` sends, or to the review daemon as a review request. The daemon decides whether
+the click counts.
 
-- **What it lists.** Only the factory's tasks, one card per task, the oldest first: its question, else its go-on. A question that decides more than
+- **What it lists.** The factory's tasks, one card per task: its question, else its go-on. And the PRs that need your
+  attention and may be reviewed again. The oldest comes first. A question that decides more than
   an answer (its kind is not `ordinary`) is listed without buttons and says "Answer in magnum". When the factory gives an
   open question such a kind, its buttons end. A question you asked of someone else comes after your own. A wait's key is
   the `key` of `magnum needs --json` and the `key_id` of the needs file. The other waits of `magnum needs` are not listed.
+  A held slot is normal and makes no message, and no wait of `magnum needs` says that reviews wait for a slot, so there is
+  no card for a release.
 - **Go on.** A task that waits on you with no open question gets a card with "Go on" only where the daemon would take
   it: at a stage before its first local review, where the stage just runs again. The card says why the task waits, at
   which stage and since when. A wait anywhere else gets no card. When the task waits on you again after it worked, that
   is a new message, and the older one loses its buttons. A question that opens takes the card's place. While
   an answer or a retry of the task is still with the daemon, no "Go on" is offered.
+- **Review again.** A PR that needs your attention gets a card only where the review daemon would take the click: its
+  review kept failing, the agents' service stayed overloaded, or its judge posted no review. The card says which of these
+  in magnum's own words, the commit and since when. The error itself stays in magnum. The click starts an ordinary review, which posts as
+  always. The message then says that the review is in line, not that it was posted. When a newer commit ends the
+  review before magnum told Slack, it says that. A newer commit before the click gives the same message a new button.
+  When the PR needs you again after another review, that is a new message.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
-  in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on" has the same reminders. Two options with the same label get no button. A
+  in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on" and "Review again" have the same reminders. Two options with the same label get no button. A
   reminder keeps the message quiet, and asks again in a new message if the
   question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets new ones after 5.
 - **What the channel reads.** A message never shows an answer that you typed, in Slack or in magnum: it says where and
   when the question was answered. If you click too late, you alone read the answer that stands.
-- **When the factory daemon does not run.** The message says that nothing was done yet, and until when the daemon
-  still takes the answer. After that the buttons come back.
+- **When a click's daemon does not run.** The message says which one, that nothing was done yet, and until when the daemon
+  still takes the click. After that the buttons come back.
 - **Two deadlines of 30 minutes.** The first runs from your click until serve has it. The second runs from the moment
-  serve hands the answer to the factory daemon until the daemon stores it. So a click can count up to an hour later.
-- **When it cannot read the registry.** The messages stay as they are. A failed read never ends a wait.
+  serve hands the click to its daemon until the daemon takes it. So a click can count up to an hour later.
+- **When it cannot read a registry.** The messages of that registry stay as they are, and those of the other one go on.
+  A failed read never ends a wait. It never creates or migrates a registry: one at another schema than its own is not read.
 - **A restart** loses no click and sends none twice: `buttons.db` in the state directory (mode 0600) holds what was
   offered and clicked, and for each click who pressed it, what it was for and what became of it. It keeps the hash of a button's id, never the id.
   Once the click ended it drops the words you typed and the option's label, and keeps the option's number. The reply to a
@@ -12874,15 +12886,15 @@ sends. The daemon decides whether the click counts.
 
 | setting | why |
 |---|---|
-| `User=` magnum's account, `Slice=` that account's slice | it reads the factory's registry and wakes the daemon; the cgroup is magnum-slack's `serve_cgroup` |
+| `User=` magnum's account, `Slice=` that account's slice | it reads both registries and wakes the daemons; the cgroup is magnum-slack's `serve_cgroup` |
 | `Group=` a group magnum-slack is in, `RuntimeDirectory=magnum-buttons`, `RuntimeDirectoryMode=0750` | magnum-slack reaches the socket, and others do not |
 | `Environment=TZ=<your zone>` | "tomorrow at 10:00" and every time in a message are in the zone of this process |
 | `Restart=on-failure`, `RestartPreventExitStatus=2 3 4` | see the statuses below |
 | no `.socket` unit | serve opens the socket itself |
 
-**The two programs can be of different builds.** They are installed apart, and "Go on" changed nothing in how they
-talk: it is a wait without options and with one plain button, which every magnum-slack shows and passes on. So a newer
-serve with an older magnum-slack shows all cards, "Go on" too, and an older serve with a newer magnum-slack shows the
+**The two programs can be of different builds.** They are installed apart, and "Go on" and "Review again" changed nothing
+in how they talk: each is a wait without options and with one plain button, which every magnum-slack shows and passes on.
+So a newer serve with an older magnum-slack shows all cards, these too, and an older serve with a newer magnum-slack shows the
 questions alone. Update serve to get the new cards. serve's file `buttons.db` gets a new schema at the first start of
 the newer build, and an older serve then refuses to start on it: before you go back to an older build, move the file away. The
 cards in Slack get new buttons then.

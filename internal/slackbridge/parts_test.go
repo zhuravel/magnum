@@ -845,3 +845,33 @@ It waits at the stage “coding”. “Go on” runs that stage again.
 		t.Errorf("after the click the card is\n%s", cardText(blocks))
 	}
 }
+
+// A PR that may be reviewed again: a card with one plain button too.
+func TestAReviewAgainIsACardWithOnePlainButton(t *testing.T) {
+	t.Parallel()
+	r := &record{Phase: phaseOpen, Wait: buttonwire.Wait{Key: "example/shop#7", Revision: 5, Title: "example/shop#7: Coupon <expiry>",
+		Link: "https://github.com/example/shop/pull/7", Kind: "needs your attention", Question: "Its judge posted no review.",
+		Context: "It is at commit 0123456. “Review again” starts an ordinary review of that commit, which posts on the PR as always. After a newer commit it reviews nothing.",
+		Since:   time.Unix(1700000000, 0).UTC(), Offers: []buttonwire.Offer{{ID: offerID("again"), Label: "Review again", Style: buttonwire.StylePrimary, Group: buttonwire.GroupOption},
+			{ID: offerID("r1"), Label: "Remind me in 1 hour", Group: buttonwire.GroupRemind}}}}
+	_, blocks := render(r, "n1")
+	want := `example/shop#7: Coupon <expiry>
+needs your attention
+Since <!date^1700000000^{date_short_pretty} {time}|2023-11-14 22:13 UTC> · <https://github.com/example/shop/pull/7|Open>
+Its judge posted no review.
+It is at commit 0123456. “Review again” starts an ordinary review of that commit, which posts on the PR as always. After a newer commit it reviews nothing.
+[Review again]
+[Remind me in 1 hour]`
+	if got := cardText(blocks); got != want {
+		t.Errorf("the card is\n%s\nwant\n%s", got, want)
+	}
+	ids := map[string]bool{}
+	for _, b := range blocks {
+		checkBlock(t, b, ids)
+	}
+	click := &take{Take: buttonwire.Take{User: user, At: time.Unix(1700000100, 0)}, Group: buttonwire.GroupOption, Label: "Review again"}
+	r.settle(click, buttonwire.Result{State: buttonwire.StateDone, Words: "magnum put a review of commit 0123456 in line."}, false, time.Now())
+	if _, blocks = render(r, "n1"); !strings.HasSuffix(cardText(blocks), ":\n“Review again”\nmagnum put a review of commit 0123456 in line.") {
+		t.Errorf("after the click the card is\n%s", cardText(blocks))
+	}
+}

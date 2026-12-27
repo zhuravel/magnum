@@ -37,7 +37,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [alertspool](#alertspool) | Package alertspool writes magnum's alert spool, contract v1: fixed-shape JSON records of the daemons' changes of state that need you (a kind paused, a stalled loop, a machine stop, an approval posted as you), and each daemon's heartbeat, into one directory a watcher of the server reads and posts from. |
 | [app](#app) | Package app wires magnum's components from config.toml: the store, the subprocess runner (wrapped in execx.DryRun under --dry-run), the herdr, GitHub, MySQL and git clients, the identities, and the slots, inventory, agents, pipeline, cleanup and notify layers built on top of them. |
 | [attention](#attention) | Package attention explains why a PR needs the user. |
-| [buttonserve](#buttonserve) | Package buttonserve is `magnum buttons serve`: it reads which tasks of the factory wait on you, offers the answers to their questions, or their go-on, as buttons to magnum-slack over a Unix socket (internal/buttonwire), and carries a click to the factory daemon as the request the screens and the CLI send. |
+| [buttonserve](#buttonserve) | Package buttonserve is `magnum buttons serve`: it reads which tasks of the factory and which PRs wait on you, offers the answers to a task's questions, its go-on, or another review of a PR, as buttons to magnum-slack over a Unix socket (internal/buttonwire), and carries a click to its daemon as the request the screens and the CLI send. |
 | [buttonwire](#buttonwire) | Package buttonwire is the protocol between `magnum buttons serve`, which knows what waits on you and carries out an answer, and magnum-slack, which shows a wait in Slack and passes a click on: the messages, their limits, and the strict reader and writer both ends use. |
 | [cleanup](#cleanup) | Package cleanup builds and applies storage cleanup plans: releasing the slots of closed PRs, removing per-PR worktrees and surplus pool slots, dropping orphan per-worktree databases and resetting a manual worktree (talkable.repoN). |
 | [cli](#cli) | Package cli wires the subcommands into a cobra command tree built per call. |
@@ -109,7 +109,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock), login folding and a CLI's dotted version. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
 | [usage](#usage) | Package usage reads how much of an agent CLI's subscription budget is used. |
-| [waitact](#waitact) | Package waitact says what a message in Slack shows of a wait on you and which choices get a button: a question of the factory (Of), or a task that only needs to go on (GoOn). |
+| [waitact](#waitact) | Package waitact says what a message in Slack shows of a wait on you and which choices get a button: a question of the factory (Of), a task that only needs to go on (GoOn), or a PR that may be reviewed again (ReviewAgain). |
 | [waits](#waits) | Package waits holds the closed sets of the desk's words and the fixed strings that say them: why a staging env is not current (EnvReason), the word its cell draws (EnvWord) and the card's line (EnvLine). |
 | [webhooks](#webhooks) | Package webhooks reads the events magnum-relay keeps of the GitHub App's webhook deliveries: GET <url>/v1/events, a long poll by cursor, with curl through execx. |
 
@@ -6343,15 +6343,15 @@ func Explain(kind, msg, ref string) Reason
 package buttonserve // import "github.com/zhuravel/magnum/internal/buttonserve"
 
 Package buttonserve is `magnum buttons serve`: it reads which tasks of the
-factory wait on you, offers the answers to their questions, or their go-on,
-as buttons to magnum-slack over a Unix socket (internal/buttonwire), and carries
-a click to the factory daemon as the request the screens and the CLI send.
-It holds no Slack token and decides nothing: the daemon takes or refuses each
-click, and the factory's registry says what became of it.
+factory and which PRs wait on you, offers the answers to a task's questions,
+its go-on, or another review of a PR, as buttons to magnum-slack over a Unix
+socket (internal/buttonwire), and carries a click to its daemon as the request
+the screens and the CLI send. It holds no Slack token and decides nothing:
+the daemon takes or refuses each click, and its registry says what became of it.
 
-It reads the factory's registry read-only and never migrates it. Its own journal
-holds what it offered and what was clicked, so a restart loses no click and
-answers nothing twice.
+It reads both registries read-only and never migrates one. Its own journal holds
+what it offered and what was clicked, so a restart loses no click and answers
+nothing twice.
 
 VARIABLES
 
@@ -6396,13 +6396,18 @@ type Options struct {
 	Config    *config.Config
 	Journal   *Journal
 	FactoryDB string // the factory's registry
+	MagnumDB  string // the review daemon's
 	// Needs is what waits on you as `magnum needs` lists it: since when.
 	Needs func(ctx context.Context) []needyou.Item
 	// Asked is which open questions of a task's revision you asked of someone else, by index (factory.AskedOfOthers).
 	Asked func(task int64, revision int, questions []registry.Question) (map[int]bool, error)
 	// Kick wakes the factory daemon; Alive says whether one runs.
-	Kick   func() error
-	Alive  func() bool
+	Kick  func() error
+	Alive func() bool
+	// KickReview and AliveReview are those of the review daemon.
+	KickReview  func() error
+	AliveReview func() bool
+
 	Peer   PeerCheck
 	Commit string // for the hello
 	Log    *slog.Logger
@@ -59758,8 +59763,9 @@ type Window struct {
 package waitact // import "github.com/zhuravel/magnum/internal/waitact"
 
 Package waitact says what a message in Slack shows of a wait on you and which
-choices get a button: a question of the factory (Of), or a task that only needs
-to go on (GoOn). It is pure: no registry handle, no clock, no file.
+choices get a button: a question of the factory (Of), a task that only needs
+to go on (GoOn), or a PR that may be reviewed again (ReviewAgain). It is pure:
+no registry handle, no clock, no file.
 
 Only an ordinary question gets buttons (registry.QuestionOrdinary), and only its
 options whose effect is text (registry.OptionText). Anything else, a kind or an
@@ -59783,6 +59789,8 @@ type Act string
 const (
 	ActAnswer Act = ""
 	ActGoOn   Act = "go_on" // lets a waiting task go on
+	// ActReviewAgain asks for another review of a PR that needs your attention.
+	ActReviewAgain Act = "review_again"
 )
     The acts. ActAnswer answers a question, and is the zero value: the journal's
     rows from before the others are answers.
@@ -59817,6 +59825,13 @@ func Of(questions []registry.Question, rev int, asked map[int]bool) (Ask, bool)
     position): the first open one of revision rev that is not in asked,
     the indexes of those you asked of someone else, else the first open one.
     The next one follows its answer. False: none is open.
+
+func ReviewAgain(expect, kind, head string, since time.Time) Ask
+    ReviewAgain is the card of a PR that needs your attention of kind
+    (attention.Kinds) since since, at commit head. engine.OfferReviewAgain alone
+    says that it may be reviewed again, and expect is what it gives, in JSON.
+    The reason is in magnum's own words: the error that is kept beside it can
+    hold a command's output.
 
 type Choice struct {
 	Group    buttonwire.Group
