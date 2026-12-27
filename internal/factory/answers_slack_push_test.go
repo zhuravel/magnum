@@ -202,6 +202,8 @@ func TestNoQuestionPastTheLastReviewTakesAnAnswerFromSlack(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			h := newHarness(t)
 			h.buttonsOn()
+			h.cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", QA: &config.FactoryQA{When: "bin/user-facing",
+				URL: "http://app.example.localhost:{port}", Ready: "/up"}}}
 			task := h.kindTask("PR-12666", "feature", stage)
 			if err := h.e.storeBatch(h.ctx, task, []registry.Question{h.e.questionOf(task, whenQuestion, "fx-judge", stopsRecord{})}, "a test"); err != nil {
 				t.Fatal(err)

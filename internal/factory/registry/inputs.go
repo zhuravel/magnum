@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -116,6 +117,13 @@ func cutTail(s string, limit int) string {
 // (ErrNotFound). The caller scrubs the text and Before (secrets, tokens,
 // emails, hosts) first: the registry stores what it is given.
 func (r *Registry) RecordInput(ctx context.Context, in Input) (int64, error) {
+	return r.insertInput(ctx, r.db, in)
+}
+
+// insertInput is RecordInput on db, the registry or a transaction of it.
+func (r *Registry) insertInput(ctx context.Context, db interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}, in Input) (int64, error) {
 	if !inputKinds[in.Kind] {
 		return 0, fmt.Errorf("record input: unknown kind %q", in.Kind)
 	}
@@ -128,7 +136,7 @@ func (r *Registry) RecordInput(ctx context.Context, in Input) (int64, error) {
 	if in.At.IsZero() {
 		in.At = r.now()
 	}
-	res, err := r.db.ExecContext(ctx, `INSERT INTO operator_inputs (task_id, kind, surface, stage, role, text, dropped_reason, origin, before_text, agent_state, class, at)
+	res, err := db.ExecContext(ctx, `INSERT INTO operator_inputs (task_id, kind, surface, stage, role, text, dropped_reason, origin, before_text, agent_state, class, at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		in.TaskID, in.Kind, in.Surface, in.Stage, in.Role, in.Text, in.DroppedReason, in.Origin,
 		cutTail(in.Before, maxInputBefore), in.AgentState, in.Class, store.FormatTime(in.At))

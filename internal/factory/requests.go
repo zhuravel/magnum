@@ -182,11 +182,28 @@ func (e *Engine) handleRequests(ctx context.Context) {
 	now := e.now()
 	for _, q := range reqs {
 		if age := now.Sub(q.Created); age > requestTTL {
+			if stored, err := e.clickStored(ctx, q); err != nil {
+				e.log.Warn("read what became of an old click", "request", q.ID, "err", err)
+				continue // asked again at the next tick
+			} else if stored { // a restart cut what follows its answer: it is finished, never expired
+				e.handleRequest(ctx, q)
+				continue
+			}
 			e.complete(ctx, q, errors.New(expiredPrefix+shortAge(age)), "")
 			continue
 		}
 		e.handleRequest(ctx, q)
 	}
+}
+
+// clickStored reports whether request q is a click in Slack whose answer is
+// stored.
+func (e *Engine) clickStored(ctx context.Context, q registry.Request) (bool, error) {
+	if q.Receipt == "" {
+		return false, nil
+	}
+	_, stored, err := e.reg.RequestByReceipt(ctx, q.Receipt)
+	return stored, err
 }
 
 // handleRequest answers one request; a panic in its handler fails it.
@@ -298,7 +315,11 @@ func (e *Engine) complete(ctx context.Context, q registry.Request, err error, re
 	if q.Kind == ReqPreview && err == nil { // the form carries your draft: the event says only that it was answered
 		text = "the new task's form, answered"
 	}
-	e.event(ctx, 0, "request", phase, fmt.Sprintf("request %d (%s): %s", q.ID, q.Kind, text))
+	line := fmt.Sprintf("request %d (%s): %s", q.ID, q.Kind, text)
+	if q.Receipt != "" { // a click in Slack: its result may quote an answer
+		line = clickEvent(q.ID, map[bool]string{true: "answered", false: "refused"}[err == nil])
+	}
+	e.event(ctx, 0, "request", phase, line)
 }
 
 // The screen's own requests (its focus reports, the previews of what you

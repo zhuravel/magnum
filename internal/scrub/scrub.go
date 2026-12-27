@@ -36,11 +36,12 @@ const scrubCommandSpan = `(?:[^\n|;&\\]|&[^&\n]|\\[\s\S])*?`
 
 var (
 	// scrubTokens are token shapes execx.Redact leaves: AWS access keys,
-	// Slack, OpenAI and Anthropic, GitLab, Stripe and Google API keys, and
+	// Slack (xapp- too), OpenAI and Anthropic, GitLab, Stripe and Google API keys, and
 	// npm tokens (npm_ and 36 letters or digits, or more).
 	scrubTokens = regexp.MustCompile(strings.Join([]string{
 		`\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[0-9A-Z]{16}\b`,
 		`\bxox[abposr]-[A-Za-z0-9-]{10,}`,
+		`\bxapp-[A-Za-z0-9-]{10,}`,
 		`\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}`,
 		`\bglpat-[A-Za-z0-9_-]{16,}`,
 		`\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}`,

@@ -60,10 +60,14 @@ func (a AlreadyAnsweredError) Error() string { return fmt.Sprintf("already answe
 func (a AlreadyAnsweredError) Is(target error) bool { return target == ErrConflict }
 
 // Decides reports whether q's answer may be read as a decision of one of
-// kinds: any answer given in magnum may, by its words, as before the kinds;
-// one from Slack only when the question was asked as such a decision.
+// kinds: only when the question was asked as one, wherever the answer was
+// given. The answer to a question whose kind is not known (one from before
+// the kinds) is read by its words, as before them, unless it is from Slack.
 func (q Question) Decides(kinds ...string) bool {
-	return q.AnsweredVia != AnsweredViaSlack || slices.Contains(kinds, q.Kind)
+	if q.Kind == "" {
+		return q.AnsweredVia != AnsweredViaSlack
+	}
+	return slices.Contains(kinds, q.Kind)
 }
 
 // QuestionTextHash is the hash of a question's text that an answer from
@@ -97,13 +101,25 @@ func setEffects(options []Option, effects string) error {
 	return nil
 }
 
-// BindQuestionKind makes the open ordinary question id a decision of kind:
-// the factory asks a decision of its own in the same words, or you asked it
-// of someone. A question that is not open, or is a decision already, keeps
-// its kind.
+// IsDecision reports whether the factory reads the answer to a question of
+// kind as a decision. The answer to one that holds the push, or that you
+// asked of someone, only goes to the agents, like an ordinary one's.
+func IsDecision(kind string) bool {
+	return !slices.Contains([]string{QuestionOrdinary, QuestionPushHold, QuestionAsked, ""}, kind)
+}
+
+// BindQuestionKind makes the open question id one of kind: the factory asks
+// a decision of its own in the same words (IsDecision), you asked it of
+// someone, or the push waits for it. Only an ordinary question takes any
+// kind, and one that holds the push or was asked of someone becomes a
+// decision. Any other, and one that is not open, keeps its kind.
 func (r *Registry) BindQuestionKind(ctx context.Context, id int64, kind string) error {
-	if _, err := r.db.ExecContext(ctx, "UPDATE questions SET kind = ? WHERE id = ? AND state = ? AND kind = ?", kind, id, QuestionOpen,
-		QuestionOrdinary); err != nil {
+	from := []any{QuestionOrdinary}
+	if IsDecision(kind) {
+		from = append(from, QuestionPushHold, QuestionAsked)
+	}
+	if _, err := r.db.ExecContext(ctx, "UPDATE questions SET kind = ? WHERE id = ? AND state = ? AND kind IN ("+placeholders(len(from))+")",
+		append([]any{kind, id, QuestionOpen}, from...)...); err != nil {
 		return fmt.Errorf("bind the kind of question %d: %w", id, err)
 	}
 	return nil
@@ -111,7 +127,9 @@ func (r *Registry) BindQuestionKind(ctx context.Context, id int64, kind string) 
 
 // AnswerOffer is an answer from Slack: the click's Receipt, the question it
 // was offered for (its task, revision, position and the hash of its text)
-// and the Answer, the label of an option (Option) or free text.
+// and the Answer, the label of an option (Option) or free text. Input is
+// the answer as your input, whose task and role the question gives; one of
+// no kind is not recorded.
 type AnswerOffer struct {
 	Receipt         string
 	TaskID          int64
@@ -119,10 +137,11 @@ type AnswerOffer struct {
 	TextHash        string
 	Answer          string
 	Option          bool
+	Input           Input
 }
 
-// TakeOffer answers the question of offer o and binds its receipt, in one
-// transaction. first is false when the receipt gave this answer before:
+// TakeOffer answers the question of offer o, records its input and binds its
+// receipt, in one transaction. first is false when the receipt gave this answer before:
 // nothing is stored, and result is what KeepReceiptResult kept for it ("":
 // a restart came before that). It returns ErrReceiptUsed for a receipt of
 // another answer, ErrNotFound for no such task or question,
@@ -167,6 +186,12 @@ func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string,
 		}
 		if err := addAnswer(ctx, tx, q.ID, o.Answer, AnsweredByYou, now); err != nil {
 			return err
+		}
+		if in := o.Input; in.Kind != "" {
+			in.TaskID, in.Role = o.TaskID, q.RaisedBy
+			if _, err := r.insertInput(ctx, tx, in); err != nil {
+				return err
+			}
 		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO answer_receipts (receipt, question_id, answer, at) VALUES (?, ?, ?, ?)", o.Receipt, q.ID, o.Answer, now)
 		return mapErr(err)

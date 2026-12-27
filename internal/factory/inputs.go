@@ -36,8 +36,15 @@ func withWords(in registry.Input, text string) registry.Input {
 // retry has none and a dropped paste has none left, so they get no class. The
 // turns typed into a pane (typed.go) go through here as well.
 func (e *Engine) recordInput(ctx context.Context, in registry.Input) (int64, error) {
+	return e.reg.RecordInput(ctx, classified(in))
+}
+
+// classified is in with the class of its words, when it has words and no
+// class yet (recordInput; a click's input, which its answer's transaction
+// records, goes through here too).
+func classified(in registry.Input) registry.Input {
 	if in.Class == "" && in.Text != "" && stats.HasWords(in.Kind) {
 		in.Class = stats.Classify(in.Text)
 	}
-	return e.reg.RecordInput(ctx, in)
+	return in
 }
