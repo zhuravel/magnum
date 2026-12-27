@@ -92,8 +92,8 @@ func (e *Engine) stopAtCap(ctx context.Context, t registry.Task, st config.Facto
 // of your "go on" at its head (capFix), and headOf (read once that file is
 // written: the loop's trend counts it) and the first of them make the NEEDS
 // YOU line, all of them the task card's list (review-stop.json). Its product
-// questions go to the review stage's questions file, as a round's that goes
-// on (writeReviewQuestions), and stopWith raises them as it moves the task;
+// questions are asked first, as a round's that goes on (askFindings), and
+// stopWith waits on them as it moves the task;
 // safe (nothing but the questions keeps the stop for you) makes your answers
 // its go-on.
 func (e *Engine) stopOnFindings(ctx context.Context, t registry.Task, st config.FactoryStage, cy registry.Cycle, round int,
@@ -106,7 +106,7 @@ func (e *Engine) stopOnFindings(ctx context.Context, t registry.Task, st config.
 	s := reviewStop{Why: head + ": " + itemsLine(rf.Findings), Head: head, Findings: rf.Findings, Asked: len(questions) > 0,
 		ByAnswers: len(questions) > 0 && safe}
 	if s.Asked {
-		if err := e.writeReviewQuestions(e.d.Layout.FactoryTaskDir(t.ID), st, questions, round, cy.N); err != nil {
+		if err := e.askFindings(ctx, t, st, questions, round, cy.N); err != nil {
 			return err
 		}
 	}
@@ -507,7 +507,7 @@ func (e *Engine) capFix(ctx context.Context, t registry.Task, st config.FactoryS
 		stopped = false
 	}
 	if len(qs) > 0 && !(stopped && stop.Asked) { // a stop that raised them at once wrote them then: none is asked twice
-		if err := e.writeReviewQuestions(dir, st, qs, len(loopCycles(cycles[:len(cycles)-1]))+1, cy.N); err != nil {
+		if err := e.askFindings(ctx, t, st, qs, len(loopCycles(cycles[:len(cycles)-1]))+1, cy.N); err != nil {
 			return rf, false, err
 		}
 	}

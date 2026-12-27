@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -51,6 +52,15 @@ var ErrNotOrdinary = errors.New("factory registry: not an ordinary question")
 // option of the question has too: the answer is the label alone, so it does
 // not say which one you meant.
 var ErrSameLabels = errors.New("factory registry: two options of the question have this label")
+
+// SameLabel reports whether a and b are the label of one option as an answer
+// names it: a space around it makes no other label, as the record of whether
+// you took the recommendation reads it (tookRecommendation).
+func SameLabel(a, b string) bool { return strings.TrimSpace(a) == strings.TrimSpace(b) }
+
+// ErrOfferExpired is returned for a first answer from Slack whose request is
+// older than its MaxAge: whoever clicked was told that nothing was done.
+var ErrOfferExpired = errors.New("factory registry: the click's request is too old")
 
 // ErrReceiptUsed is returned for a receipt that gave another answer before.
 var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
@@ -141,6 +151,7 @@ type AnswerOffer struct {
 	Answer          string
 	Option          bool
 	Input           Input
+	MaxAge          time.Duration // how old the click's request may be, 0 for any age
 }
 
 // TakeOffer answers the question of offer o, records its input and binds its
@@ -152,7 +163,8 @@ type AnswerOffer struct {
 // text), AlreadyAnsweredError when the question is answered, ErrConflict
 // when the task ended, and ErrNotOrdinary when the question, or the option,
 // is a decision. An option that the question does not have is
-// ErrStaleRevision, and one it has twice ErrSameLabels.
+// ErrStaleRevision, one it has twice ErrSameLabels, and a request too old
+// for a first answer ErrOfferExpired.
 func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string, first bool, err error) {
 	if o.Receipt == "" || strings.TrimSpace(o.Answer) == "" {
 		return "", false, fmt.Errorf("take an offer of task %d: a receipt and an answer are required", o.TaskID)
@@ -172,6 +184,9 @@ func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string,
 		case err == nil:
 			return nil
 		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
+		if err := r.offerInTime(ctx, tx, o); err != nil {
 			return err
 		}
 		if err := offerFits(ctx, tx, q, o); err != nil {
@@ -205,6 +220,22 @@ func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string,
 	return result, first, nil
 }
 
+// offerInTime refuses offer o when the request that its receipt sent is
+// older than o.MaxAge now, as its answer would be stored.
+func (r *Registry) offerInTime(ctx context.Context, tx *sql.Tx, o AnswerOffer) error {
+	var created time.Time
+	err := tx.QueryRowContext(ctx, "SELECT created_at FROM requests WHERE receipt = ?", o.Receipt).Scan(timeCol{&created})
+	switch {
+	case o.MaxAge == 0 || errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case r.now().Sub(created) > o.MaxAge:
+		return ErrOfferExpired
+	}
+	return nil
+}
+
 // offerFits is why offer o may not answer q, nil when it may (TakeOffer).
 func offerFits(ctx context.Context, tx *sql.Tx, q Question, o AnswerOffer) error {
 	if QuestionTextHash(q.Text) != o.TextHash {
@@ -230,7 +261,7 @@ func offerFits(ctx context.Context, tx *sql.Tx, q Question, o AnswerOffer) error
 	}
 	var fits []Option
 	for _, x := range q.Options {
-		if x.Label == o.Answer {
+		if SameLabel(x.Label, o.Answer) {
 			fits = append(fits, x)
 		}
 	}

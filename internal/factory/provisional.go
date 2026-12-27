@@ -104,6 +104,17 @@ func writeProvisional(dir string, recs map[string]provisional) error {
 	return writeJSON(filepath.Join(dir, provisionalFile), list)
 }
 
+// wentOn is the record in recs that coding went on question q. A decision
+// has none: one asked later in the words of a recorded question has another
+// text and other options, and coding never went on it.
+func wentOn(recs map[string]provisional, q registry.Question) (provisional, bool) {
+	if registry.IsDecision(q.Kind) {
+		return provisional{}, false
+	}
+	rec, ok := recs[QuestionKey(q.Text)]
+	return rec, ok
+}
+
 // withoutProvisional is open less the questions recs records: those coding
 // went on, which hold nothing before the push.
 func withoutProvisional(open []registry.Question, recs map[string]provisional) []registry.Question {
@@ -111,7 +122,7 @@ func withoutProvisional(open []registry.Question, recs map[string]provisional) [
 		return open
 	}
 	return slices.DeleteFunc(slices.Clone(open), func(q registry.Question) bool {
-		_, ok := recs[QuestionKey(q.Text)]
+		_, ok := wentOn(recs, q)
 		return ok
 	})
 }
@@ -153,7 +164,7 @@ func (e *Engine) provisionalOpen(ctx context.Context, t registry.Task) ([]regist
 		return nil, err
 	}
 	return slices.DeleteFunc(open, func(q registry.Question) bool {
-		_, ok := recs[QuestionKey(q.Text)]
+		_, ok := wentOn(recs, q)
 		return !ok
 	}), nil
 }
@@ -171,7 +182,8 @@ func (e *Engine) passOnRecommendation(ctx context.Context, t registry.Task, st c
 		return false, nil
 	}
 	q := open[0]
-	if q.Recommended < 0 || q.Recommended >= len(q.Options) || offersReproduction(q.Options) || q.RaisedBy == factoryAsks || isWhichIssue(q) {
+	if q.Recommended < 0 || q.Recommended >= len(q.Options) || registry.IsDecision(q.Kind) || offersReproduction(q.Options) ||
+		q.RaisedBy == factoryAsks || isWhichIssue(q) {
 		return false, nil
 	}
 	cur, err := e.reg.TaskByID(ctx, t.ID)
@@ -253,7 +265,9 @@ func provisionalMarkdown(qs []registry.Question, recs map[string]provisional) st
 	var b strings.Builder
 	newest := map[string]registry.Question{}
 	for _, q := range qs {
-		newest[QuestionKey(q.Text)] = q // by revision: the newest wins
+		if _, ok := wentOn(recs, q); ok {
+			newest[QuestionKey(q.Text)] = q // by revision: the newest wins
+		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(recs)) {
 		q, ok := newest[key]
@@ -300,7 +314,7 @@ func (e *Engine) pendingChanges(ctx context.Context, t registry.Task) ([]answerC
 	for _, key := range slices.Sorted(maps.Keys(recs)) {
 		var q registry.Question
 		for _, x := range qs { // by revision: the newest row of the question stands
-			if QuestionKey(x.Text) == key {
+			if _, ok := wentOn(recs, x); ok && QuestionKey(x.Text) == key {
 				q = x
 			}
 		}

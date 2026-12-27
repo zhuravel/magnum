@@ -248,8 +248,11 @@ func questionsOfRev(all []registry.Question, rev int) map[int]registry.Question 
 // task (afterAnswers). A batch that came again after a restart takes none.
 func (e *Engine) taken(ctx context.Context, t registry.Task, p AnswerPayload, byIndex map[int]registry.Question, take map[int]string,
 	asks []pendingAsk) error {
-	if err := e.recordAsks(ctx, t, asks, take); err != nil {
-		return err
+	surface := cmp.Or(p.Surface, answerSurface)
+	if surface != SurfaceSlack { // a click answers a question asked of no one, and asks none of anyone
+		if err := e.recordAsks(ctx, t, asks, take); err != nil {
+			return err
+		}
 	}
 	if err := e.writeAnswers(ctx, t); err != nil {
 		return err
@@ -260,7 +263,6 @@ func (e *Engine) taken(ctx context.Context, t registry.Task, p AnswerPayload, by
 			e.log.Warn("record when the questions were shown", "task", t.ID, "err", err)
 		}
 	}
-	surface := cmp.Or(p.Surface, answerSurface)
 	for _, idx := range slices.Sorted(maps.Keys(take)) {
 		if surface == SurfaceSlack {
 			break // TakeOffer recorded it with the answer
@@ -871,24 +873,21 @@ func (e *Engine) writeAnswers(ctx context.Context, t registry.Task) error {
 		return nil
 	}
 	path := filepath.Join(dir, answersFile)
-	if b, err := os.ReadFile(path); err == nil && string(b) == text {
-		return nil
+	if b, err := os.ReadFile(path); err != nil || string(b) != text {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		if err := fsx.WriteFileAtomic(path, []byte(text), 0o600); err != nil {
+			return fmt.Errorf("write %s: %w", answersFile, err)
+		}
+		now := e.now()
+		if err := os.Chtimes(path, now, now); err != nil {
+			return err
+		}
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	if err := fsx.WriteFileAtomic(path, []byte(text), 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", answersFile, err)
-	}
-	now := e.now()
-	if err := os.Chtimes(path, now, now); err != nil {
-		return err
-	}
+	// Also for a file that holds the text already: a restart may have come before its record.
 	sum := sha256.Sum256([]byte(text))
-	if err := e.reg.RecordArtifact(ctx, registry.Artifact{TaskID: t.ID, Kind: "answers", Path: answersFile, SHA256: hex.EncodeToString(sum[:])}); err != nil {
-		e.log.Warn("record an artifact", "task", t.ID, "file", answersFile, "err", err)
-	}
-	return nil
+	return e.reg.RecordArtifact(ctx, registry.Artifact{TaskID: t.ID, Kind: "answers", Path: answersFile, SHA256: hex.EncodeToString(sum[:])})
 }
 
 // answersMarkdown is answers.md of questions qs (registry.AnswersMarkdown,

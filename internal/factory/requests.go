@@ -179,8 +179,8 @@ func (e *Engine) handleRequests(ctx context.Context) {
 		e.log.Warn("factory requests", "err", err)
 		return
 	}
-	now := e.now()
 	for _, q := range reqs {
+		now := e.now() // of this request: the ones before it may have taken minutes
 		if now.Before(e.clickTries[q.ID]) {
 			continue
 		}
@@ -308,7 +308,9 @@ func (e *Engine) complete(ctx context.Context, q registry.Request, err error, re
 	if err != nil && e.tryClickAgain(ctx, q, err) {
 		return
 	}
-	delete(e.clickTries, q.ID)
+	if q.Receipt != "" { // on the tick alone: a talk ends on a goroutine of its own (talk.go)
+		delete(e.clickTries, q.ID)
+	}
 	end := registry.RequestEnd{State: registry.RequestDone, Result: result, Forget: slices.Contains(wordsKinds, q.Kind),
 		Event: registry.Event{Kind: "request", Phase: registry.PhaseOK}}
 	if err != nil {

@@ -30,42 +30,16 @@ const (
 )
 
 // questionOf is question q of a file raised by raisedBy as a gate asks it:
-// with its kind (kindOf, by reviewed, the titles of the task's findings) and
-// its options' effects.
-func questionOf(q QuestionFile, raisedBy string, reviewed map[string]bool) registry.Question {
+// the reproduction question when it offers that one's options, else
+// ordinary, whatever the file's name says, since an agent may have written
+// it. The factory stores the questions of intake, of a stop and of a
+// finding (askFindings) itself: none comes from a file.
+func questionOf(q QuestionFile, raisedBy string) registry.Question {
 	out := toQuestion(q, raisedBy)
-	return withKind(out, kindOf(out, reviewed))
-}
-
-// kindOf is the kind of question q of a questions file, which an agent may
-// have written, whatever the file's name says: a finding when it asks what
-// the review's result does (reviewed holds its title, and its options are
-// reviewQuestion's), the reproduction question when it offers that one's
-// options, else ordinary. Intake's question and a stop's never come from a
-// file: the factory stores them itself.
-func kindOf(q registry.Question, reviewed map[string]bool) string {
-	switch {
-	case offersReproduction(q.Options):
-		return registry.QuestionReproduction
-	case reviewed[titleHash(q.Text)] && slices.EqualFunc(q.Options, []string{changeIt, keepIt}, func(o registry.Option, label string) bool { return o.Label == label }):
-		return registry.QuestionFinding
+	if offersReproduction(out.Options) {
+		return withKind(out, registry.QuestionReproduction)
 	}
-	return registry.QuestionOrdinary
-}
-
-// reviewedTitles are the titles (titleHash) of the findings task id's local
-// review raised, as the registry has them of the review's own results
-// (seeFindings): no agent writes there.
-func (e *Engine) reviewedTitles(ctx context.Context, id int64) (map[string]bool, error) {
-	fs, err := e.reg.Findings(ctx, id)
-	if err != nil {
-		return nil, err
-	}
-	titles := map[string]bool{}
-	for _, f := range fs {
-		titles[f.TitleHash] = true
-	}
-	return titles, nil
+	return withKind(out, registry.QuestionOrdinary)
 }
 
 // withKind is q of kind, each option with the effect the reader of such a
@@ -209,7 +183,7 @@ func (e *Engine) withPushHolds(ctx context.Context, t registry.Task, batch []reg
 		if q.Kind != registry.QuestionOrdinary {
 			continue
 		}
-		_, went := recs[QuestionKey(q.Text)]
+		_, went := wentOn(recs, q)
 		switch {
 		case went || past:
 			batch[i].Kind = registry.QuestionPushHold
@@ -230,7 +204,7 @@ func (e *Engine) recordProvisional(ctx context.Context, t registry.Task, recs ma
 		return err
 	}
 	for _, q := range open {
-		if _, went := recs[QuestionKey(q.Text)]; !went {
+		if _, went := wentOn(recs, q); !went {
 			continue
 		}
 		if err := e.reg.BindQuestionKind(ctx, q.ID, registry.QuestionPushHold); err != nil {

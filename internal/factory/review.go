@@ -1375,7 +1375,7 @@ func (e *Engine) decideRound(ctx context.Context, t registry.Task, st config.Fac
 			"verdict %s): it goes on, extra round %d of %d", round, cy.N, plural(len(live)+len(questions), "blocking finding"), res.Verdict, next, extra))
 	}
 	if len(questions) > 0 {
-		if err := e.writeReviewQuestions(dir, st, questions, round, cy.N); err != nil {
+		if err := e.askFindings(ctx, t, st, questions, round, cy.N); err != nil {
 			return false, err
 		}
 	}
@@ -1682,16 +1682,28 @@ func (e *Engine) answeredQuestions(ctx context.Context, t registry.Task) (map[st
 // has the writer change the code as the finding asks (its option's label).
 const changeIt = "change it"
 
-// writeReviewQuestions writes the product questions of round `round`
-// (cycle number n) as the review stage's questions file
-// (questions-<stage>.json, raised by the stage), which the task's question
-// batch reads (reviewQuestion).
-func (e *Engine) writeReviewQuestions(dir string, st config.FactoryStage, qs []ReviewItem, round, n int) error {
-	out := make([]QuestionFile, 0, len(qs))
-	for _, q := range qs {
-		out = append(out, reviewQuestion(q, round, n))
+// askFindings asks the product questions qs of round `round` (cycle number
+// n) of review stage st as a revision of their own (storeBatch), each a
+// finding's (reviewQuestion). This alone makes a question of that kind, so
+// your answer to one is the verdict on what the review said. One asked as a
+// finding before, open or answered, is not asked again.
+func (e *Engine) askFindings(ctx context.Context, t registry.Task, st config.FactoryStage, qs []ReviewItem, round, n int) error {
+	have, err := e.reg.Questions(ctx, t.ID)
+	if err != nil {
+		return err
 	}
-	return writeJSON(filepath.Join(dir, roleQuestionsFile(st.Name)), out)
+	asked := askedAs(have, registry.QuestionFinding)
+	var fresh []registry.Question
+	for _, i := range qs {
+		if k := QuestionKey(i.Title); asked[k] == "" {
+			asked[k] = registry.QuestionOpen
+			fresh = append(fresh, withKind(toQuestion(reviewQuestion(i, round, n), st.Name), registry.QuestionFinding))
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	return e.storeBatch(ctx, t, fresh, fmt.Sprintf("from round %d of the local review", round))
 }
 
 // attemptsOf counts task t's attempts of stage st.

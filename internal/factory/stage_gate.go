@@ -490,10 +490,6 @@ func (e *Engine) askQuestions(ctx context.Context, t registry.Task, strict bool)
 	if err != nil {
 		return false, err
 	}
-	reviewed, err := e.reviewedTitles(ctx, t.ID)
-	if err != nil {
-		return false, err
-	}
 	var fresh []registry.Question
 	batch := map[string]int{} // the questions of fresh, by their key
 	var from []string
@@ -508,7 +504,7 @@ func (e *Engine) askQuestions(ctx context.Context, t registry.Task, strict bool)
 		}
 		n := len(fresh)
 		for _, file := range qs {
-			q, k := questionOf(file, f.raisedBy, reviewed), QuestionKey(file.Text)
+			q, k := questionOf(file, f.raisedBy), QuestionKey(file.Text)
 			if i, ok := batch[k]; ok {
 				raised := withRole(fresh[i].RaisedBy, f.raisedBy)
 				if registry.IsDecision(q.Kind) && !registry.IsDecision(fresh[i].Kind) {

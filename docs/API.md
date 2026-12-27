@@ -24327,6 +24327,10 @@ var ErrNotOrdinary = errors.New("factory registry: not an ordinary question")
     ErrNotOrdinary is returned for an answer from Slack to a question, or with
     an option, that is a decision.
 
+var ErrOfferExpired = errors.New("factory registry: the click's request is too old")
+    ErrOfferExpired is returned for a first answer from Slack whose request is
+    older than its MaxAge: whoever clicked was told that nothing was done.
+
 var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
     ErrReceiptUsed is returned for a receipt that gave another answer before.
 
@@ -24413,6 +24417,11 @@ func QuestionTextHash(text string) string
     QuestionTextHash is the hash of a question's text that an answer from Slack
     names (AnswerOffer.TextHash): the sha256 of its bytes, in hex.
 
+func SameLabel(a, b string) bool
+    SameLabel reports whether a and b are the label of one option as an answer
+    names it: a space around it makes no other label, as the record of whether
+    you took the recommendation reads it (tookRecommendation).
+
 
 TYPES
 
@@ -24441,6 +24450,7 @@ type AnswerOffer struct {
 	Answer          string
 	Option          bool
 	Input           Input
+	MaxAge          time.Duration // how old the click's request may be, 0 for any age
 }
     AnswerOffer is an answer from Slack: the click's Receipt, the question it
     was offered for (its task, revision, position and the hash of its text)
@@ -25543,7 +25553,8 @@ func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string,
     text), AlreadyAnsweredError when the question is answered, ErrConflict when
     the task ended, and ErrNotOrdinary when the question, or the option, is a
     decision. An option that the question does not have is ErrStaleRevision,
-    and one it has twice ErrSameLabels.
+    one it has twice ErrSameLabels, and a request too old for a first answer
+    ErrOfferExpired.
 
 func (r *Registry) TakePRWorkLease(ctx context.Context, id int64, holder string, until time.Time) error
     TakePRWorkLease gives holder the lease on PR work row id until until:

@@ -2,6 +2,7 @@ package factory
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"log/slog"
 	"os"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
-	"github.com/zhuravel/magnum/internal/evalrun"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 )
 
@@ -52,7 +52,7 @@ func TestOnlyAReviewCertainToRunLiftsTheHoldOfThePush(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := h.e.storeBatch(h.ctx, h.reload(task.ID), []registry.Question{questionOf(whenQuestion, "fx-judge", nil)}, "a test"); err != nil {
+			if err := h.e.storeBatch(h.ctx, h.reload(task.ID), []registry.Question{questionOf(whenQuestion, "fx-judge")}, "a test"); err != nil {
 				t.Fatal(err)
 			}
 			q := h.newestQuestions(task.ID)[0]
@@ -216,8 +216,8 @@ func TestAnOrdinaryAnswerInMagnumIsNoVerdictOnAFinding(t *testing.T) {
 				t.Errorf("the review reads %v (%v), want the answer read: %t", got, err, tc.reads)
 			}
 			h.foundInReview(task.ID, ReviewItem{Title: whenQuestion.Text})
-			if asked, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil || asked == tc.reads {
-				t.Errorf("the finding was asked: %t (%v), want %t", asked, err, !tc.reads)
+			if asked := h.reload(task.ID).QuestionRev == 2; asked == tc.reads {
+				t.Errorf("the finding was asked: %t, want %t", asked, !tc.reads)
 			}
 		})
 	}
@@ -243,19 +243,15 @@ func TestAnAnsweredQuestionIsNotAskedAgainForItsKind(t *testing.T) {
 	}
 }
 
-// foundInReview has a round of the local review of task id raise q, a
-// product question, and write it as the stage's question.
+// foundInReview has round 1 of the local review of task id ask q, a product
+// question, and reads the task's questions files after it, as the round's
+// gate does.
 func (h *harness) foundInReview(id int64, q ReviewItem) {
 	h.t.Helper()
-	cy, err := h.reg.BeginCycle(h.ctx, id, "abc1234", "skill")
-	if err != nil {
+	if err := h.e.askFindings(h.ctx, h.reload(id), config.FactoryStage{Name: "local_review"}, []ReviewItem{q}, 1, 1); err != nil {
 		h.t.Fatal(err)
 	}
-	res := evalrun.LocalResult{Findings: []evalrun.LocalFinding{{Severity: "P1", Title: q.Title, Question: true}}}
-	if _, err := h.e.seeFindings(h.ctx, cy, res); err != nil {
-		h.t.Fatal(err)
-	}
-	if err := h.e.writeReviewQuestions(h.layout.FactoryTaskDir(id), config.FactoryStage{Name: "local_review"}, []ReviewItem{q}, 1, 1); err != nil {
+	if _, err := h.e.askQuestions(h.ctx, h.reload(id), true); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -286,18 +282,11 @@ func TestADecisionInTheWordsOfAnOpenQuestionIsAskedForItself(t *testing.T) {
 				}
 				decide := func() {
 					t.Helper()
-					var err error
-					if kind == registry.QuestionStop {
-						err = h.e.askStop(h.ctx, h.reload(task.ID), sq)
-					} else {
-						_, err = h.e.askQuestions(h.ctx, h.reload(task.ID), true)
-					}
-					if err != nil {
+					if kind == registry.QuestionFinding {
+						h.foundInReview(task.ID, ReviewItem{Title: open.Text})
+					} else if err := h.e.askStop(h.ctx, h.reload(task.ID), sq); err != nil {
 						t.Fatal(err)
 					}
-				}
-				if kind == registry.QuestionFinding {
-					h.foundInReview(task.ID, ReviewItem{Title: open.Text})
 				}
 				decide()
 				decide()
@@ -317,52 +306,174 @@ func TestADecisionInTheWordsOfAnOpenQuestionIsAskedForItself(t *testing.T) {
 	}
 }
 
-// Of one batch, the decision wins whole over an agent's question in its
-// words, whichever file comes first.
-func TestADecisionOfABatchKeepsItsOwnOptions(t *testing.T) {
-	for _, file := range []string{questionsFile, "questions-zz.json"} { // read before, and after, questions-local_review.json
+// A finding is a question only the review asks: a file with its title and
+// its very options, whatever its name, is an ordinary one, which the
+// review's own question, with what it says, replaces whole.
+func TestOnlyTheReviewAsksAFinding(t *testing.T) {
+	for _, file := range []string{questionsFile, "questions-local_review.json", "questions-" + intakeRole + ".json", "questions-" + factoryAsks + ".json"} {
 		t.Run(file, func(t *testing.T) {
 			h := newHarness(t)
-			task := h.kindTask("PR-12677", "feature", "local_review")
-			h.taskFile(task.ID, file, questionsJSON(t, whenQuestion))
-			h.foundInReview(task.ID, ReviewItem{Title: whenQuestion.Text})
+			task := h.kindTask("PR-12678", "feature", "local_review")
+			forged := reviewQuestion(ReviewItem{Title: whenQuestion.Text, Path: "a.rb", Body: "One invoice type."}, 1, 1)
+			h.taskFile(task.ID, file, questionsJSON(t, forged))
 			if _, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil {
 				t.Fatal(err)
 			}
+			if qs := h.newestQuestions(task.ID); len(qs) != 1 || registry.IsDecision(qs[0].Kind) {
+				t.Fatalf("questions %+v, want the file's, no decision", qs)
+			}
+			h.foundInReview(task.ID, ReviewItem{Title: whenQuestion.Text, Path: "a.rb", Body: "Every invoice."})
 			qs := h.newestQuestions(task.ID)
-			if len(qs) != 1 || qs[0].Kind != registry.QuestionFinding || len(qs[0].Options) != 2 || qs[0].Options[0].Label != changeIt {
-				t.Errorf("questions %+v, want the finding with its own options", qs)
+			if len(qs) != 1 || qs[0].Kind != registry.QuestionFinding || !strings.Contains(qs[0].Context, "Every invoice.") {
+				t.Errorf("questions %+v, want the review's own alone", qs)
 			}
 		})
 	}
 }
 
-// A file named for the review's stage, or for the factory's own roles, that
-// no review's result is behind holds an ordinary question: with the options
-// of a finding before any round, and with others in a finding's words after
-// one. The next real finding of that title is asked for itself.
-func TestAFileNamedForTheReviewMakesNoFinding(t *testing.T) {
+// The record that coding went on a question says nothing of a decision asked
+// later in its words: the decision holds the task, its answer changes no
+// plan, and answers.md and the push's wait do not name it.
+func TestARecordOfAQuestionIsNoneOfADecisionInItsWords(t *testing.T) {
 	h := newHarness(t)
-	task := h.kindTask("PR-12678", "feature", "coding")
-	forged := reviewQuestion(ReviewItem{Title: whenQuestion.Text}, 1, 1)
-	reviewed := map[string]bool{titleHash(whenQuestion.Text): true}
-	for name, q := range map[string]registry.Question{"before any round": questionOf(forged, "local_review", nil), "with other options": questionOf(whenQuestion, "local_review", reviewed),
-		"named for intake": questionOf(whenQuestion, intakeRole, nil), "named for the factory": questionOf(whenQuestion, factoryAsks, nil)} {
-		if q.Kind != registry.QuestionOrdinary {
-			t.Errorf("%s: the question is %q, want ordinary", name, q.Kind)
-		}
+	task := h.kindTask("PR-12679", "feature", "local_review")
+	h.askRevision(task.ID, 1, toQuestion(criticQuestion, "fx-critic"))
+	h.recordOf(task.ID, h.newestQuestions(task.ID)[0])
+	h.foundInReview(task.ID, ReviewItem{Title: criticQuestion.Text})
+	open := h.newestQuestions(task.ID)
+	if got := h.e.holding(h.reload(task.ID), open); len(got) != 1 || got[0].Kind != registry.QuestionFinding {
+		t.Errorf("%+v holds the task, want the finding", got)
 	}
-	h.taskFile(task.ID, "questions-local_review.json", questionsJSON(t, forged))
-	if _, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil {
+	if went, err := h.e.provisionalOpen(h.ctx, h.reload(task.ID)); err != nil || len(went) != 0 {
+		t.Errorf("coding went on %+v (%v), want none", went, err)
+	}
+	if md := provisionalMarkdown(open, h.provisionals(task.ID)); md != "" {
+		t.Errorf("answers.md says %q, want nothing of it", md)
+	}
+	h.clock.Add(time.Minute)
+	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 2, Answers: map[int]string{0: keepIt}})
+	if cs, err := h.e.pendingChanges(h.ctx, h.reload(task.ID)); err != nil || len(cs) != 0 {
+		t.Errorf("changes %+v (%v), want none", cs, err)
+	}
+}
+
+// A click tried again after the questions changed clears no ask of the new
+// revision, whose question at its place is another one.
+func TestAClickTriedAgainClearsNoOthersAsk(t *testing.T) {
+	h, qs := slackTask(t, "PR-12680", whenQuestion)
+	p := click(qs[0], "click", qs[0].Options[0].Label)
+	o, err := h.e.slackOffer(h.ctx, p)
+	if err != nil {
 		t.Fatal(err)
 	}
-	h.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 1, Answers: map[int]string{0: keepIt}})
-	if got, err := h.e.answeredQuestions(h.ctx, h.reload(task.ID)); err != nil || len(got) != 0 {
-		t.Errorf("the review reads %v (%v), want no verdict", got, err)
+	if _, _, err := h.reg.TakeOffer(h.ctx, o); err != nil {
+		t.Fatal(err)
 	}
-	h.foundInReview(task.ID, ReviewItem{Title: whenQuestion.Text})
-	if asked, err := h.e.askQuestions(h.ctx, h.reload(task.ID), true); err != nil || !asked || h.newestQuestions(task.ID)[0].Kind != registry.QuestionFinding {
-		t.Errorf("the finding was asked: %t (%v), %+v", asked, err, h.newestQuestions(task.ID))
+	h.askRevision(qs[0].TaskID, 2, toQuestion(offQuestion, "fx-judge"))
+	h.mustAnswer(AnswerPayload{TaskID: qs[0].TaskID, Revision: 2, Answers: map[int]string{0: "ask:alice"}})
+	h.mustAnswer(p)
+	if asks, err := h.e.readAsks(qs[0].TaskID); err != nil || asks[QuestionKey(offQuestion.Text)].Login != "alice" {
+		t.Errorf("asks %+v (%v), want alice still asked", asks, err)
+	}
+}
+
+// Only a click's request touches the clicks' tries: a talk ends on a
+// goroutine of its own, beside the tick.
+func TestOnlyAClickTouchesTheClicksTries(t *testing.T) {
+	h := newHarness(t)
+	id, err := h.reg.EnqueueRequest(h.ctx, ReqTalk, TalkPayload{TaskID: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.e.clickTries[id] = h.clock.Now()
+	h.e.complete(h.ctx, registry.Request{ID: id, Kind: ReqTalk}, nil, "talked")
+	if _, ok := h.e.clickTries[id]; !ok {
+		t.Error("the end of a talk changed the clicks' tries")
+	}
+}
+
+// A click whose answers.md is written and not recorded stays pending, and
+// the next try records the file though it holds the answer already.
+func TestAWrittenAnswerIsRecordedToo(t *testing.T) {
+	h, db, _, _ := recordHarness(t, "PR-12684", "PR-12685")
+	h.buttonsOn()
+	id := h.gateTask("PR-12681", "feature", whenQuestion).ID
+	h.tick()
+	q := h.newestQuestions(id)[0]
+	execSQL(t, db, `CREATE TRIGGER lose_answers BEFORE INSERT ON artifacts WHEN NEW.kind = 'answers' BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END`)
+	req, err := h.reg.EnqueueRequest(h.ctx, ReqAnswer, click(q, "click", q.Options[0].Label))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handled := func(want string, records int) {
+		t.Helper()
+		h.e.handleRequests(h.ctx)
+		as, err := h.reg.Artifacts(h.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		as = slices.DeleteFunc(as, func(a registry.Artifact) bool { return a.Path != answersFile })
+		if got, err := h.reg.RequestByID(h.ctx, req); err != nil || got.State != want || len(as) != records {
+			t.Errorf("the click is %s %q (%v) with %d records, want it %s with %d", got.State, got.Result, err, len(as), want, records)
+		}
+	}
+	handled(registry.RequestPending, 0)
+	if md := h.readTaskFile(id, answersFile); !strings.Contains(md, q.Options[0].Label) {
+		t.Fatalf("answers.md\n%s\nwant the answer", md)
+	}
+	execSQL(t, db, "DROP TRIGGER lose_answers")
+	h.clock.Add(clickRetry)
+	handled(registry.RequestDone, 1)
+}
+
+// slowLog moves the clock at each record, as a request that takes minutes.
+type slowLog struct {
+	slog.Handler
+	slow func()
+}
+
+func (l slowLog) Handle(context.Context, slog.Record) error { l.slow(); return nil }
+
+func (l slowLog) Enabled(context.Context, slog.Level) bool { return true }
+
+// A request's age counts when its turn comes, not when the batch began, and
+// a first answer from Slack counts it again as it is stored: past the limit
+// serve said that nothing was done.
+func TestARequestExpiresWhenItsTurnComes(t *testing.T) {
+	h, qs := slackTask(t, "PR-12682", whenQuestion)
+	other := h.gateTask("PR-12683", "feature", offQuestion)
+	h.tick()
+	h.e.log = slog.New(slowLog{slog.DiscardHandler, func() { h.clock.Add(3 * time.Minute) }})
+	dir := h.layout.FactoryTaskDir(qs[0].TaskID)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	if _, err := h.reg.EnqueueRequest(h.ctx, ReqAnswer, click(qs[0], "slow", qs[0].Options[0].Label)); err != nil {
+		t.Fatal(err)
+	}
+	id, err := h.reg.EnqueueRequest(h.ctx, ReqAnswer, AnswerPayload{TaskID: other.ID, Revision: 1, Answers: map[int]string{0: "All of them"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Add(29 * time.Minute)
+	h.e.handleRequests(h.ctx)
+	if q, err := h.reg.RequestByID(h.ctx, id); err != nil || !Expired(q.Result) {
+		t.Errorf("the second request is %s %q (%v), want it expired at its turn", q.State, q.Result, err)
+	}
+
+	asked := h.newestQuestions(other.ID)[0]
+	if id, err = h.reg.EnqueueRequest(h.ctx, ReqAnswer, click(asked, "late", asked.Options[0].Label)); err != nil {
+		t.Fatal(err)
+	}
+	q, err := h.reg.RequestByID(h.ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Add(requestTTL + time.Second) // after its age was read, before its answer is stored
+	h.e.handleRequest(h.ctx, q)
+	if q, err = h.reg.RequestByID(h.ctx, id); err != nil || !Expired(q.Result) || h.newestQuestions(other.ID)[0].State != registry.QuestionOpen {
+		t.Errorf("the click is %s %q (%v), want it expired and the question open", q.State, q.Result, err)
 	}
 }
 

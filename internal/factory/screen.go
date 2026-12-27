@@ -1364,7 +1364,7 @@ func (s *screen) questionCard(v *taskView) *tui.QuestionCard {
 				cq.Why = turn.Why
 			}
 		}
-		if _, went := v.provs[QuestionKey(q.Text)]; went && q.State == registry.QuestionOpen { // the mark of spec 08
+		if _, went := wentOn(v.provs, q); went && q.State == registry.QuestionOpen { // the mark of spec 08
 			cq.Why = strings.TrimSpace(q.Why + " (" + provisionalMark + "; another answer of yours goes to the writer)")
 		}
 		for _, o := range q.Options {
