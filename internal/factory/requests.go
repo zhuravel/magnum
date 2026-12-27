@@ -757,14 +757,15 @@ func (e *Engine) goOn(ctx context.Context, t registry.Task, because string) erro
 	}); err != nil {
 		return err
 	}
-	e.wentOn(ctx, t)
+	e.wentOn(ctx, t, nil)
 	return nil
 }
 
 // wentOn is what goOn does once task t moved to work; doing it again before
-// the task comes back to you changes nothing.
-func (e *Engine) wentOn(ctx context.Context, t registry.Task) {
-	if err := e.closeStops(ctx, t); err != nil { // your retry answers a stop's question as before it: none stays open
+// the task comes back to you changes nothing. The stops keep names stay as
+// they are (closeStops; nil for none).
+func (e *Engine) wentOn(ctx context.Context, t registry.Task, keep func(stopAsk) bool) {
+	if err := e.closeStops(ctx, t, keep); err != nil { // your retry answers a stop's question as before it: none stays open
 		e.log.Warn("close the stop questions a retry answers", "task", t.ID, "err", err)
 	}
 	delete(e.panics, t.ID)

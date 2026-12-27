@@ -367,8 +367,8 @@ func (e *Engine) decideStops(ctx context.Context, t registry.Task) (ended bool, 
 		if a.Decision != "" {
 			continue
 		}
-		q, ok := newestRow(qs, a.Text)
-		if !ok || q.State != registry.QuestionAnswered || q.Answered.Before(a.Asked.Truncate(time.Second)) {
+		q, ok := a.answered(qs)
+		if !ok {
 			continue
 		}
 		a.Decision, a.Words = decideStop(*a, q.Answer)
@@ -389,6 +389,21 @@ func (e *Engine) decideStops(ctx context.Context, t registry.Task) (ended bool, 
 		return true, e.dropByStop(ctx, t, *dropped)
 	}
 	return false, nil
+}
+
+// answered is the question of ask a in qs, the task's, when you answered it
+// since it was asked.
+func (a stopAsk) answered(qs []registry.Question) (registry.Question, bool) {
+	q, ok := newestRow(qs, a.Text)
+	return q, ok && q.State == registry.QuestionAnswered && !q.Answered.Before(a.Asked.Truncate(time.Second))
+}
+
+// uncarried reports whether your answer to ask a is not carried out yet: no
+// pass of the task read it (decideStops), or it is a drop whose end did not
+// apply. qs are the questions of the task, which did not end.
+func (a stopAsk) uncarried(qs []registry.Question) bool {
+	_, answered := a.answered(qs)
+	return a.Decision == "" && answered || a.Decision == decideDrop
 }
 
 // dropByStop ends task t on your drop answer to stop a.
@@ -637,27 +652,29 @@ func leftQuestion(t registry.Task, cy registry.Cycle, round int, left roundLefto
 // your retry lets the task go on as before: each undecided ask is decided
 // "retry" (it spends no budget, and the stop asks again if it comes back),
 // and its open question is voided by a revision without it. A task with
-// none changes nothing.
-func (e *Engine) closeStops(ctx context.Context, t registry.Task) error {
+// none changes nothing. An ask that keep reports stays undecided (a go-on from
+// Slack keeps your answers that are not carried out yet; nil keeps none).
+func (e *Engine) closeStops(ctx context.Context, t registry.Task, keep func(stopAsk) bool) error {
 	dir := e.d.Layout.FactoryTaskDir(t.ID)
 	rec, err := readStops(dir)
-	if err != nil || !slices.ContainsFunc(rec.Asks, func(a stopAsk) bool { return a.Decision == "" }) {
+	closes := func(a stopAsk) bool { return a.Decision == "" && (keep == nil || !keep(a)) }
+	if err != nil || !slices.ContainsFunc(rec.Asks, closes) {
 		return err
 	}
 	open, err := e.openQuestions(ctx, t.ID)
 	if err != nil {
 		return err
 	}
-	keep := withoutStops(open, rec)
+	left := withoutStops(open, rec)
 	for i := range rec.Asks {
-		if rec.Asks[i].Decision == "" {
+		if closes(rec.Asks[i]) {
 			rec.Asks[i].Decision, rec.Asks[i].Decided = decideRetry, e.now()
 		}
 	}
 	if err := writeStops(dir, rec); err != nil {
 		return err
 	}
-	if len(keep) == len(open) {
+	if len(left) == len(open) {
 		return nil
 	}
 	cur, err := e.reg.TaskByID(ctx, t.ID)
@@ -665,13 +682,13 @@ func (e *Engine) closeStops(ctx context.Context, t registry.Task) error {
 		return err
 	}
 	var batch []registry.Question
-	for _, q := range keep {
+	for _, q := range left {
 		batch = append(batch, carried(q))
 	}
 	if err := e.reg.ReplaceQuestions(ctx, t.ID, cur.QuestionRev+1, e.withPushHolds(ctx, cur, batch)); err != nil {
 		return err
 	}
-	e.event(ctx, t.ID, "stop", registry.PhaseInfo, fmt.Sprintf("your retry closed %s", plural(len(open)-len(keep), "stop question")))
+	e.event(ctx, t.ID, "stop", registry.PhaseInfo, fmt.Sprintf("your retry closed %s", plural(len(open)-len(left), "stop question")))
 	return nil
 }
 

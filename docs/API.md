@@ -20698,11 +20698,14 @@ func GoOnOffer(t registry.Task, kind config.FactoryKind, spans []registry.Span, 
     why there is none, in words for you. kind is the task's kind as configured,
     spans are its spans (oldest first) and qs its questions, of every revision.
     There is none when t does not wait on you; while a question is open (a
-    stop's too, which a retry in magnum closes: that is a decision); at a stage
-    that is not one of goOnStages; when no local review stands between the
-    stage and the first decision or effect, or the task was at a review before
-    (its next pass may lead to the ready card without another round); and while
-    changes that may be yours stay in its copy, which the go-on may put back.
+    stop's too, which a retry in magnum closes: that is a decision); while an
+    answer to a stop, given since t came to you, is not carried out (a retry
+    would replace it; the daemon also reads its record of the stops for an
+    older one, uncarriedStop); at a stage that is not one of goOnStages; when
+    no local review stands between the stage and the first decision or effect,
+    or the task was at any review before (its next pass may lead to the ready
+    card without another round); and while changes that may be yours stay in its
+    copy, which the go-on may put back.
 
 func Guard(next execx.Runner, cfg *config.Config) execx.Runner
     Guard puts the deny list (Denied) in front of next, with the consoles of

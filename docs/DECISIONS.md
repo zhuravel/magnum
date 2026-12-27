@@ -51069,8 +51069,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
     because the ready card is next and `push_when_recommended` may push it. Failures of the review that a
     retry only repeats are refused with the rest: the rule reads the stage, not the failure.
   - Also refused, more than needed on purpose: any open question, a stop's too (a retry in magnum closes it, which
-    waives what it asked); a task that was at a review before (its next pass may reach the card without another round);
+    waives what it asked); a task that was at any review of its kind before, also at one of two (its next pass may reach the card without another round);
     a kind with no review ahead; changes left in the copy for you to look at, which a go-on may put back.
+  - An answer to a stop that nothing carried out yet is refused as well. A daemon can die between the answer and the pass
+    that acts on it, and the task then needs you with no open question: a retry closed the stop as `retry` over the
+    drop you had answered. `GoOnOffer` sees an answer given since the task came to you. The daemon also reads `stops.json`,
+    which a pure rule cannot, for an older one and for a drop whose end did not apply. What follows a stored go-on
+    keeps such an answer for the next pass. A retry in magnum still closes the stop.
   - One rule. `GoOnOffer` says whether a wait may go on and with which wait, or why not. The daemon asks it for a
     click, and whoever offers the button asks the same function. The fields are compared with a payload that holds only
     the click's own, so an accept, a skip, a staging env and any field added later are refused.

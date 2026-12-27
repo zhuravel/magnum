@@ -7020,7 +7020,8 @@ offers the button by the same rule.
   body, the ready card and the publish you go on in magnum: a retry there can overrule the writer, take back your end
   of the review, or lead to the push.
 - **Never past a question.** While the task has an open question, also one that a retry in magnum would close, or
-  changes in its copy for you to look at, the click is refused.
+  changes in its copy for you to look at, the click is refused. It is refused too while your answer to a stop is not
+  carried out yet, as after a daemon that died right after you answered: a go-on never replaces that answer.
 - **Only that wait.** The button is for one wait. When the task waits on you again, at the same stage and for the same
   reason too, an old button does nothing and says so. The first click moves the task; another click hears that it
   went on already, and the same click sent again gets its first result.
