@@ -285,6 +285,13 @@ func (l Layout) DaemonStopped(daemon string) string {
 	return filepath.Join(l.State(), "stopped-"+daemon)
 }
 
+// ButtonsDB is the journal of `magnum buttons serve` (internal/buttonserve):
+// what it offered in Slack and what was clicked.
+func (l Layout) ButtonsDB() string { return filepath.Join(l.State(), "buttons.db") }
+
+// ButtonsLock is held by the one `magnum buttons serve` that runs.
+func (l Layout) ButtonsLock() string { return filepath.Join(l.State(), "buttons.lock") }
+
 // NudgeLog is `magnum nudge run`'s log file in Logs.
 func (l Layout) NudgeLog() string { return filepath.Join(l.Logs(), "nudge.log") }
 

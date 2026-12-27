@@ -37,6 +37,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [alertspool](#alertspool) | Package alertspool writes magnum's alert spool, contract v1: fixed-shape JSON records of the daemons' changes of state that need you (a kind paused, a stalled loop, a machine stop, an approval posted as you), and each daemon's heartbeat, into one directory a watcher of the server reads and posts from. |
 | [app](#app) | Package app wires magnum's components from config.toml: the store, the subprocess runner (wrapped in execx.DryRun under --dry-run), the herdr, GitHub, MySQL and git clients, the identities, and the slots, inventory, agents, pipeline, cleanup and notify layers built on top of them. |
 | [attention](#attention) | Package attention explains why a PR needs the user. |
+| [buttonserve](#buttonserve) | Package buttonserve is `magnum buttons serve`: it reads which questions of the factory wait on you, offers their answers as buttons to magnum-slack over a Unix socket (internal/buttonwire), and carries a click to the factory daemon as the request the screens and the CLI send. |
 | [buttonwire](#buttonwire) | Package buttonwire is the protocol between `magnum buttons serve`, which knows what waits on you and carries out an answer, and magnum-slack, which shows a wait in Slack and passes a click on: the messages, their limits, and the strict reader and writer both ends use. |
 | [cleanup](#cleanup) | Package cleanup builds and applies storage cleanup plans: releasing the slots of closed PRs, removing per-PR worktrees and surplus pool slots, dropping orphan per-worktree databases and resetting a manual worktree (talkable.repoN). |
 | [cli](#cli) | Package cli wires the subcommands into a cobra command tree built per call. |
@@ -107,6 +108,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock), login folding and a CLI's dotted version. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
 | [usage](#usage) | Package usage reads how much of an agent CLI's subscription budget is used. |
+| [waitact](#waitact) | Package waitact says what a button in Slack may do about a question of the factory: the question as a message shows it, and the choices that get a button. |
 | [waits](#waits) | Package waits holds the closed sets of the desk's words and the fixed strings that say them: why a staging env is not current (EnvReason), the word its cell draws (EnvWord) and the card's line (EnvLine). |
 | [webhooks](#webhooks) | Package webhooks reads the events magnum-relay keeps of the GitHub App's webhook deliveries: GET <url>/v1/events, a long poll by cursor, with curl through execx. |
 
@@ -6215,6 +6217,107 @@ func Explain(kind, msg, ref string) Reason
     Explain reads why a PR needs the user from the stored error msg (the PR's
     last_error) and kind (the engine's why, "" when unknown: then inferred).
     ref is how the user names the PR (talkable#9992), used in Fix.
+
+```
+
+## buttonserve
+
+```text
+package buttonserve // import "github.com/zhuravel/magnum/internal/buttonserve"
+
+Package buttonserve is `magnum buttons serve`: it reads which questions of the
+factory wait on you, offers their answers as buttons to magnum-slack over a
+Unix socket (internal/buttonwire), and carries a click to the factory daemon as
+the request the screens and the CLI send. It holds no Slack token and decides
+nothing: the daemon takes or refuses each answer, and the factory's registry
+says what became of it.
+
+It reads the factory's registry read-only and never migrates it. Its own journal
+holds what it offered and what was clicked, so a restart loses no click and
+answers nothing twice.
+
+VARIABLES
+
+var ErrNoPeerCheck = errors.New("this system does not say who connects to a socket (SO_PEERCRED), so the buttons cannot be served here: it needs Linux")
+    ErrNoPeerCheck says that this system does not tell who is at the other end
+    of a socket.
+
+var ErrOff = errors.New("the buttons are off: set enabled, slack_team and slack_user in [buttons]")
+    ErrOff says that [buttons] is off.
+
+var ErrPeer = errors.New("the program on the socket is not magnum-slack")
+    ErrPeer says that the process at the other end is not magnum-slack's user.
+
+
+FUNCTIONS
+
+func Listen(ctx context.Context, path string) (*net.UnixListener, error)
+    Listen opens the socket at path, mode 0660. A socket that a run left there
+    is replaced; anything else there is refused. The caller holds the lock that
+    keeps a second serve away.
+
+
+TYPES
+
+type Journal struct {
+	// Has unexported fields.
+}
+    Journal is serve's own file: what it offered and what was clicked.
+
+func OpenJournal(ctx context.Context, path string) (*Journal, error)
+    OpenJournal opens the journal at path, creating it and its folder. Its file
+    is 0600.
+
+func (j *Journal) Close() error
+    Close closes the journal.
+
+type Options struct {
+	Config    *config.Config
+	Journal   *Journal
+	FactoryDB string // the factory's registry
+	// Needs is what waits on you as `magnum needs` lists it: the titles and since when.
+	Needs func(ctx context.Context) []needyou.Item
+	// Kick wakes the factory daemon; Alive says whether one runs.
+	Kick   func() error
+	Alive  func() bool
+	Peer   PeerCheck
+	Commit string // for the hello
+	Log    *slog.Logger
+	Now    func() time.Time // time.Now, and its zone is the words'
+	Timing Timing
+}
+    Options is what New needs.
+
+type PeerCheck func(c *net.UnixConn) error
+    PeerCheck is nil when the other end of a connection may use the socket.
+    It runs before anything is read or written.
+
+func NewPeerCheck(int) (PeerCheck, error)
+    NewPeerCheck fails here (ErrNoPeerCheck).
+
+type Server struct {
+	// Has unexported fields.
+}
+    Server is one run of `magnum buttons serve`.
+
+func New(o Options) (*Server, error)
+    New makes a server; it refuses while [buttons] is off (ErrOff).
+
+func (s *Server) Run(ctx context.Context, ln *net.UnixListener) error
+    Run looks at what waits, follows the clicks of an earlier run and answers on
+    ln until ctx ends. It closes ln.
+
+type Timing struct {
+	Look  time.Duration // between two reads of what waits
+	First time.Duration // the most a click waits for its first word: magnum-slack gives it 2.5 s with the way there and back
+	// PollMin and PollMax bound the growing wait between two looks at a request that runs.
+	PollMin, PollMax time.Duration
+	Idle             time.Duration // the most a connection stays without a line
+}
+    Timing holds the waits of a run.
+
+func DefaultTiming() Timing
+    DefaultTiming is what `magnum buttons serve` runs with.
 
 ```
 
@@ -25028,6 +25131,11 @@ func (r *Registry) PastOutcomes(ctx context.Context) ([]PastOutcome, error)
     newest row of the question's text in its task, QuestionKey). A shadow answer
     of a question you did not answer yet is not settled.
 
+func (r *Registry) PendingReceipt(ctx context.Context, kind, receipt string) (Request, error)
+    PendingReceipt returns the pending request of kind whose payload names
+    receipt; ErrNotFound when none does. A request the daemon answered keeps no
+    payload, so its receipt is ReceiptResult's.
+
 func (r *Registry) PendingRequests(ctx context.Context, limit int) ([]Request, error)
     PendingRequests returns up to limit pending requests, oldest first (limit <=
     0 = all), so a consumer can skip a request it already handed to a background
@@ -25047,6 +25155,11 @@ func (r *Registry) QuestionsByID(ctx context.Context, ids []int64) (map[int64]Qu
 
 func (r *Registry) Ratings(ctx context.Context, taskID int64) ([]Rating, error)
     Ratings returns a task's ratings in the order they were given.
+
+func (r *Registry) ReceiptResult(ctx context.Context, receipt string) (string, error)
+    ReceiptResult returns the first result of the answer that receipt gave
+    (TakeOffer), "" while what follows the answer is not done; ErrNotFound for a
+    receipt that gave none.
 
 func (r *Registry) RecentEvents(ctx context.Context, limit int, kinds ...string) ([]Event, error)
     RecentEvents returns the newest limit events of the given kinds, of every
@@ -41406,6 +41519,13 @@ func (l Layout) Binary() string
     Binary is what launchd runs: the checkout's bin/magnum when there is one,
     else the running binary (a Homebrew install's stable bin/ link rather than
     its versioned Cellar path, which an upgrade removes).
+
+func (l Layout) ButtonsDB() string
+    ButtonsDB is the journal of `magnum buttons serve` (internal/buttonserve):
+    what it offered in Slack and what was clicked.
+
+func (l Layout) ButtonsLock() string
+    ButtonsLock is held by the one `magnum buttons serve` that runs.
 
 func (l Layout) CheckoutLayout() bool
     CheckoutLayout reports whether everything lives under Home/state (the
@@ -58883,6 +59003,76 @@ type Window struct {
 	ResetsAt time.Time
 }
     Window is one rate-limit window as Codex reported it.
+
+```
+
+## waitact
+
+```text
+package waitact // import "github.com/zhuravel/magnum/internal/waitact"
+
+Package waitact says what a button in Slack may do about a question of the
+factory: the question as a message shows it, and the choices that get a button.
+It is pure: no registry handle, no clock, no file.
+
+Only an ordinary question gets buttons (registry.QuestionOrdinary), and only its
+options whose effect is text (registry.OptionText). Anything else, a kind or an
+effect this build does not know too, is shown without one, and is answered in
+magnum. The factory daemon decides the same again for each click.
+
+FUNCTIONS
+
+func Text(s string, limit int) string
+    Text is s as a message may hold it: its secrets masked, valid UTF-8,
+    no control characters but the line break, at most limit characters.
+
+
+TYPES
+
+type Ask struct {
+	Revision, Index int
+	TextHash        string // registry.QuestionTextHash
+	// Kind is the kind of wait in words, with the question's number when the revision asks several.
+	Kind              string
+	Question, Context string
+	Options           []buttonwire.Option
+	Choices           []Choice // none: answer it in magnum
+	Asked             time.Time
+	// Sign changes when the message must: another question, or other choices.
+	Sign string
+}
+    Ask is the question a task waits on, ready for a message. Its texts keep to
+    buttonwire's limits.
+
+func Of(questions []registry.Question, rev int) (Ask, bool)
+    Of is the question to show of questions (a task's, by revision and
+    position): the first open one of revision rev. The next one follows its
+    answer. False: none is open.
+
+type Choice struct {
+	Group    buttonwire.Group
+	Label    string
+	Style    buttonwire.Style
+	Option   string
+	Reminder Reminder
+}
+    Choice is one button. Option is the option's label as the registry holds it,
+    which the answer names; Label is what the button shows of it.
+
+type Reminder string
+    Reminder says when a wait is shown again.
+
+const (
+	ReminderNone     Reminder = ""
+	ReminderHour     Reminder = "1h"
+	ReminderFour     Reminder = "4h"
+	ReminderTomorrow Reminder = "tomorrow"
+)
+    The reminders. ReminderNone is every other choice's.
+
+func (r Reminder) Due(now time.Time) (time.Time, bool)
+    Due is when the reminder, chosen at now, is due; ReminderTomorrow in now's
+    own time zone. False: no reminder this build knows.
 
 ```
 

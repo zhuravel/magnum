@@ -1,0 +1,148 @@
+package waitact
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/buttonwire"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+)
+
+func question(idx int, kind string, effects ...string) registry.Question {
+	q := registry.Question{Revision: 2, Index: idx, Text: "When does it expire?", Kind: kind, State: registry.QuestionOpen, Recommended: -1,
+		Asked: time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)}
+	for i, e := range effects {
+		q.Options = append(q.Options, registry.Option{Label: "Option " + string(rune('a'+i)), Means: "means", Effect: e})
+	}
+	return q
+}
+
+// valid fails the test when a message with the ask breaks the protocol.
+func valid(t *testing.T, a Ask) {
+	t.Helper()
+	w := buttonwire.Wait{Key: "1", Title: "t", Kind: a.Kind, Question: a.Question, Context: a.Context, Options: a.Options, Since: a.Asked}
+	for i, c := range a.Choices {
+		w.Offers = append(w.Offers, buttonwire.Offer{ID: strings.Repeat(string(rune('a'+i)), 20), Label: c.Label, Style: c.Style, Group: c.Group})
+	}
+	if err := (buttonwire.Reply{Type: buttonwire.ReplyWaits, List: &buttonwire.List{Waits: []buttonwire.Wait{w}}}).Validate(); err != nil {
+		t.Errorf("the ask breaks the protocol: %v", err)
+	}
+}
+
+func groups(a Ask) string {
+	var out []string
+	for _, c := range a.Choices {
+		out = append(out, string(c.Group)+":"+c.Option+string(c.Reminder))
+	}
+	return strings.Join(out, " ")
+}
+
+func TestAnOrdinaryQuestionOffersItsTextOptionsTheRecommendedFirst(t *testing.T) {
+	t.Parallel()
+	q := question(0, registry.QuestionOrdinary, registry.OptionText, "drop", registry.OptionText)
+	q.Recommended = 2
+	a, ok := Of([]registry.Question{q}, 2)
+	if !ok {
+		t.Fatal("no question")
+	}
+	valid(t, a)
+	if got, want := groups(a), "option:Option c option:Option a own_words: remind:1h remind:4h remind:tomorrow"; got != want {
+		t.Errorf("choices %q, want %q", got, want)
+	}
+	if a.Choices[0].Style != buttonwire.StylePrimary || a.Choices[1].Style != buttonwire.StyleNone {
+		t.Errorf("styles %q %q, want the recommended one alone in green", a.Choices[0].Style, a.Choices[1].Style)
+	}
+	if o := a.Options; len(o) != 3 || o[0].Label != "Option a" || !o[1].OnlyInMagnum || o[0].OnlyInMagnum || !o[2].Recommended || a.Kind != "question" {
+		t.Errorf("kind %q, options %+v, want all three as asked, the drop only in magnum, the last recommended", a.Kind, o)
+	}
+}
+
+// The kinds a later build adds are decisions here too.
+func TestAnyOtherKindIsShownWithoutAButton(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"", registry.QuestionStop, registry.QuestionFault, registry.QuestionReproduction, registry.QuestionFinding,
+		registry.QuestionIntake, registry.QuestionAsked, "push_hold", "some later kind"} {
+		a, ok := Of([]registry.Question{question(0, kind, registry.OptionText, registry.OptionText)}, 2)
+		if !ok || len(a.Choices) != 0 || a.Kind != "decision" || !a.Options[0].OnlyInMagnum || !a.Options[1].OnlyInMagnum {
+			t.Errorf("%q: %v %+v, want it shown with no choice", kind, ok, a)
+		}
+		valid(t, a)
+	}
+}
+
+func TestTheFirstOpenQuestionOfTheRevisionIsAskedWithItsNumber(t *testing.T) {
+	t.Parallel()
+	old := question(0, registry.QuestionOrdinary)
+	old.Revision = 1
+	first, second, third := question(0, registry.QuestionOrdinary), question(1, registry.QuestionOrdinary), question(2, registry.QuestionOrdinary)
+	qs := []registry.Question{old, first, second, third}
+	a, _ := Of(qs, 2)
+	if a.Kind != "question 1 of 3" || a.Index != 0 || a.Revision != 2 {
+		t.Errorf("asked %+v, want the first of revision 2", a)
+	}
+	qs[1].State = registry.QuestionAnswered
+	b, _ := Of(qs, 2)
+	if b.Kind != "question 2 of 3" || b.Index != 1 || b.Sign == a.Sign {
+		t.Errorf("asked %+v, want the second, with another sign", b)
+	}
+	qs[2].State, qs[3].State = registry.QuestionAnswered, registry.QuestionVoided
+	if _, ok := Of(qs, 2); ok {
+		t.Error("a question is asked with none open")
+	}
+}
+
+func TestTheSignChangesWithTheKindAndTheEffects(t *testing.T) {
+	t.Parallel()
+	of := func(q registry.Question) string { a, _ := Of([]registry.Question{q}, 2); return a.Sign }
+	base := of(question(0, registry.QuestionOrdinary, registry.OptionText))
+	if base != of(question(0, registry.QuestionOrdinary, registry.OptionText)) {
+		t.Error("the same question has two signs")
+	}
+	for _, q := range []registry.Question{question(0, registry.QuestionAsked, registry.OptionText), question(0, registry.QuestionOrdinary, "skip")} {
+		if of(q) == base {
+			t.Errorf("%q with %+v has the sign of the ordinary question", q.Kind, q.Options)
+		}
+	}
+}
+
+func TestLongAndOddTextsKeepToTheProtocol(t *testing.T) {
+	t.Parallel()
+	q := question(0, registry.QuestionOrdinary)
+	q.Text = strings.Repeat("й", 5000) + "\x00\xff"
+	q.Context = "why\x1b[31m\n" + strings.Repeat("c", 5000)
+	for range 25 {
+		q.Options = append(q.Options, registry.Option{Label: strings.Repeat("l", 400), Means: strings.Repeat("m\n", 2000), Effect: registry.OptionText})
+	}
+	q.Options[3].Label = " \n"
+	a, _ := Of([]registry.Question{q}, 2)
+	valid(t, a)
+	if len(a.Options) != buttonwire.MaxOptions || a.Choices[0].Option != q.Options[0].Label {
+		t.Errorf("%d options, the first choice's label has %d bytes; want the most the protocol takes and the whole label", len(a.Options), len(a.Choices[0].Option))
+	}
+	if slices.ContainsFunc([]rune(a.Question+a.Context), func(r rune) bool { return r < ' ' && r != '\n' }) {
+		t.Error("a control character is left")
+	}
+	q.Context, q.Text = "", "password=hunter2hunter2 or not?"
+	if a, _ = Of([]registry.Question{q}, 2); strings.Contains(a.Question, "hunter2") || !strings.Contains(a.Context, "Options not shown here: 5") {
+		t.Errorf("question %q, context %q; want the secret masked and the left out options counted", a.Question, a.Context)
+	}
+}
+
+func TestReminders(t *testing.T) {
+	t.Parallel()
+	zone := time.FixedZone("x", 5*3600)
+	now := time.Date(2026, 12, 31, 23, 30, 0, 0, zone)
+	for r, want := range map[Reminder]time.Time{ReminderHour: now.Add(time.Hour), ReminderFour: now.Add(4 * time.Hour),
+		ReminderTomorrow: time.Date(2027, 1, 1, 10, 0, 0, 0, zone)} {
+		if got, ok := r.Due(now); !ok || !got.Equal(want) {
+			t.Errorf("%s is due at %v, %v; want %v", r, got, ok, want)
+		}
+	}
+	for _, r := range []Reminder{ReminderNone, "2h"} {
+		if _, ok := r.Due(now); ok {
+			t.Errorf("%q is a reminder", r)
+		}
+	}
+}

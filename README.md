@@ -6983,8 +6983,9 @@ owners = ["talkable"]                # the watch owners the App is installed on;
 
 ### Answers from Slack: `[buttons]`
 
-The factory daemon can take an answer to a task's question that a click in Slack sent. magnum has no Slack
-client yet: this is the daemon's side, the rules that such an answer must pass. Off by default:
+The factory daemon can take an answer to a task's question that a click in Slack sent. This is the daemon's side,
+the rules that such an answer must pass; [Slack buttons](#slack-buttons) has the two programs that bring it. Off by
+default:
 
 ```toml
 [buttons]
@@ -6993,8 +6994,9 @@ slack_team = "T0000000000"   # the workspace's id, not its name
 slack_user = "U0000000000"   # your user id there, not your name
 ```
 
-While it is on, both ids are required, and an empty or malformed one refuses to load. The daemon reads them at its
-start. While it is off, every request from Slack is refused.
+While it is on, both ids are required, and an empty or malformed one refuses to load. The daemon and
+`magnum buttons serve` read them at their start. While it is off, every request from Slack is refused and serve does
+not start.
 
 - **Only an ordinary question.** The factory's code gives each question a kind when it asks it. A question is
   ordinary when its answer only goes to the agents as words. The questions of a stop, a failed check, a bug that
@@ -12753,6 +12755,37 @@ given by its name, a private one by its id. It posts once and never tries again 
 | 6 | the state directory cannot be used, or its file is broken |
 | 7 | `whoami`, `hello`: Slack refused the token or the call; stderr holds Slack's error code |
 | 8 | `hello`: the app cannot post in that channel; stderr says what to do (invite the app, or give the id) |
+
+### The magnum side: `magnum buttons serve`
+
+`magnum buttons serve --peer-uid <uid> [--socket <path>]` runs beside the daemons as magnum's own account, on Linux
+only. It reads which questions of the factory wait on you, offers their answers over the socket, and hands a click to
+the factory daemon as the same request `magnum factory answer` sends. The daemon decides whether the answer counts.
+
+- **What it lists.** Only the factory's questions, one per task, the oldest first. A question that decides more than
+  an answer is listed without buttons. The other waits of `magnum needs` are not listed.
+- **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
+  in 1 hour, in 4 hours, tomorrow at 10:00. A reminder keeps the message quiet, and asks again in a new message if the
+  question still waits. A button works for 7 days, and a question that still waits gets new ones after 5.
+- **When the factory daemon does not run.** The message says that nothing was done yet, and until when the daemon
+  still takes the answer (30 minutes after the click). After that the buttons come back.
+- **When it cannot read the registry.** The messages stay as they are. A failed read never ends a wait.
+- **A restart** loses no click and sends none twice: `buttons.db` in the state directory (mode 0600) holds what was
+  offered and clicked. It keeps the hash of a button's id, never the id, and drops typed words once the click ended.
+
+`--peer-uid` is the user id magnum-slack runs as. Any other peer is closed unread. The socket is
+`$RUNTIME_DIRECTORY/buttons.sock` unless `--socket` names one, with mode 0660. What its systemd unit needs:
+
+| setting | why |
+|---|---|
+| `User=` magnum's account, `Slice=` that account's slice | it reads the factory's registry and wakes the daemon; the cgroup is magnum-slack's `serve_cgroup` |
+| `Group=` a group magnum-slack is in, `RuntimeDirectory=magnum-buttons`, `RuntimeDirectoryMode=0750` | magnum-slack reaches the socket, and others do not |
+| `Environment=TZ=<your zone>` | "tomorrow at 10:00" and every time in a message are in the zone of this process |
+| `Restart=on-failure`, `RestartPreventExitStatus=2 3 4` | see the statuses below |
+| no `.socket` unit | serve opens the socket itself |
+
+It needs no network and no token. Exit statuses: 0 a signal ended it, 1 a failure, 2 wrong usage, 3 `[buttons]` is
+off, 4 the config, the socket's place or this system does not allow it.
 
 ## Moving to another machine
 

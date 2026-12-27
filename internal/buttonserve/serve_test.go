@@ -1,0 +1,564 @@
+package buttonserve
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhuravel/magnum/internal/buttonwire"
+	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/factory"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/needyou"
+)
+
+func TestAQuestionGoesToAButtonAndTheClickToTheStoredAnswer(t *testing.T) {
+	r := newRig(t)
+	first := ordinary("When does the coupon expire?", "Seven days before", "One day before")
+	first.Recommended = 1
+	id := r.asks("PR-12345", first, ordinary("Who gets the mail?", "The advocate"))
+	since := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
+	r.needs = []needyou.Item{{Key: "other"}, {Key: strconv.FormatInt(id, 10), Topic: "Coupon expiry mail", Since: since}}
+	r.serve()
+	w := r.post(r.waits(id))
+	if w.Title != "PR-12345: Coupon expiry mail" || w.Link != "https://example.atlassian.net/browse/PR-12345" || !w.Since.Equal(since) ||
+		w.Kind != "question 1 of 2" || w.AskedRevision != 1 || w.Question != first.Text || len(w.Options) != 2 || !w.Options[1].Recommended {
+		t.Fatalf("the wait is %+v", w)
+	}
+	if o := w.Offers[0]; o.Label != "One day before" || o.Style != buttonwire.StylePrimary || len(w.Offers) != 6 {
+		t.Fatalf("the buttons are %+v, want the recommended one first in green, and 6", w.Offers)
+	}
+	r.wants("the click", r.take(takeOf(w.Offers[0], "e1", "")), buttonwire.StateDone, "1 answer")
+	if q := r.question(id, 1, 0); q.State != registry.QuestionAnswered || q.Answer != "One day before" || q.AnsweredVia != registry.AnsweredViaSlack {
+		t.Fatalf("the stored answer is %+v", q)
+	}
+	next := r.post(r.waits(id))
+	if next.Kind != "question 2 of 2" || next.Revision <= w.Revision || next.AskedRevision != 1 {
+		t.Fatalf("after the answer the wait is %+v, want the second question with a higher revision", next)
+	}
+	r.wants("the form", r.take(takeOf(offerOf(t, next, "Answer in my words"), "e2", "Only on the paid plans")), buttonwire.StateDone)
+	if q := r.question(id, 1, 1); q.Answer != "Only on the paid plans" {
+		t.Fatalf("the stored answer is %+v", q)
+	}
+	l := r.until("the wait ends", func(l buttonwire.List) bool { return len(l.Waits) == 0 && len(l.Ended) == 1 })
+	if e := l.Ended[0]; e.Key != w.Key || e.Revision != next.Revision || !strings.Contains(e.Words, "Answered from Slack at "+at(r.question(id, 1, 1).Answered)) {
+		t.Errorf("the end is %+v", e)
+	}
+}
+
+func TestOfTwoClicksTheLaterOneHearsTheAnswerThatStands(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now", "Later"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.set(func() { r.held = true })
+	r.change(func(o *Options) { o.Timing.First = time.Millisecond })
+	a, b := r.take(takeOf(offerOf(t, w, "Now"), "e1", "")), r.take(takeOf(offerOf(t, w, "Later"), "e2", ""))
+	r.wants("the first click", a, buttonwire.StateRunning, "works on it")
+	r.wants("the second click", b, buttonwire.StateRunning)
+	for len(r.requests()) < 2 {
+		time.Sleep(time.Millisecond)
+	}
+	r.tick()
+	a, b = r.ends(a.Receipt), r.ends(b.Receipt)
+	won := r.question(id, 1, 0).Answer
+	if won == "Later" { // the two were sent side by side
+		a, b = b, a
+	}
+	r.wants("the winner", a, buttonwire.StateDone)
+	r.wants("the loser", b, buttonwire.StateUsed, "Already answered from Slack", won, "changed nothing")
+	r.change(func(o *Options) { o.Timing.First = 5 * time.Second })
+	third := r.take(takeOf(offerOf(t, w, "Now"), "e3", ""))
+	r.wants("a third click", third, buttonwire.StateUsed, won)
+	if n := len(r.requests()); n != 2 {
+		t.Errorf("%d requests, want none for a click that came after the answer", n)
+	}
+}
+
+func TestAnAnswerInMagnumWinsOverALaterClickAndEndsTheMessage(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now", "Later"))
+	r.serve()
+	w := r.post(r.waits(id))
+	if _, err := r.reg.EnqueueRequest(t.Context(), factory.ReqAnswer, factory.AnswerPayload{TaskID: id, Revision: 1, Answers: map[int]string{0: "Never"}, Surface: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	r.tick()
+	r.wants("the click", r.take(takeOf(offerOf(t, w, "Now"), "e1", "")), buttonwire.StateUsed, "Already answered in magnum", "“Never”")
+	l := r.until("the end", func(l buttonwire.List) bool { return len(l.Ended) == 1 })
+	if !strings.Contains(l.Ended[0].Words, "Answered in magnum at ") || !strings.Contains(l.Ended[0].Words, "“Never”") || l.Ended[0].Revision != w.Revision {
+		t.Errorf("the end is %+v", l.Ended[0])
+	}
+}
+
+func TestADeliveryThatComesAgainGetsTheFirstOutcomeAndSendsNothing(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now", "Later"), ordinary("Who?", "Ann"))
+	r.serve()
+	w := r.post(r.waits(id))
+	button := takeOf(offerOf(t, w, "Now"), "e1", "")
+	first := r.take(button)
+	form := takeOf(offerOf(t, r.post(r.waits(id)), "Answer in my words"), "e2", "Bob")
+	second := r.take(form)
+	r.wants("the click", first, buttonwire.StateDone)
+	r.wants("the form", second, buttonwire.StateDone)
+	for _, when := range []string{"at once", "after a restart"} {
+		if again := r.take(button); again != first {
+			t.Errorf("the click again %s: %+v, want %+v", when, again, first)
+		}
+		if again := r.take(form); again != second {
+			t.Errorf("the form again %s: %+v, want %+v", when, again, second)
+		}
+		r.restart()
+	}
+	if n := len(r.requests()); n != 2 {
+		t.Errorf("%d requests, want 2", n)
+	}
+}
+
+// A restart cuts the run at each place between the click and its result; the next run ends each click once.
+func TestARestartBetweenTheClickAndItsResultLosesNothingAndSendsNothingTwice(t *testing.T) {
+	for name, cut := range map[string]struct {
+		before   func(r *rig, c click, o offer) // what the run did before it was cut
+		requests int
+		words    string
+	}{
+		"written down, not sent": {func(*rig, click, offer) {}, 1, "1 answer"},
+		"sent, its number not written down": {func(r *rig, c click, o offer) {
+			if _, err := r.server.enqueue(r.t.Context(), c, o); err != nil {
+				r.t.Fatal(err)
+			}
+		}, 1, "1 answer"},
+		"answered, its number not written down": {func(r *rig, c click, o offer) {
+			if _, err := r.server.enqueue(r.t.Context(), c, o); err != nil {
+				r.t.Fatal(err)
+			}
+			r.tick()
+		}, 1, "1 answer"},
+		"answered, its number written down": {func(r *rig, c click, o offer) {
+			if out := r.server.send(r.t.Context(), &c, o); out != nil {
+				r.t.Fatalf("not sent: %+v", out)
+			}
+		}, 1, "1 answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			id := r.asks("PR-1", ordinary("When?", "Now", "Later"))
+			r.serve()
+			w := r.post(r.waits(id))
+			r.stop()
+			take := takeOf(offerOf(t, w, "Now"), "e1", "")
+			take.Offer = hashID(take.Offer)
+			ctx := t.Context()
+			c, _, err := r.journal.begin(ctx, click{take: take, receipt: "receipt-1", state: buttonwire.StateRunning, outcome: wordsRuns, at: r.server.now()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			o, _, err := r.journal.offer(ctx, take.Offer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cut.before(r, c, o)
+			r.serve()
+			r.tick()
+			r.wants("the click", r.ends("receipt-1"), buttonwire.StateDone, cut.words)
+			if q := r.question(id, 1, 0); q.Answer != "Now" {
+				t.Errorf("the answer is %q", q.Answer)
+			}
+			if n := len(r.requests()); n != cut.requests {
+				t.Errorf("%d requests, want %d", n, cut.requests)
+			}
+		})
+	}
+}
+
+// A click that an earlier run may have sent gets no "nothing was done" from a read that fails.
+func TestAClickOfAnEarlierRunWaitsUntilWhatBecameOfItReads(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now", "Later"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.stop()
+	take := takeOf(offerOf(t, w, "Now"), "e1", "")
+	take.Offer = hashID(take.Offer)
+	if _, _, err := r.journal.begin(t.Context(), click{take: take, receipt: "receipt-1", state: buttonwire.StateRunning, outcome: wordsRuns, at: r.server.now()}); err != nil {
+		t.Fatal(err)
+	}
+	stands := func(what string) {
+		t.Helper()
+		r.serve()
+		time.Sleep(100 * time.Millisecond)
+		r.wants(what, *r.ask(buttonwire.Request{Type: buttonwire.RequestResult, Receipt: "receipt-1"}).Result, buttonwire.StateRunning)
+		r.stop()
+	}
+	rename := func(from, to string) {
+		t.Helper()
+		if _, err := r.journal.db.ExecContext(t.Context(), "ALTER TABLE "+from+" RENAME TO "+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.dbGone = ".gone"
+	stands("without the registry")
+	r.dbGone = ""
+	rename("offers", "gone")
+	stands("without the offers")
+	rename("gone", "offers")
+	r.serve()
+	r.wants("the click", r.ends("receipt-1"), buttonwire.StateDone)
+}
+
+func TestAStoppedDaemonIsSaidAndTheClickEndsWhenItRunsOrWhenItIsTooLate(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now", "Later"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.set(func() { r.up = false })
+	r.change(func(o *Options) { o.Timing.First = 300 * time.Millisecond })
+	res := r.take(takeOf(offerOf(t, w, "Now"), "e1", ""))
+	for end := time.Now().Add(15 * time.Second); res.Words == wordsRuns && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		res = *r.ask(buttonwire.Request{Type: buttonwire.RequestResult, Receipt: res.Receipt}).Result
+	}
+	r.wants("the click", res, buttonwire.StateRunning, "Nothing was done yet", "does not run", "It takes this answer if it starts by ", "the buttons come back")
+	r.set(func() { r.ahead = requestOver + time.Minute })
+	r.wants("the click, too late", r.ends(res.Receipt), buttonwire.StateRefused, "Nothing was done", "Choose again")
+	r.set(func() { r.ahead = 0; r.up = true })
+	r.change(func(o *Options) { o.Timing.First = 5 * time.Second })
+	r.wants("a new click", r.take(takeOf(offerOf(t, w, "Later"), "e2", "")), buttonwire.StateUsed, "Now") // the first request was not 30 minutes old for the daemon
+}
+
+func TestAClickCutBeforeItWasSentIsNotSentLongAfter(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now", "Later"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.stop()
+	take := takeOf(offerOf(t, w, "Now"), "e1", "")
+	take.Offer = hashID(take.Offer)
+	if _, _, err := r.journal.begin(t.Context(), click{take: take, receipt: "receipt-1", state: buttonwire.StateRunning, outcome: wordsRuns, at: r.server.now()}); err != nil {
+		t.Fatal(err)
+	}
+	r.set(func() { r.ahead = requestLife + time.Minute })
+	r.serve()
+	r.wants("the click", r.ends("receipt-1"), buttonwire.StateRefused, "Nothing was done")
+	if n := len(r.requests()); n != 0 {
+		t.Errorf("%d requests, want none", n)
+	}
+}
+
+func TestANewRevisionMakesTheOldButtonStaleAndShowsTheQuestionAgain(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now", "Later"))
+	r.serve()
+	old := r.post(r.waits(id))
+	if err := r.reg.ReplaceQuestions(t.Context(), id, 2, []registry.Question{ordinary("When?", "Now", "Later"), ordinary("Who?", "Ann")}); err != nil {
+		t.Fatal(err)
+	}
+	r.wants("the old button", r.take(takeOf(offerOf(t, old, "Now"), "e1", "")), buttonwire.StateStale, "The questions changed at ", "Nothing was done")
+	w := r.waits(id)
+	if w.Revision <= old.Revision || w.AskedRevision != 2 || w.Kind != "question 1 of 2" || offerOf(t, w, "Now").ID == offerOf(t, old, "Now").ID {
+		t.Errorf("the wait is %+v, want the new revision with new buttons", w)
+	}
+	if err := r.reg.ReplaceQuestions(t.Context(), id, 3, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.until("the void ends the wait", func(l buttonwire.List) bool {
+		return len(l.Waits) == 0 && len(l.Ended) == 1 && strings.Contains(l.Ended[0].Words, "The questions changed in magnum at ")
+	})
+}
+
+func TestATaskThatEndsEndsItsWait(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	w := r.post(r.waits(id))
+	if err := r.reg.TransitionTask(t.Context(), id, []string{registry.TaskNeedsYou}, registry.TaskStopped, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.wants("a click after the end", r.take(takeOf(offerOf(t, w, "Now"), "e1", "")), buttonwire.StateStale, "The task is stopped at ")
+	l := r.until("the end", func(l buttonwire.List) bool { return len(l.Ended) == 1 })
+	if !strings.Contains(l.Ended[0].Words, "The task is stopped in magnum at ") {
+		t.Errorf("the end is %+v", l.Ended[0])
+	}
+	r.set(func() { r.ahead = endedFor + time.Hour })
+	r.until("an old end is not named", func(l buttonwire.List) bool { return len(l.Ended) == 0 })
+}
+
+// What does not read ends nothing: no registry, and one task's questions.
+func TestAReadThatFailsEndsNoWait(t *testing.T) {
+	r := newRig(t)
+	a, b := r.asks("PR-1", ordinary("When?", "Now")), r.asks("PR-2", ordinary("Who?", "Ann"))
+	r.serve()
+	r.post(r.waits(a))
+	if _, err := r.rawDB().ExecContext(t.Context(), "UPDATE questions SET options_json = 'broken', state = 'voided' WHERE task_id = ?", a); err != nil {
+		t.Fatal(err)
+	}
+	r.server.look(t.Context())
+	if l := r.list(); len(l.Waits) != 1 || l.Waits[0].Key != strconv.FormatInt(b, 10) || len(l.Ended) != 0 {
+		t.Errorf("with one task unread the list is %+v, want the other wait and no end", l)
+	}
+	r.change(func(o *Options) { o.FactoryDB += ".gone" })
+	r.server.look(t.Context())
+	if l := r.list(); len(l.Waits) != 1 || len(l.Ended) != 0 {
+		t.Errorf("without a registry the list is %+v, want it as it was", l)
+	}
+	w := r.post(r.list().Waits[0])
+	r.wants("a click then", r.take(takeOf(offerOf(t, w, "Ann"), "e1", "")), buttonwire.StateRefused, "Nothing was done", "cannot be read")
+}
+
+func TestAQuestionThatDecidesHasNoButton(t *testing.T) {
+	r := newRig(t)
+	stop := ordinary("Drop it?", "drop", "Go on")
+	stop.Kind = registry.QuestionStop
+	id := r.asks("PR-1", stop)
+	mixed := ordinary("What about the column?", "drop", "Rename it")
+	mixed.Options[0].Effect = "drop"
+	second := r.asks("PR-2", mixed)
+	later := ordinary("When?", "Now")
+	third := r.asks("PR-3", later)
+	r.serve()
+	if w := r.waits(id); len(w.Offers) != 0 || w.Kind != "decision" || !w.Options[0].OnlyInMagnum || !w.Options[1].OnlyInMagnum {
+		t.Errorf("a stop is %+v, want it without a button", w)
+	}
+	if w := r.waits(second); len(w.Offers) != 5 || !w.Options[0].OnlyInMagnum || w.Options[1].OnlyInMagnum {
+		t.Errorf("a question with a drop is %+v, want 5 buttons and none for the drop", w)
+	}
+	// It becomes a decision while its message stands: the message loses its buttons, and a click on the old look is refused.
+	old := r.post(r.waits(third))
+	if err := r.reg.BindQuestionKind(t.Context(), r.question(third, 1, 0).ID, registry.QuestionAsked); err != nil {
+		t.Fatal(err)
+	}
+	if w := r.waits(third); w.Revision <= old.Revision || len(w.Offers) != 0 {
+		t.Errorf("the bound question is %+v, want a new revision without buttons", w)
+	}
+	r.wants("the old look's button", r.take(takeOf(offerOf(t, old, "Now"), "e1", "")), buttonwire.StateRefused, "Nothing was done", "answer in magnum")
+	form := r.post(r.waits(second))
+	r.wants("words that decide", r.take(takeOf(offerOf(t, form, "Answer in my words"), "e2", "drop")), buttonwire.StateRefused, "decide more than an answer")
+	r.wants("the form again", r.take(takeOf(offerOf(t, form, "Answer in my words"), "e3", "Keep both for a month")), buttonwire.StateDone)
+}
+
+func TestAReminderKeepsTheMessageQuietAndAsksAgainOnlyIfTheWaitStands(t *testing.T) {
+	r := newRig(t)
+	a, b := r.asks("PR-1", ordinary("When?", "Now")), r.asks("PR-2", ordinary("Who?", "Ann"))
+	r.serve()
+	wa, wb := r.post(r.waits(a)), r.post(r.waits(b))
+	due := at(r.now().Add(time.Hour))
+	res := r.take(takeOf(offerOf(t, wa, "Remind me in 1 hour"), "e1", ""))
+	if due2 := at(r.now().Add(time.Hour)); !strings.Contains(res.Words, due) && !strings.Contains(res.Words, due2) {
+		t.Errorf("the words %q do not name %s", res.Words, due)
+	}
+	r.wants("the reminder", res, buttonwire.StateDone, "Quiet until ", "if it still waits")
+	r.wants("the other one", r.take(takeOf(offerOf(t, wb, "Remind me in 1 hour"), "e2", "")), buttonwire.StateDone)
+	if n := len(r.requests()); n != 0 {
+		t.Errorf("%d requests, want none for a reminder", n)
+	}
+	r.set(func() { r.ahead = 59 * time.Minute })
+	if w := r.waits(a); w.Revision != wa.Revision {
+		t.Error("the message changed before the reminder was due")
+	}
+	r.restart() // the reminder is written down
+	r.wants("the answer meanwhile", r.take(takeOf(offerOf(t, wb, "Ann"), "e3", "")), buttonwire.StateDone)
+	r.set(func() { r.ahead = 61 * time.Minute })
+	w := r.waits(a)
+	if w.Revision <= wa.Revision || w.AskedRevision != 1 || w.Question != "When?" {
+		t.Errorf("the due reminder gives %+v, want the same question with a higher revision", w)
+	}
+	if again := r.waits(a); again.Revision != w.Revision {
+		t.Error("a due reminder asks again and again")
+	}
+	if l := r.list(); len(l.Waits) != 1 {
+		t.Errorf("the answered one is asked again: %+v", l.Waits)
+	}
+	r.wants("the first message's button", r.take(takeOf(offerOf(t, wa, "Now"), "e4", "")), buttonwire.StateDone)
+}
+
+func TestButtonsAreRenewedBeforeTheyExpireAndAnOldOneSaysSo(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	old := r.post(r.waits(id))
+	r.set(func() { r.ahead = renewAfter + time.Hour })
+	w := r.post(r.waits(id))
+	if w.Revision <= old.Revision {
+		t.Error("the buttons were not renewed")
+	}
+	r.set(func() { r.ahead = offerLife + time.Hour })
+	r.wants("the old button", r.take(takeOf(offerOf(t, old, "Now"), "e1", "")), buttonwire.StateStale, "too old", "Nothing was done")
+	r.wants("the renewed one", r.take(takeOf(offerOf(t, w, "Now"), "e2", "")), buttonwire.StateDone)
+}
+
+// After a restart the ids are new ones, and the ones a message shows work on, for the same revision.
+func TestTheButtonsOfAMessageWorkAfterARestart(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	old := r.post(r.waits(id))
+	r.restart()
+	w := r.waits(id)
+	if w.Revision != old.Revision || w.Offers[0].ID == old.Offers[0].ID {
+		t.Errorf("after a restart the wait is %+v, want the same revision and new ids", w)
+	}
+	r.wants("the old button", r.take(takeOf(old.Offers[0], "e1", "")), buttonwire.StateDone)
+}
+
+func TestAClickIsRefusedUnlessItIsYoursOnThePostedMessage(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	w := r.waits(id)
+	now, own := offerOf(t, w, "Now"), offerOf(t, w, "Answer in my words")
+	r.wants("before the message is posted", r.take(takeOf(now, "e0", "")), buttonwire.StateRefused, "another message")
+	r.post(w)
+	for name, tc := range map[string]struct {
+		offer  buttonwire.Offer
+		change func(*buttonwire.Take)
+		state  buttonwire.State
+		words  string
+	}{
+		"another user":    {now, func(t *buttonwire.Take) { t.User = "U0000000001" }, buttonwire.StateRefused, "Only the Slack user"},
+		"another team":    {now, func(t *buttonwire.Take) { t.Team = "T0000000001" }, buttonwire.StateRefused, "Only the Slack user"},
+		"another message": {now, func(t *buttonwire.Take) { t.TS = "1700000000.000002" }, buttonwire.StateRefused, "another message"},
+		"another channel": {now, func(t *buttonwire.Take) { t.Channel = "C0000000001" }, buttonwire.StateRefused, "another message"},
+		"unknown":         {now, func(t *buttonwire.Take) { t.Offer = strings.Repeat("x", 26) }, buttonwire.StateUnknown, "does not know"},
+		"a hash":          {now, func(t *buttonwire.Take) { t.Offer = hashID(t.Offer) }, buttonwire.StateUnknown, "does not know"},
+		"a text":          {now, func(t *buttonwire.Take) { t.Text = "Later" }, buttonwire.StateRefused, "Nothing was done"},
+		"an empty form":   {own, func(*buttonwire.Take) {}, buttonwire.StateRefused, "Nothing was done"},
+		"a blank form":    {own, func(t *buttonwire.Take) { t.Text = " \n" }, buttonwire.StateRefused, "Nothing was done"},
+	} {
+		take := takeOf(tc.offer, "e-"+strings.ReplaceAll(name, " ", "-"), "")
+		tc.change(&take)
+		if len(take.Offer) > 64 {
+			t.Fatal("the test's offer is too long")
+		}
+		r.wants(name, r.take(take), tc.state, tc.words)
+	}
+	if n := len(r.requests()); n != 0 {
+		t.Errorf("%d requests, want none", n)
+	}
+	// Even if serve took another user's click, the daemon would not.
+	other := config.Defaults()
+	other.Buttons = config.Buttons{Enabled: true, SlackTeam: team, SlackUser: "U0000000001"}
+	r.change(func(o *Options) { o.Config = other })
+	take := takeOf(now, "e9", "")
+	take.User = "U0000000001"
+	r.wants("the daemon's own check", r.take(take), buttonwire.StateRefused, "only the Slack user")
+}
+
+func TestTheJournalHoldsNoIDInClearAndNoWordsOfAClickThatEnded(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When does the secret plan start?", "Now"))
+	r.serve()
+	w := r.post(r.waits(id))
+	r.wants("the form", r.take(takeOf(offerOf(t, w, "Answer in my words"), "e1", "On the day of the launch")), buttonwire.StateDone)
+	for _, table := range []string{"waits", "offers", "posted", "clicks"} {
+		t.Run(table, func(t *testing.T) {
+			rows, err := r.journal.db.QueryContext(t.Context(), "SELECT * FROM "+table)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = rows.Close() }()
+			cols, _ := rows.Columns()
+			n := 0
+			for rows.Next() {
+				n++
+				vals, ptrs := make([]any, len(cols)), make([]any, len(cols))
+				for i := range vals {
+					ptrs[i] = &vals[i]
+				}
+				if err := rows.Scan(ptrs...); err != nil {
+					t.Fatal(err)
+				}
+				for i, v := range vals {
+					s, _ := v.(string)
+					if slices.ContainsFunc(w.Offers, func(o buttonwire.Offer) bool { return strings.Contains(s, o.ID) }) || strings.Contains(s, "secret plan") ||
+						(table == "clicks" && strings.Contains(s, "launch")) {
+						t.Errorf("%s.%s holds %q", table, cols[i], s)
+					}
+				}
+			}
+			if err := rows.Err(); err != nil || n == 0 {
+				t.Errorf("%s: %d rows, %v", table, n, err)
+			}
+		})
+	}
+}
+
+func TestALostJournalStartsAboveTheRevisionsSlackKnows(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	old := r.waits(id)
+	r.stop()
+	for _, q := range []string{"DELETE FROM waits", "DELETE FROM offers"} {
+		if _, err := r.journal.db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.set(func() { r.ahead = 2 * time.Second })
+	r.serve()
+	if w := r.waits(id); w.Revision <= old.Revision {
+		t.Errorf("the revision is %d after %d", w.Revision, old.Revision)
+	}
+}
+
+func TestAListTooLargeForOneLineLeavesOutTheNewestWaits(t *testing.T) {
+	r := newRig(t)
+	for i := range 30 {
+		q := ordinary(strings.Repeat("<", 3000), "a")
+		q.Context = strings.Repeat("&", 2000)
+		r.asks("PR-"+strconv.Itoa(i+1), q)
+	}
+	r.serve()
+	l := r.list()
+	if len(l.Waits) == 0 || len(l.Waits) == 30 || l.Waits[0].Key != "1" || len(l.Ended) != 0 {
+		t.Errorf("%d waits from %v, %d ended; want the oldest ones that fit", len(l.Waits), l.Waits[0].Key, len(l.Ended))
+	}
+}
+
+func TestTheJournalIsPrivateAndOneOfAnotherBuildIsRefused(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state", "buttons.db")
+	j, err := OpenJournal(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{path, path + "-wal", path + "-shm"} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v, %v; want 0600", filepath.Base(p), fi, err)
+		}
+	}
+	if _, err := j.db.ExecContext(context.Background(), "PRAGMA user_version = 9"); err != nil {
+		t.Fatal(err)
+	}
+	_ = j.Close()
+	if _, err := OpenJournal(t.Context(), path); err == nil || !strings.Contains(err.Error(), "schema 9") {
+		t.Errorf("a journal of schema 9: %v", err)
+	}
+}
+
+func TestAnEndToldWhileItStartsIsNoFailure(t *testing.T) {
+	r := newRig(t)
+	r.serve()
+	r.stop()
+	ln, err := Listen(t.Context(), r.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := r.server.Run(ctx, ln); err != nil {
+		t.Errorf("Run: %v, want nil", err)
+	}
+}
+
+func TestItDoesNotStartWhileTheButtonsAreOff(t *testing.T) {
+	t.Parallel()
+	if _, err := New(Options{Config: config.Defaults()}); !errors.Is(err, ErrOff) {
+		t.Errorf("New: %v, want ErrOff", err)
+	}
+}

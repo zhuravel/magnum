@@ -30253,6 +30253,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     payload; chat.postEphemeral needs no more scope), reading the channel to find a lost message (a wider scope).
   Tests: `internal/buttonwire/wire_test.go`, `internal/slackbridge/*_test.go`, `cmd/magnum-slack/main_test.go`. New
   dependency: github.com/coder/websocket.
+- **2026-12-27: `magnum buttons serve` offers the factory's questions as buttons and carries a click to the daemon.**
+  It is the magnum side of the Slack buttons, a process of its own beside the daemons, so a hanging client or a broken
+  journal costs no tick.
+  - It decides nothing. A click becomes the `answer` request the CLI sends, with its receipt, and the daemon takes or
+    refuses it. serve reads the registry read-only and never migrates it; its only write there is that request.
+  - It lists only the factory's questions. A stop, a retry or a push from Slack needs its own rules first.
+  - Its journal is written before a click is sent. After a restart the receipt finds the request or the answer, and
+    only a click with neither is sent again, for as long as a daemon still takes it (30 minutes). So the registry got
+    two reads by receipt (`PendingReceipt`, `ReceiptResult`).
+  - A wait ends only on proof: the question is answered or voided, or the task ended. A registry, or one task, that does
+    not read changes nothing.
+  - The list's revision is serve's own and starts from the clock: a due reminder and new buttons need a higher one with
+    the same question, and a lost journal must not fall below what magnum-slack knows.
+  - Up to 8 connections at a time, and one more closes the oldest. The design had one client with the newest winning, but
+    magnum-slack opens a connection per question, and a list would cut a click that waits for its word.
+  - The peer's user id comes from the kernel (`SO_PEERCRED`), so it runs on Linux only. A button's id is kept as a
+    hash: who reads the journal can press nothing.
+  - Rejected: a state on each offer (the registry's question is asked instead, which cannot disagree with itself), and
+    deciding in serve which of two clicks wins (the daemon's transaction does).
+  Tests: `internal/buttonserve/*_test.go` (the real protocol and the real factory engine over a registry file),
+  `internal/waitact/waitact_test.go`, `internal/cli/buttons_test.go`, `internal/factory/registry/offers_test.go`. No new
+  dependencies.
 
 ## The factory (2026-11-03)
 

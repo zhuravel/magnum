@@ -1,0 +1,176 @@
+// Package waitact says what a button in Slack may do about a question of the factory: the question as a message
+// shows it, and the choices that get a button. It is pure: no registry handle, no clock, no file.
+//
+// Only an ordinary question gets buttons (registry.QuestionOrdinary), and only its options whose effect is text
+// (registry.OptionText). Anything else, a kind or an effect this build does not know too, is shown without one, and
+// is answered in magnum. The factory daemon decides the same again for each click.
+package waitact
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/zhuravel/magnum/internal/buttonwire"
+	"github.com/zhuravel/magnum/internal/factory/registry"
+	"github.com/zhuravel/magnum/internal/scrub"
+	"github.com/zhuravel/magnum/internal/textx"
+)
+
+// Reminder says when a wait is shown again.
+type Reminder string
+
+// The reminders. ReminderNone is every other choice's.
+const (
+	ReminderNone     Reminder = ""
+	ReminderHour     Reminder = "1h"
+	ReminderFour     Reminder = "4h"
+	ReminderTomorrow Reminder = "tomorrow"
+)
+
+// tomorrowHour is when ReminderTomorrow is due, in the local time.
+const tomorrowHour = 10
+
+// Due is when the reminder, chosen at now, is due; ReminderTomorrow in now's own time zone. False: no reminder this
+// build knows.
+func (r Reminder) Due(now time.Time) (time.Time, bool) {
+	switch r {
+	case ReminderHour:
+		return now.Add(time.Hour), true
+	case ReminderFour:
+		return now.Add(4 * time.Hour), true
+	case ReminderTomorrow:
+		return time.Date(now.Year(), now.Month(), now.Day()+1, tomorrowHour, 0, 0, 0, now.Location()), true
+	case ReminderNone:
+	}
+	return time.Time{}, false
+}
+
+// Choice is one button. Option is the option's label as the registry holds it, which the answer names; Label is what
+// the button shows of it.
+type Choice struct {
+	Group    buttonwire.Group
+	Label    string
+	Style    buttonwire.Style
+	Option   string
+	Reminder Reminder
+}
+
+// Ask is the question a task waits on, ready for a message. Its texts keep to buttonwire's limits.
+type Ask struct {
+	Revision, Index int
+	TextHash        string // registry.QuestionTextHash
+	// Kind is the kind of wait in words, with the question's number when the revision asks several.
+	Kind              string
+	Question, Context string
+	Options           []buttonwire.Option
+	Choices           []Choice // none: answer it in magnum
+	Asked             time.Time
+	// Sign changes when the message must: another question, or other choices.
+	Sign string
+}
+
+// Of is the question to show of questions (a task's, by revision and position): the first open one of revision rev.
+// The next one follows its answer. False: none is open.
+func Of(questions []registry.Question, rev int) (Ask, bool) {
+	all := slices.DeleteFunc(slices.Clone(questions), func(q registry.Question) bool { return q.Revision != rev })
+	at := slices.IndexFunc(all, func(q registry.Question) bool { return q.State == registry.QuestionOpen })
+	if at < 0 {
+		return Ask{}, false
+	}
+	q := all[at]
+	ordinary := q.Kind == registry.QuestionOrdinary
+	a := Ask{Revision: q.Revision, Index: q.Index, TextHash: registry.QuestionTextHash(q.Text), Kind: "decision",
+		Question: Text(q.Text, buttonwire.MaxQuestion), Asked: q.Asked}
+	if ordinary {
+		a.Kind = "question"
+	}
+	if len(all) > 1 {
+		a.Kind += fmt.Sprintf(" %d of %d", at+1, len(all))
+	}
+	var answers []Choice
+	a.Options, answers = options(q, ordinary)
+	a.Context = context(q, len(q.Options)-len(a.Options))
+	if ordinary {
+		a.Choices = append(slices.Clone(answers), Choice{Group: buttonwire.GroupOwnWords, Label: "Answer in my words"},
+			Choice{Group: buttonwire.GroupRemind, Label: "Remind me in 1 hour", Reminder: ReminderHour},
+			Choice{Group: buttonwire.GroupRemind, Label: "Remind me in 4 hours", Reminder: ReminderFour},
+			Choice{Group: buttonwire.GroupRemind, Label: "Remind me tomorrow at 10:00", Reminder: ReminderTomorrow})
+	}
+	a.Sign = sign(q, answers)
+	return a, true
+}
+
+// options are q's options as the message lists them, in the order they were asked, and the choices of those that get
+// a button, the recommended one first.
+func options(q registry.Question, ordinary bool) (shown []buttonwire.Option, choices []Choice) {
+	for i, o := range q.Options {
+		label := oneLine(o.Label, buttonwire.MaxLabel)
+		if label == "" || len(shown) == buttonwire.MaxOptions {
+			continue
+		}
+		takes, recommended := ordinary && o.Effect == registry.OptionText, i == q.Recommended
+		shown = append(shown, buttonwire.Option{Label: label, Means: oneLine(o.Means, buttonwire.MaxMeans), Recommended: recommended, OnlyInMagnum: !takes})
+		if !takes {
+			continue
+		}
+		c := Choice{Group: buttonwire.GroupOption, Label: label, Option: o.Label}
+		if recommended {
+			c.Style = buttonwire.StylePrimary
+			choices = slices.Insert(choices, 0, c)
+			continue
+		}
+		choices = append(choices, c)
+	}
+	return shown, choices
+}
+
+// context is why q is asked, an example, why an option is recommended, and how many options the message leaves out.
+func context(q registry.Question, left int) string {
+	var parts []string
+	for _, p := range []struct{ head, text string }{{"", q.Context}, {"Example: ", q.Example}, {"About the recommendation: ", q.Why}} {
+		if strings.TrimSpace(p.text) != "" {
+			parts = append(parts, p.head+strings.TrimSpace(p.text))
+		}
+	}
+	if left > 0 {
+		parts = append(parts, fmt.Sprintf("Options not shown here: %d. Look in magnum.", left))
+	}
+	return Text(strings.Join(parts, "\n"), buttonwire.MaxContext)
+}
+
+func sign(q registry.Question, answers []Choice) string {
+	labels := []string{}
+	for _, c := range answers {
+		labels = append(labels, c.Option)
+	}
+	// Strings and numbers always encode.
+	b, _ := json.Marshal([]any{q.Revision, q.Index, registry.QuestionTextHash(q.Text), q.Kind, labels})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// Text is s as a message may hold it: its secrets masked, valid UTF-8, no control characters but the line break, at
+// most limit characters.
+func Text(s string, limit int) string {
+	s = strings.ToValidUTF8(scrub.Secrets(s), "")
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return -1
+		}
+		return r
+	}, s)
+	return textx.Clip(strings.TrimSpace(s), limit)
+}
+
+func oneLine(s string, limit int) string { return Text(strings.Join(strings.Fields(s), " "), limit) }
