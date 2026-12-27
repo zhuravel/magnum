@@ -191,7 +191,7 @@ func TestARefusedClickSentAgainStaysRefused(t *testing.T) {
 func TestAClickCutByARestartFinishesWhenItComesAgain(t *testing.T) {
 	h, qs := slackTask(t, "PR-12646", whenQuestion)
 	p := click(qs[0], "click", qs[0].Options[0].Label)
-	o, err := h.e.slackAnswer(p)
+	o, err := h.e.slackOffer(h.ctx, p)
 	if err != nil {
 		t.Fatal(err)
 	}

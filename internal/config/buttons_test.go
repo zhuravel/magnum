@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -34,6 +35,22 @@ func TestAnswersFromSlackAreOffByDefaultAndNeedBothIDs(t *testing.T) {
 		if tc.want == "" && strings.Contains(errs, "buttons.") || !strings.Contains(errs, tc.want) {
 			t.Errorf("%+v: %s, want an error naming %q", tc.b, errs, tc.want)
 		}
+	}
+}
+
+// A token put in place of an id by mistake is not repeated by the error,
+// which the service log keeps.
+func TestTheErrorOfASlackIDNeverShowsItsValue(t *testing.T) {
+	c := Defaults()
+	c.Buttons = Buttons{Enabled: true, SlackTeam: "xapp-1-A00000000-team", SlackUser: "xoxb-000000000000-user"}
+	errs := fmt.Sprint(errors.Join(c.validateButtons()...))
+	for _, key := range []string{"buttons.slack_team must be", "buttons.slack_user must be"} {
+		if !strings.Contains(errs, key) {
+			t.Errorf("%s: want %q", errs, key)
+		}
+	}
+	if strings.Contains(errs, "xapp") || strings.Contains(errs, "xoxb") {
+		t.Errorf("the errors show the value: %s", errs)
 	}
 }
 

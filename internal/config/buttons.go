@@ -1,7 +1,7 @@
 package config
 
 import (
-	"fmt"
+	"errors"
 	"regexp"
 )
 
@@ -31,14 +31,14 @@ func (c *Config) validateButtons() []error {
 	if !c.Buttons.Enabled {
 		return nil
 	}
-	var errs []error
+	var errs []error // neither names the value: a token may have been put there by mistake, and the error reaches the log
 	if !slackTeamRe.MatchString(c.Buttons.SlackTeam) {
-		errs = append(errs, fmt.Errorf("buttons.slack_team must be a Slack team id (T and capital letters or digits) while buttons.enabled is true, got %q",
-			c.Buttons.SlackTeam))
+		errs = append(errs, errors.New("buttons.slack_team must be a Slack team id (T and capital letters or digits) while buttons.enabled is true; "+
+			"the value is not shown"))
 	}
 	if !slackUserRe.MatchString(c.Buttons.SlackUser) {
-		errs = append(errs, fmt.Errorf("buttons.slack_user must be a Slack user id (U or W and capital letters or digits) while buttons.enabled is true, got %q",
-			c.Buttons.SlackUser))
+		errs = append(errs, errors.New("buttons.slack_user must be a Slack user id (U or W and capital letters or digits) while buttons.enabled is true; "+
+			"the value is not shown"))
 	}
 	return errs
 }

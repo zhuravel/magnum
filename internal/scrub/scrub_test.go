@@ -19,10 +19,11 @@ func TestTextDropsTokensEmailsAndHosts(t *testing.T) {
 		"xoxb-123456789012-abcdefghijkl",
 		"sk-abcdefghijklmnopqrstuvwxyz123456",
 		"glpat-abcdefghij0123456789",
+		"xapp-1-A00000000-0000000000000-abcdef0123456789",
 	}
 	in := "push with " + secrets[0] + " and " + secrets[1] + ", aws_secret_access_key=" + secrets[2] +
 		" password=" + secrets[3] + "\nmail " + secrets[4] + " about " + secrets[5] + " and " + secrets[6] +
-		", token " + secrets[7] + " and " + secrets[8] + " and " + secrets[9] +
+		", token " + secrets[7] + " and " + secrets[8] + " and " + secrets[9] + " and " + secrets[10] +
 		"\nkeep spec/models/user_spec.rb:12, main.go, config/database.yml and v1.2.3"
 	clean := Text(in)
 	for _, s := range secrets {

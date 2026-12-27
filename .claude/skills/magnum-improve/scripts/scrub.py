@@ -135,6 +135,7 @@ REDACT_GO = [
 TOKENS_GO = [
     r"\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[0-9A-Z]{16}\b",
     r"\bxox[abposr]-[A-Za-z0-9-]{10,}",
+    r"\bxapp-[A-Za-z0-9-]{10,}",
     r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}",
     r"\bglpat-[A-Za-z0-9_-]{16,}",
     r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}",

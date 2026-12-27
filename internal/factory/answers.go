@@ -172,8 +172,8 @@ func (e *Engine) answer(ctx context.Context, p AnswerPayload) error {
 		switch {
 		case q.State == registry.QuestionOpen:
 			take[idx] = a
-		case q.State == registry.QuestionAnswered && q.Answer == a:
-			// taken before a restart: the batch came again
+		case q.State == registry.QuestionAnswered && q.Answer == a && q.AnsweredVia != registry.AnsweredViaSlack:
+			// taken before a restart: the batch came again (a click's answer is never this batch's)
 		default:
 			return fmt.Errorf("question %d is %s already: %q", idx+1, q.State, q.Answer)
 		}
@@ -261,6 +261,9 @@ func (e *Engine) taken(ctx context.Context, t registry.Task, p AnswerPayload, by
 	}
 	surface := cmp.Or(p.Surface, answerSurface)
 	for _, idx := range slices.Sorted(maps.Keys(take)) {
+		if surface == SurfaceSlack {
+			break // TakeOffer recorded it with the answer
+		}
 		e.recordAnswer(ctx, t, byIndex[idx], take[idx], surface)
 	}
 	for _, a := range asks {

@@ -11,6 +11,11 @@ package factory
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -149,18 +154,52 @@ func wordsEffect(words string) string {
 }
 
 // holdsPush reports whether an open question of task t, at its stage, is
-// what the push of a finished change waits for: no stage from there on
-// reviews or tests the change again, so the answer leads straight to the
-// ready card, which your standing rule may push (push_when_recommended, on
-// now or later).
+// what the push of a finished change waits for: from there on to the next
+// decision no stage writes, reviews or tests the change any more, so the
+// answer leads straight to the ready card, which your standing rule may push
+// (push_when_recommended, on now or later). It walks the stages as the task
+// will (nextStage: a stage the task skips counts for nothing), and a check
+// that passed the task's head already does not run again (passedHead). A
+// task whose place in its kind is not known is held.
 func (e *Engine) holdsPush(t registry.Task) bool {
-	kind := e.cfg.Factory.Kinds[t.Kind]
+	kind, ok := e.cfg.Factory.Kinds[t.Kind]
 	i := stageIndex(kind, t.Stage)
-	coding, ok := e.writerStage(t)
-	return ok && i > stageIndex(kind, coding.Name) &&
-		!slices.ContainsFunc(kind.Stages[i:], func(st config.FactoryStage) bool {
-			return st.Type == config.FactoryStageReview || st.Type == config.FactoryStageQA
-		})
+	if !ok || i < 0 && t.Stage != "" {
+		return true
+	}
+	for i = max(i, 0) - 1; ; { // the task's own stage first
+		name, _ := e.nextStage(t, kind, i)
+		if i = stageIndex(kind, name); i < 0 {
+			return false // no push ahead
+		}
+		switch st := kind.Stages[i]; {
+		case st.Type == config.FactoryStageDecision, st.Type == config.FactoryStageEffect:
+			return true
+		case st.Type == config.FactoryStageAgents && st.End == config.FactoryEndProof:
+			return false
+		case (st.Type == config.FactoryStageReview || st.Type == config.FactoryStageQA) && !e.passedHead(t, st):
+			return false
+		}
+	}
+}
+
+// passedHead reports whether review or qa stage st ended on task t's head
+// already, so that it passes with no look at the change: its summary names
+// that head. One that cannot be read counts as such a pass.
+func (e *Engine) passedHead(t registry.Task, st config.FactoryStage) bool {
+	if st.Type == config.FactoryStageQA && e.qaProblem(t) == "" {
+		return true
+	}
+	name := reviewSummaryFile
+	if st.Type == config.FactoryStageQA {
+		name = qaSummaryFile
+	}
+	b, err := os.ReadFile(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	var sum struct{ Head string }
+	return err != nil || json.Unmarshal(b, &sum) != nil || sum.Head == t.HeadSHA
 }
 
 // withPushHolds is batch, a new revision of task t's questions, with each
@@ -217,25 +256,28 @@ func carried(q registry.Question) registry.Question {
 }
 
 // askedAs is askedStates of the questions have as a question of kind finds
-// them: an answer from Slack that is no decision of kind does not count, so
-// a finding with the title of an ordinary question you answered there is
-// asked for itself.
+// them: an answer that is no decision of kind does not count for a decision,
+// so a finding with the title of an ordinary question you answered is asked
+// for itself. For any other question every answer in its words counts.
 func askedAs(have []registry.Question, kind string) map[string]string {
+	if !registry.IsDecision(kind) {
+		return askedStates(have)
+	}
 	return askedStates(slices.DeleteFunc(slices.Clone(have), func(q registry.Question) bool {
 		return q.State == registry.QuestionAnswered && !q.Decides(kind)
 	}))
 }
 
-// bindOpen makes the open ordinary questions of have in the words of q
-// decisions of q's kind: a decision asked in the same words is not asked
-// again, so the question that stands for it must not take an answer from
-// Slack.
+// bindOpen makes the open questions of have in the words of decision q that
+// are none yet decisions of q's kind (registry.BindQuestionKind): a decision
+// asked in the same words is not asked again, so the question that stands
+// for it must be read as one, and must not take an answer from Slack.
 func (e *Engine) bindOpen(ctx context.Context, have []registry.Question, q registry.Question) error {
-	if q.Kind == registry.QuestionOrdinary {
+	if !registry.IsDecision(q.Kind) {
 		return nil
 	}
 	for _, x := range have {
-		if x.State == registry.QuestionOpen && x.Kind == registry.QuestionOrdinary && QuestionKey(x.Text) == QuestionKey(q.Text) {
+		if x.State == registry.QuestionOpen && QuestionKey(x.Text) == QuestionKey(q.Text) {
 			if err := e.reg.BindQuestionKind(ctx, x.ID, q.Kind); err != nil {
 				return err
 			}

@@ -80,20 +80,13 @@ func notFromSlack(q registry.Request) error {
 	return nil
 }
 
-// slackAnswer checks p, an answer of surface SurfaceSlack, before anything
-// is read or done: its fields are all there and agree, it answers one
-// question, the buttons are on and the click is by the configured user. It
-// returns the answer as the registry takes it.
-func (e *Engine) slackAnswer(p AnswerPayload) (registry.AnswerOffer, error) {
+// slackOffer is p, an answer of surface SurfaceSlack, as the registry takes
+// it: its fields are all there and agree, and it answers one question.
+func (e *Engine) slackOffer(ctx context.Context, p AnswerPayload) (registry.AnswerOffer, error) {
 	var none registry.AnswerOffer
-	b := e.cfg.Buttons
 	switch x := p.Expect; {
-	case !b.Enabled:
-		return none, errors.New("answers from Slack are off ([buttons] enabled): answer in magnum")
 	case p.Receipt == "" || len(p.Receipt) > receiptMax || p.By == nil || x == nil || x.TextHash == "":
 		return none, errors.New("an answer from Slack names its receipt, who clicked and the question it was made for")
-	case b.SlackTeam == "" || b.SlackUser == "" || p.By.Team != b.SlackTeam || p.By.User != b.SlackUser:
-		return none, errors.New("only the Slack user of [buttons] may answer")
 	case len(p.Answers) != 1 || len(p.Needless) != 0:
 		return none, errors.New("an answer from Slack answers one question and flags none")
 	case (x.Option == "") == (x.Words == ""):
@@ -106,25 +99,54 @@ func (e *Engine) slackAnswer(p AnswerPayload) (registry.AnswerOffer, error) {
 	if strings.TrimSpace(o.Answer) == "" {
 		return none, errors.New("the answer is blank")
 	}
-	if effect := wordsEffect(o.Answer); effect != registry.OptionText {
-		return none, fmt.Errorf("these words decide more than an answer (%s): answer in magnum", effect)
+	t, err := e.reg.TaskByID(ctx, p.TaskID)
+	if err != nil {
+		return none, err
 	}
+	o.Input = classified(withWords(registry.Input{Kind: registry.InputAnswer, Surface: SurfaceSlack, Stage: t.Stage}, o.Answer))
 	return o, nil
+}
+
+// mayAnswer refuses offer o of p before it is stored: the buttons are off,
+// the click is not by the configured user, the words decide something, or
+// the question holds a push (offerHoldsPush).
+func (e *Engine) mayAnswer(ctx context.Context, p AnswerPayload, o registry.AnswerOffer) error {
+	b := e.cfg.Buttons
+	switch {
+	case !b.Enabled:
+		return errors.New("answers from Slack are off ([buttons] enabled): answer in magnum")
+	case b.SlackTeam == "" || b.SlackUser == "" || p.By.Team != b.SlackTeam || p.By.User != b.SlackUser:
+		return errors.New("only the Slack user of [buttons] may answer")
+	}
+	if effect := wordsEffect(o.Answer); effect != registry.OptionText {
+		return fmt.Errorf("these words decide more than an answer (%s): answer in magnum", effect)
+	}
+	if err := e.offerHoldsPush(ctx, o); err != nil {
+		return e.offerRefused(ctx, p, err)
+	}
+	return nil
 }
 
 // answerFromSlack answers p, a click in Slack: the first one that gets to
 // an open ordinary question answers it, and any later one hears the answer
-// that stands. The same receipt again gets its own first result; one whose
-// first run a restart cut finishes what follows its answer.
+// that stands. The same receipt again gets its own first result. One whose
+// first run a restart cut after its answer was stored finishes what follows
+// the answer, whatever [buttons] says by then: each step is safe to run
+// again.
 func (e *Engine) answerFromSlack(ctx context.Context, p AnswerPayload) (string, error) {
-	o, err := e.slackAnswer(p)
+	o, err := e.slackOffer(ctx, p)
 	if err != nil {
 		return "", err
 	}
-	if err := e.offerHoldsPush(ctx, o); err != nil {
-		return "", e.offerRefused(ctx, p, err)
+	switch _, err := e.reg.ReceiptResult(ctx, p.Receipt); {
+	case errors.Is(err, registry.ErrNotFound):
+		if err := e.mayAnswer(ctx, p, o); err != nil {
+			return "", err
+		}
+	case err != nil:
+		return "", err
 	}
-	result, first, err := e.reg.TakeOffer(ctx, o)
+	result, _, err := e.reg.TakeOffer(ctx, o)
 	if err != nil {
 		return "", e.offerRefused(ctx, p, err)
 	}
@@ -135,15 +157,11 @@ func (e *Engine) answerFromSlack(ctx context.Context, p AnswerPayload) (string, 
 	if err != nil {
 		return "", err
 	}
-	take := map[int]string{}
-	if first { // else stored before a restart, as a batch that came again
-		take[o.Index] = o.Answer
-	}
 	all, err := e.reg.Questions(ctx, t.ID)
 	if err != nil {
 		return "", err
 	}
-	if err := e.taken(ctx, t, p, questionsOfRev(all, p.Revision), take, nil); err != nil {
+	if err := e.taken(ctx, t, p, questionsOfRev(all, p.Revision), map[int]string{o.Index: o.Answer}, nil); err != nil {
 		return "", err
 	}
 	if result, err = e.answered(ctx, p); err != nil {
@@ -153,6 +171,13 @@ func (e *Engine) answerFromSlack(ctx context.Context, p AnswerPayload) (string, 
 		e.log.Warn("keep the result of a click in Slack", "task", t.ID, "err", err)
 	}
 	return result, nil
+}
+
+// clickEvent is the audit event of a click's request id, which ended as end
+// says ("answered", "refused"): never a word of an answer. The request keeps
+// what the clicker hears.
+func clickEvent(id int64, end string) string {
+	return fmt.Sprintf("request %d (%s): a click in Slack, %s", id, ReqAnswer, end)
 }
 
 // offerHoldsPush refuses offer o (registry.ErrNotOrdinary) when its open
