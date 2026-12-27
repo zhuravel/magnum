@@ -261,6 +261,7 @@ func gatherNeedsRows(ctx context.Context, c *Context, st *store.Store) (needyou.
 type needsRead struct {
 	list    needyou.List
 	rows    []tui.PRBoardRow
+	calls   map[string]*tui.QuestionCard // your own PRs' call cards, by needyou.PRKey
 	ownRead bool
 }
 
@@ -273,7 +274,11 @@ func gatherNeedsRead(ctx context.Context, c *Context, st *store.Store) needsRead
 	defer review.close()
 	waits := review.waits(ctx, inspNow())
 	hitems, hok, own := home.read(ctx, pid)
-	return needsRead{list: needsOf(fitems, fok, hitems, hok, waits, inspNow()), rows: waits.rows, ownRead: own}
+	r := needsRead{list: needsOf(fitems, fok, hitems, hok, waits, inspNow()), rows: waits.rows, ownRead: own}
+	if calls := home.src.homeCalls.Load(); calls != nil {
+		r.calls = *calls
+	}
+	return r
 }
 
 // errReviewUnread is reviewNeedsCount's error when the list could not read
@@ -316,7 +321,7 @@ func reviewNeeds(ctx context.Context, c *Context, st *store.Store) (alertspool.N
 			continue
 		}
 		if n.Count++; len(n.Items) < alertspool.MaxNeeds {
-			n.Items = append(n.Items, reviewNeed(c.Config, it, r.rows))
+			n.Items = append(n.Items, reviewNeed(c.Config, it, r.rows, r.calls))
 		}
 	}
 	return n, nil
@@ -617,6 +622,7 @@ func (s *factoryScreenSource) homeNeeds(ctx context.Context, pid int, reg *regis
 		}
 		d, err := factory.ScreenData(ctx, reg, agents, s.now(), time.Time{}, factory.ScreenOptions{Config: s.c.Config, Layout: s.c.Layout,
 			DaemonDown: pid == 0, DaemonPID: pid, Magnum: magnum})
+		s.homeCalls.Store(ownCalls(d))
 		return tui.HomeNeeds(d.Rows), own == nil || !own.failed, err
 	}
 	items, ok, err := read(reg)

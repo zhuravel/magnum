@@ -1362,6 +1362,7 @@ func (e *Engine) RunLocked(ctx context.Context) error {
 	// must not go on in a copy after it exits. The staging client closes
 	// after it, once no Refresh runs.
 	defer e.closeStaging()
+	defer e.d.Alerts.FlushNeeds(needsFlush) // needs_file.go: the last state of what waits on you
 	defer e.stopBackground()
 	// A QA run's server and browser stop with the daemon, a drain's or a
 	// signal's, on a context of their own (it runs before stopBackground).

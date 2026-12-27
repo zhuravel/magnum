@@ -423,3 +423,26 @@ func TestAHungWriteOfTheFileOfWhatWaitsOnYouHoldsNoTick(t *testing.T) {
 		t.Fatalf("after the disk came back: %s, want the newest state alone", last)
 	}
 }
+
+// A stop leaves the last state in needs-review.json, though its write still
+// waits for the disk when the stop begins.
+func TestAStopWritesTheLastStateOfTheReviewDaemonsNeeds(t *testing.T) {
+	h, _ := newSpoolHarness(t, withNeeds(&needsCounter{n: 1}))
+	release, started := make(chan struct{}), make(chan string, 9)
+	h.d.Alerts.ReplaceNeeds = func(data []byte) error { started <- string(data); <-release; return nil }
+	ctx, cancel := context.WithCancel(t.Context())
+	done := h.goRun(ctx, Options{})
+	<-started
+	cancel()
+	h.d.Alerts.PutNeeds(h.e.log, h.clock.Now(), func() alertspool.Needs { return alertspool.Needs{At: h.clock.Now(), Count: 7} })
+	close(release)
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(started) == 0 {
+		t.Fatal("the stop did not wait for the last write")
+	}
+	if last := <-started; !strings.Contains(last, `"count":7`) {
+		t.Fatalf("the last write %s", last)
+	}
+}

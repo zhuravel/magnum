@@ -135,6 +135,10 @@ type factoryScreenSource struct {
 	agents *store.Store
 	review *reviewNeedsRows // needs.go: the review daemon's rows for what waits on you
 
+	// homeCalls are the call cards of your own PRs home's last read had
+	// (homeNeeds), by PR (needyou.PRKey).
+	homeCalls atomic.Pointer[map[string]*tui.QuestionCard]
+
 	// cards are the ready cards the last frame drew, by task.
 	cards atomic.Pointer[map[int64]factory.ReadyCardFile]
 }

@@ -1721,6 +1721,7 @@ const shutdownWait = 30 * time.Second
 // A GitHub write as the operator a round's goroutine started finishes within
 // that wait (shutdownWait): its grace (writeContext) is no longer than it.
 func (e *Engine) shutdown() {
+	defer e.d.Alerts.FlushNeeds(needsFlush) // review_needs.go: the last state of what waits on you
 	e.mu.Lock()
 	for _, h := range e.rounds {
 		h.cancel()

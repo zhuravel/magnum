@@ -2,48 +2,80 @@ package factory
 
 // needs-factory.json of the alert spool (alertspool.PutNeeds): what waits
 // on you, in words, for the watcher of a machine where no toast reaches
-// you. It is needs.json's list (needsOf), its first items with what a page
+// you. It is needs.json's list (needsOf) as `magnum needs` shows it, one
+// item per task or PR (needyou.Merge), its first items with what a page
 // needs beside their key: the whole title, the first open question with its
 // options, the ticket's or the PR's page and the command that opens the
-// wait's card over SSH. Its texts are a ticket's, a PR's and the agents', so
-// they are scrubbed of secrets here, and cleaned and capped by the spool.
+// wait's card over SSH. The tick hands over the list alone: everything the
+// file needs beside it (questions, asks.json, magnum's registry) is read
+// where the file is written, off the tick, so a disk that hangs on any of it
+// holds no tick. Its texts are a ticket's, a PR's and the agents', so they
+// are cleaned and scrubbed of secrets here (ScrubNeed), and capped by the
+// spool; a blocker's are fixed words, since its own hold a command's
+// diagnostics.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"strconv"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/factory/registry"
-	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/scrub"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
-// spoolNeedsFile has the spool's needs-factory.json hold items, what waits
-// on you of tasks. The write runs off the tick (alertspool.PutNeeds), and
-// none does while nothing changed.
-func (e *Engine) spoolNeedsFile(ctx context.Context, tasks []registry.Task, items []NeedItem) {
-	if !e.d.Alerts.On() || e.needsSpooled == nil || *e.needsSpooled != len(items) {
-		return // the count's record is not in place: it is tried again on the next tick
-	}
-	n := alertspool.Needs{At: e.now(), Count: len(items)}
-	byID := tasksByID(tasks)
-	first := items[:min(len(items), alertspool.MaxNeeds)]
-	titles := e.needTitles(ctx, first)
-	for _, it := range first {
-		n.Items = append(n.Items, e.spoolNeed(ctx, byID, titles, it))
-	}
-	e.d.Alerts.PutNeeds(e.log, n, e.needsSpooledAt)
+const (
+	needsBuild = 10 * time.Second // the reads for one state of the file
+	needsFlush = 5 * time.Second  // a stop's wait for its last state
+)
+
+// needBlockerWords are a blocker's words in the file, by its hold's kind.
+var needBlockerWords = map[string]string{
+	HoldInfra:  "the infrastructure is down: the stages that need it wait",
+	HoldHerdr:  "the pane server is down: every stage waits",
+	HoldDisk:   "the disk is full: new tasks wait",
+	HoldMemory: "the memory is full: new tasks wait",
+	HoldPanes:  "the factory's panes wait to move: new work waits",
+	HoldReboot: "the drain for a reboot still holds: new work waits",
 }
 
-// needTitles are the titles of the PRs items name, as magnum's registry
-// keeps them; one it does not answer for has none.
-func (e *Engine) needTitles(ctx context.Context, items []NeedItem) map[PRRef]string {
+// spoolWaits has the alert spool hold items, what waits on you of tasks: the
+// count's record when it changed (spoolNeeds), and the file.
+func (e *Engine) spoolWaits(ctx context.Context, tasks []registry.Task, items []NeedItem) {
+	if !e.d.Alerts.On() {
+		return
+	}
+	items = needyou.Merge(items, nil)
+	e.spoolNeeds(len(items)) // alerts_spool.go
+	if e.needsSpooled == nil || *e.needsSpooled != len(items) {
+		return // the count's record is not in place: it is tried again on the next tick
+	}
+	at, tasks := e.now(), slices.Clone(tasks)
+	e.d.Alerts.PutNeeds(e.log, e.needsSpooledAt, func() alertspool.Needs {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), needsBuild) // a stop's last state is read too
+		defer cancel()
+		n := alertspool.Needs{At: at, Count: len(items)}
+		byID := tasksByID(tasks)
+		first := items[:min(len(items), alertspool.MaxNeeds)]
+		prs := e.needPRs(ctx, first)
+		for _, it := range first {
+			n.Items = append(n.Items, e.spoolNeed(ctx, byID, prs, it))
+		}
+		return n
+	})
+}
+
+// needPRs are the PRs of items, as magnum's registry and the factory's fix
+// loops have them; none when they are not read.
+func (e *Engine) needPRs(ctx context.Context, items []NeedItem) map[string]PRState {
 	var refs []PRRef
 	for _, it := range items {
-		if it.Task == 0 && it.PRKey() != "" {
+		if it.PRKey() != "" {
 			refs = append(refs, PRRef{Repo: it.Repo, Number: it.PR})
 		}
 	}
@@ -54,45 +86,63 @@ func (e *Engine) needTitles(ctx context.Context, items []NeedItem) map[PRRef]str
 	if err != nil {
 		return nil // the page names the PR by its key
 	}
-	out := make(map[PRRef]string, len(states))
+	out := make(map[string]PRState, len(states))
 	for ref, st := range states {
-		out[ref] = st.Title
+		out[needyou.PRKey(ref.Repo, ref.Number)] = st
 	}
 	return out
 }
 
 // spoolNeed is it as needs-factory.json has it.
-func (e *Engine) spoolNeed(ctx context.Context, byID map[int64]registry.Task, titles map[PRRef]string, it NeedItem) alertspool.Need {
+func (e *Engine) spoolNeed(ctx context.Context, byID map[int64]registry.Task, prs map[string]PRState, it NeedItem) alertspool.Need {
 	name, _ := it.Parts()
 	n := alertspool.Need{KeyID: it.Key, Kind: it.Kind, Wait: it.Wait, Key: name, Title: it.Topic, Task: it.Task, Repo: it.Repo, PR: it.PR,
 		Since: it.Since, Command: alertspool.OpenCommand(alertspool.ScreenFactory, it.Key)}
+	pr := it.PRKey()
 	t, known := byID[it.Task]
 	switch {
 	case known:
 		n.Key, n.Title, n.URL = TaskKey(t), needyou.Title(t.Title, t.JiraKey), (&screen{cfg: e.cfg}).issueURL(t)
 		e.taskQuestion(ctx, t, &n)
-	case it.PRKey() != "":
-		n.Key, n.Title = it.PRKey(), needyou.Title(titles[PRRef{Repo: it.Repo, Number: it.PR}])
-		if it.Key == it.PRKey() { // not its staging QA's wait
-			e.callQuestion(ctx, &n)
-		}
-	case it.Kind == NeedFactory:
-		n.Key = "factory"
-		_, n.Title, _ = strings.Cut(it.Words, waitsYou+": ") // a blocker's words are all it has to say
+	case pr != "":
+		n.Key, n.Title = pr, needyou.Title(prs[pr].Title)
+	case it.Kind == NeedFactory: // its words hold a command's output, a path or a host
+		n.Key, n.Wait, n.Title = "factory", "", needBlockerTitle(strings.TrimPrefix(it.Key, NeedFactory+":"))
 	}
-	if n.URL == "" && it.PRKey() != "" {
+	if n.Questions == 0 && pr != "" && slices.ContainsFunc(append([]string{it.Key}, it.Keys...), func(k string) bool { return strings.EqualFold(k, pr) }) {
+		CallNeed(fixerWait(prs[pr], prWait{}).calls, &n) // its fix lane's wait, alone or beside the task's
+	}
+	if n.URL == "" && pr != "" {
 		n.URL = fmt.Sprintf("https://github.com/%s/pull/%d", it.Repo, it.PR)
 	}
-	n.Title, n.Question = scrub.Text(n.Title), scrub.Text(n.Question)
-	for i, o := range n.Options {
-		n.Options[i] = scrub.Text(o)
-	}
+	ScrubNeed(&n)
 	return n
+}
+
+// needBlockerTitle is the fixed sentence of the blocker of hold key.
+func needBlockerTitle(key string) string {
+	hold, _, _ := strings.Cut(key, " (") // a second one of the same scrubbed key (blockerKeys)
+	if strings.HasPrefix(hold, HoldInfra+"@") {
+		return "a service of the machine is down: the work that needs it waits"
+	}
+	hold, _, _ = strings.Cut(hold, ":") // a repository's (repoHoldKey)
+	return cmp.Or(needBlockerWords[hold], "a hold of the factory needs you")
+}
+
+// ScrubNeed scrubs n's texts of secrets, cleaned first: a character that
+// shows nothing would split a secret the scrub looks for.
+func ScrubNeed(n *alertspool.Need) {
+	clean := func(s string) string { return scrub.Text(alertspool.Clean(s)) }
+	n.Title, n.Wait, n.Question = clean(n.Title), clean(n.Wait), clean(n.Question)
+	for i, o := range n.Options {
+		n.Options[i] = clean(o)
+	}
 }
 
 // taskQuestion gives n the first question of task t that waits for your
 // answer, when the task waits on its questions: not one asked of someone
-// else in Jira.
+// else in Jira. Who is asked is unknown while asks.json does not read: n
+// then has no question, never one that is another's to answer.
 func (e *Engine) taskQuestion(ctx context.Context, t registry.Task, n *alertspool.Need) {
 	if !waitsOnQuestions(t) || !waitsOnYou(t) {
 		return
@@ -101,12 +151,12 @@ func (e *Engine) taskQuestion(ctx context.Context, t registry.Task, n *alertspoo
 	if err != nil {
 		return // the page names the task without it
 	}
-	open = e.holding(t, open)
 	asks, err := e.readAsks(t.ID)
 	if err != nil {
-		asks = nil
+		return
 	}
-	for _, q := range open {
+	recs, _ := readProvisional(e.d.Layout.FactoryTaskDir(t.ID)) // unread: every open question holds the task (holding)
+	for _, q := range holdingQuestions(e.cfg, t, open, recs) {
 		if _, asked := asks[QuestionKey(q.Text)]; asked {
 			continue
 		}
@@ -123,48 +173,32 @@ func (e *Engine) taskQuestion(ctx context.Context, t registry.Task, n *alertspoo
 	}
 }
 
-// callQuestion gives n, a PR the fix lane holds for you, the first of the
-// calls its fixers left you, as its call card asks it: the question of the
-// fixer's details, else the fixer's own words.
-func (e *Engine) callQuestion(ctx context.Context, n *alertspool.Need) {
-	w, err := e.reg.PRWorkOf(ctx, n.Repo, n.PR)
-	if err != nil || w.Phase != registry.PRWorkHeld {
+// CallNeed gives n the first call of card, a PR's call card (nil: none), as
+// the card asks it: the question of the fixer's details, else the fixer's
+// own words, its options, and the revision an answer binds to.
+func CallNeed(card *tui.QuestionCard, n *alertspool.Need) {
+	if card == nil || len(card.Questions) == 0 {
 		return
 	}
-	l, ok, err := e.readLoop(w)
-	if err != nil || !ok || l.Attention == nil || !l.Attention.Lifted.IsZero() {
-		return
+	q := card.Questions[0]
+	n.Questions, n.QuestionID, n.QuestionRevision = len(card.Questions), q.Thread, card.Revision
+	n.Question = q.Text
+	if q.Context != "" {
+		words := q.Context
+		if card.Calls != nil {
+			words = strings.TrimPrefix(words, card.Calls.Fixer+": ")
+		}
+		n.Question += ": " + words
 	}
-	answered := l.state().AnsweredSet()
-	for _, entry := range fixwork.LoopEntries(l.Carried, l.NeedsYou, l.Report, l.Details) {
-		c, _ := fixwork.ReadNeedsYouEntry(entry.Entry)
-		if answered[c.ID] {
-			continue
+	if q.Detail != nil {
+		n.Question = q.Detail.Question
+		if q.Item == "" && q.Detail.Pick > 0 {
+			n.Recommended = new(q.Detail.Pick - 1)
 		}
-		if n.Questions++; n.Questions > 1 {
-			continue
-		}
-		callNeed(entry, c, n)
 	}
-}
-
-// callNeed gives n the call of entry, whose comment is c's.
-func callNeed(entry fixwork.LoopEntry, c fixwork.NeedsYouEntry, n *alertspool.Need) {
-	words, options, authors := callWords(entry.Entry)
-	n.QuestionID, _ = strconv.ParseInt(c.ID, 10, 64) // 0, no id, for a call without a comment
-	if d := callDetail(entry.Details, c.ID, words, options, authors); d != nil {
-		n.Question = d.Question
-		for _, o := range d.Options {
-			n.Options = append(n.Options, o.Title)
+	for _, o := range q.Options {
+		if !o.Own {
+			n.Options = append(n.Options, o.Label)
 		}
-		if d.Pick > 0 {
-			n.Recommended = new(d.Pick - 1)
-		}
-		return
-	}
-	item := fixerItem(entry, "", nil)
-	n.Question, n.Options = item.Title, options
-	if item.Words != "" {
-		n.Question += ": " + item.Words
 	}
 }

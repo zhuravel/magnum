@@ -2,12 +2,17 @@ package cli
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/app"
 	"github.com/zhuravel/magnum/internal/engine"
+	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/tui"
 )
@@ -31,9 +36,67 @@ func TestTheReviewDaemonsNeedsNameThePRAndItsCommand(t *testing.T) {
 		it.URL != "https://github.com/talkable/talkable/pull/11970" || it.Command != "magnum tui --goto 'talkable/talkable#11970'" {
 		t.Fatalf("the item %+v", it)
 	}
-	pause := reviewNeed(c.Config, needyou.Item{Key: "factory:codex", Kind: needyou.KindFactory, Line: "codex paused", Daemon: needyou.DaemonReview}, nil)
-	if pause.Command != "magnum needs" || pause.URL != "" || pause.Key == "" {
-		t.Fatalf("a pause %+v", pause)
+}
+
+// A pause is fixed words by its cause: a setup failure's own line holds a
+// command's output, a path or an account. No screen opens on it, so its
+// command is `magnum needs`.
+func TestAPauseInTheReviewDaemonsNeedsIsFixedWords(t *testing.T) {
+	c := loaded(t, newInspFixture(t).Ctx)
+	now := time.Now()
+	for _, tc := range []struct {
+		it         needyou.Item
+		key, title string
+	}{
+		{needyou.Pause("claude", needyou.CauseLogin, now, now), "claude", needPauseWords[needyou.CauseLogin]},
+		{needyou.Pause("codex", needyou.CauseHooks, now, now), "codex", needPauseWords[needyou.CauseHooks]},
+		{needyou.PauseWatch("alice", now, now), "alice", needPauseWords[needyou.CauseLeak]},
+		{needyou.SharedSetup("example/shop", "a1b2", "3 slots", "/Users/alice/x: no ghp_secret", now, now), "example/shop", needPauseWords[needyou.CauseSetup]},
+		{needyou.PhonePause("refused", now, now), "phone", needPauseWords[needyou.CausePhone]},
+	} {
+		n := reviewNeed(c.Config, tc.it, nil, nil)
+		if n.KeyID != tc.it.Key || n.Kind != needyou.KindPause || n.Key != tc.key || n.Title != tc.title || n.Title == "" || n.Wait != "" ||
+			n.Command != "magnum needs" || n.URL != "" {
+			t.Errorf("%+v", n)
+		}
+	}
+}
+
+// Your own PR whose fixer left you a call asks it in the file: the call
+// card's question, options and thread, and the revision an answer binds to,
+// though home draws no screen here.
+func TestYourPRsCallIsInTheReviewDaemonsNeeds(t *testing.T) {
+	f, now := needsFixture(t)
+	pr := mergeIsYours(now)
+	pr.HasOpen, pr.Approved, pr.Gate = false, false, nil
+	pr.State, pr.Attention, pr.AttentionMsg, pr.FixReport = store.PRNeedsAttention, "fix", "fix: decide 1 finding", "/state/fx-fixer.md"
+	pr.Calls = []factory.FixerCall{{Thread: 4322458360, Title: "magnum's P2 at app/a.rb:1", Words: "keep the old API?", Options: []string{"keep", "drop"}},
+		{Thread: 4322458400, Title: "magnum's P2 at app/a.rb:9"}}
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{pr}})
+	c := loaded(t, f.Ctx)
+	st := openMagnumQuery(c.Layout)
+	defer st.Close()
+	read := func() alertspool.Need {
+		t.Helper()
+		n, err := reviewNeeds(context.Background(), c, st)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i := slices.IndexFunc(n.Items, func(it alertspool.Need) bool { return it.KeyID == "example/widget#12" })
+		if i < 0 {
+			t.Fatalf("no item of your PR in %+v", n.Items)
+		}
+		return n.Items[i]
+	}
+	it := read()
+	if it.Question != "magnum's P2 at app/a.rb:1: keep the old API?" || it.Questions != 2 || it.QuestionID != 4322458360 || it.QuestionRevision == 0 ||
+		!slices.Equal(it.Options, []string{"keep", "drop"}) {
+		t.Fatalf("%+v", it)
+	}
+	pr.Head = strings.Repeat("b2", 20)
+	withStatusMagnum(t, ownOnlyMagnum{own: []factory.PRState{pr}})
+	if again := read(); again.QuestionRevision == it.QuestionRevision {
+		t.Fatal("a new head keeps the revision")
 	}
 }
 

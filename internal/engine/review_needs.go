@@ -25,6 +25,9 @@ import (
 // reviewNeedsTimeout bounds one read of the count; tests shorten it.
 var reviewNeedsTimeout = 5 * time.Second
 
+// needsFlush bounds a stop's wait for the last state of needs-review.json.
+const needsFlush = 5 * time.Second
+
 // errNeedsSlow is a read of the count that did not answer within
 // reviewNeedsTimeout: one that ran out of time, one that answered past it,
 // and the next ticks' read while such a read still runs (no second one
@@ -78,7 +81,7 @@ func (e *Engine) spoolNeeds(ctx context.Context) {
 		}
 		e.needsSpooled, e.needsSpooledAt = new(n), needs.At
 	}
-	e.d.Alerts.PutNeeds(e.log, needs, e.needsSpooledAt) // off the tick, and nothing when nothing changed
+	e.d.Alerts.PutNeeds(e.log, e.needsSpooledAt, func() alertspool.Needs { return needs }) // off the tick, and nothing when nothing changed
 }
 
 // readNeeds is one read of the count, within reviewNeedsTimeout: a read

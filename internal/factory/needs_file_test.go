@@ -1,17 +1,22 @@
 package factory
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/factory/registry"
-	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
+	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/tui"
 )
 
 type spooledNeed struct {
@@ -100,31 +105,151 @@ func TestTheSpoolSaysWhichTaskAsksWhat(t *testing.T) {
 	}
 }
 
-// A PR its fix lane holds for you names the first call its fixers left you.
-func TestTheSpoolNamesTheFirstCallOfAHeldPR(t *testing.T) {
+// heldCallRig is the fix-alert rig with a spool, whose shop PR its fix lane
+// holds for you, its calls (two) read from a magnum registry of its own.
+func heldCallRig(t *testing.T) (*fixAlertRig, *tui.QuestionCard) {
+	t.Helper()
+	l, st := magnumLayout(t)
+	reg := registrytest.OpenFile(t, l.FactoryDB(), registry.Options{})
+	pr, report := factoryCallsPR(t, l, st, reg, 7, nil, authorsEntry, declinedEntry)
+	writeCallReport(t, report, bothMagnums, authorsEntry, declinedEntry)
+	card := callsData(t, l).Cards[-pr.ID].Question
+	if card == nil || len(card.Questions) != 2 || card.Revision == 0 {
+		t.Fatalf("the card %+v", card)
+	}
 	r := newFixAlertRig(t)
 	r.deps.Alerts = alertspool.New(filepath.Join(t.TempDir(), "alerts"), alertspool.Factory)
-	r.e.d.Alerts = r.deps.Alerts
+	r.e.d.Alerts, r.e.d.Magnum = r.deps.Alerts, NewMagnum(l, selfConfig())
 	t.Cleanup(r.deps.Alerts.WaitNeeds)
 	r.fixes.setCI(func(c *FixCIPR) { c.PR.ReviewedSHA = new(headB) })
 	w := r.shop()
-	l := r.e.loopOf(w)
-	l.NeedsYou = []string{authorsEntry, declinedEntry}
-	l.Details = map[string]fixwork.CallDetail{authorsThread: authorsDetail(t)}
-	if err := r.e.writeLoop(w, l); err != nil {
+	lp := r.e.loopOf(w)
+	lp.NeedsYou = []string{authorsEntry, declinedEntry}
+	if err := r.e.writeLoop(w, lp); err != nil {
 		t.Fatal(err)
 	}
 	r.e.raiseAgain(r.ctx, w, shopCall)
+	return r, card
+}
+
+// A PR its fix lane holds for you names the first call its fixers left you,
+// as its call card does, and the card's revision, which binds an answer to
+// the PR's head and the calls' choices.
+func TestTheSpoolNamesTheFirstCallOfAHeldPR(t *testing.T) {
+	r, card := heldCallRig(t)
 	r.tick()
 	n := r.needsFile()
-	if len(n.Items) != 1 {
+	if n.Count != 1 || len(n.Items) != 1 {
 		t.Fatalf("the file %+v, want the PR", n)
 	}
-	d, it := authorsDetail(t), n.Items[0]
-	if it.Key != "example/shop#7" || it.Question == "" || it.Questions != 2 || it.QuestionID != 4322458360 || it.QuestionRevision != 0 ||
-		len(it.Options) != len(d.Options) || it.Options[0] != d.Options[0].Title ||
+	it, q := n.Items[0], card.Questions[0]
+	if it.Key != "example/shop#7" || it.Question != q.Text+": "+authorsWords || it.Questions != 2 || it.QuestionID != q.Thread ||
+		it.QuestionRevision != card.Revision || len(it.Options) != len(sketchOptions)-2 || it.Options[0] != sketchOptions[0].Label ||
 		it.URL != shopURL || it.Command != "magnum factory --goto 'example/shop#7'" {
 		t.Fatalf("the item %+v", it)
+	}
+}
+
+// A task and its PR's fix call are one wait, under the task's key, as
+// `magnum needs --json` prints them, and the count's record says one.
+func TestATaskAndItsPRsCallAreOneItemOfTheSpool(t *testing.T) {
+	r, card := heldCallRig(t)
+	task := registry.Task{ID: 13, JiraKey: "PR-12374", Title: "Fix the totals", Repo: shopPR.Repo, PRNumber: shopPR.Number}
+	items := []NeedItem{{Key: "example/shop#7", Kind: NeedPR, Line: "example/shop#7 your call", Wait: "your call", Repo: shopPR.Repo, PR: shopPR.Number},
+		{Key: "13", Kind: NeedTask, Line: "PR-12374 questions", Wait: "questions", Task: 13, Repo: shopPR.Repo, PR: shopPR.Number}}
+	r.e.spoolWaits(r.ctx, []registry.Task{task}, items)
+	n := r.needsFile()
+	if want := needyou.Merge(items, nil); len(want) != 1 || n.Count != 1 || len(n.Items) != 1 || n.Items[0].KeyID != want[0].Key || n.Items[0].KeyID != "13" {
+		t.Fatalf("%+v", n)
+	}
+	if it := n.Items[0]; it.Key != "PR-12374" || it.QuestionRevision != card.Revision || it.Command != "magnum factory --goto 13" {
+		t.Fatalf("the item %+v", it)
+	}
+	if recs := spooled(t, r.deps.Alerts.Dir); *recs[len(recs)-1].Count != 1 {
+		t.Fatalf("records %+v", recs)
+	}
+}
+
+// Who must answer is unknown while asks.json does not read: the task is
+// listed without a question.
+func TestAnUnreadAsksFileLeavesTheQuestionOut(t *testing.T) {
+	h := newHarness(t, withSpool(filepath.Join(t.TempDir(), "alerts")))
+	task := h.gateTask("PR-12374", "feature", whoQuestion, whenQuestion)
+	h.tick()
+	h.tick()
+	if n := h.needsFile(); len(n.Items) != 1 || n.Items[0].Question == "" {
+		t.Fatalf("before: %+v", n)
+	}
+	dir := h.layout.FactoryTaskDir(task.ID)
+	if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, asksFile), []byte("{"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	h.tick()
+	if n := h.needsFile(); len(n.Items) != 1 || n.Items[0].Key != "PR-12374" || n.Items[0].Question != "" || n.Items[0].Questions != 0 {
+		t.Fatalf("%+v", n)
+	}
+}
+
+// A blocker is fixed words: its own hold a command's output, a path, a host
+// or an account. One whose key a shell line does not carry safely opens the
+// factory screen alone, on purpose.
+func TestABlockerOfTheSpoolIsFixedWords(t *testing.T) {
+	h := newHarness(t, withSpool(filepath.Join(t.TempDir(), "alerts")))
+	mysql := HoldInfra + "@mysql on db.example.com:3306"
+	h.e.blockers[HoldDisk] = "disk: 2% free on /Users/alice/shop"
+	h.e.blockers[mysql] = "mysql down on db.example.com"
+	h.e.blockers[repoHoldKey("example/shop")] = "infra: /Volumes/Work/x: bundle install failed"
+	h.e.spoolWaits(h.ctx, nil, h.e.blockerNeeds())
+	n := h.needsFile()
+	if n.Count != 3 || len(n.Items) != 3 {
+		t.Fatalf("%+v", n)
+	}
+	for _, it := range n.Items {
+		hold := strings.TrimPrefix(it.KeyID, "factory:")
+		want, command := needBlockerWords[HoldInfra], "magnum factory --goto factory:infra:example/shop"
+		switch {
+		case hold == HoldDisk:
+			want, command = needBlockerWords[HoldDisk], "magnum factory --goto factory:disk"
+		case strings.Contains(hold, "@"):
+			want, command = "a service of the machine is down: the work that needs it waits", "magnum factory"
+		}
+		if it.Key != "factory" || it.Title != want || it.Wait != "" || it.Command != command {
+			t.Errorf("%+v, want %q, %q", it, want, command)
+		}
+	}
+}
+
+// A character that shows nothing never carries a secret past the scrub.
+func TestAnInvisibleCharacterHidesNoSecret(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	n := alertspool.Need{Title: "use " + token[:9] + "\u200b" + token[9:], Options: []string{token[:20] + "\u2066" + token[20:]}}
+	ScrubNeed(&n)
+	if strings.Contains(n.Title+n.Options[0], "a1B2") {
+		t.Fatalf("%+v", n)
+	}
+}
+
+// A stop writes the last state of the file, which may still wait for the
+// disk.
+func TestAStopWritesTheLastStateOfTheSpoolsNeeds(t *testing.T) {
+	h := newHarness(t, withSpool(filepath.Join(t.TempDir(), "alerts")))
+	release, started := make(chan struct{}), make(chan string, 9)
+	h.deps.Alerts.ReplaceNeeds = func(data []byte) error { started <- string(data); <-release; return nil }
+	ctx, cancel := context.WithCancel(h.ctx)
+	done := make(chan error, 1)
+	go func() { done <- h.e.Run(ctx) }()
+	<-started
+	cancel()
+	h.e.d.Alerts.PutNeeds(h.e.log, h.e.now(), func() alertspool.Needs { return alertspool.Needs{At: h.e.now(), Count: 7} })
+	close(release)
+	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if len(started) == 0 {
+		t.Fatal("the stop did not wait for the last write")
+	}
+	if last := <-started; !strings.Contains(last, `"count":7`) {
+		t.Fatalf("the last write %s", last)
 	}
 }
 
