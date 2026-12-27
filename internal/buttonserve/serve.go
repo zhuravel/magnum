@@ -168,6 +168,9 @@ func (s *Server) look(ctx context.Context) {
 	s.looking.Lock()
 	defer s.looking.Unlock()
 	err := s.lookNow(ctx)
+	for i := 0; errors.Is(err, errMoved) && i < 3; i++ {
+		err = s.lookNow(ctx) // with the wait as it is now
+	}
 	if ctx.Err() != nil {
 		return
 	}
@@ -260,7 +263,7 @@ func (s *Server) show(ctx context.Context, x seen, ask waitact.Ask, old wait, st
 		rows[i] = offer{id: id, key: w.key, revision: w.revision, task: w.task, asked: w.asked, idx: w.idx, textHash: ask.TextHash, group: c.Group,
 			option: c.Option, reminder: c.Reminder, expires: now.Add(offerLife)}
 	}
-	if err := s.j.show(ctx, w, rows, now.Add(-offerLife)); err != nil {
+	if err := s.j.show(ctx, old, w, rows, now.Add(-offerLife)); err != nil {
 		return 0, 0, nil, err
 	}
 	s.shown[x.key] = shownOffers{w.revision, offers}

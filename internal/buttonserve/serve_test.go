@@ -452,6 +452,28 @@ func TestAReminderIsWrittenDownWithItsClicksOutcome(t *testing.T) {
 	r.wants("after a restart", r.ends("receipt-1"), buttonwire.StateDone, "Quiet until ")
 }
 
+func TestALookThatReadTheWaitBeforeAReminderDoesNotWipeIt(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	w := r.post(r.waits(id))
+	read := func() wait {
+		t.Helper()
+		all, err := r.journal.waits(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all[w.Key]
+	}
+	old := read()
+	r.wants("the reminder", r.take(takeOf(offerOf(t, w, "Remind me in 1 hour"), "e1", "")), buttonwire.StateDone)
+	next := old
+	next.revision++
+	if err := r.journal.show(t.Context(), old, next, nil, time.Time{}); !errors.Is(err, errMoved) || read().remind.IsZero() {
+		t.Errorf("show: %v, and the wait is %+v; want it refused and the reminder kept", err, read())
+	}
+}
+
 func TestAReminderStandsWhenItsQuestionChangesItsLook(t *testing.T) {
 	r := newRig(t)
 	id := r.asks("PR-1", ordinary("When?", "Now"))

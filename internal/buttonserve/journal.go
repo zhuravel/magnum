@@ -291,10 +291,21 @@ type offer struct {
 	id         string // set while it is minted, never stored
 }
 
-// show stores wait w as it stands now with the offers minted for it, and forgets the offers and messages that are
-// long over.
-func (j *Journal) show(ctx context.Context, w wait, offers []offer, forget time.Time) error {
+// errMoved says that a click changed the wait after it was read.
+var errMoved = errors.New("the wait changed meanwhile")
+
+// show stores wait w, which was old when it was read, with the offers minted for it, and forgets the offers and
+// messages that are long over. It stores nothing when the wait is not old any more (errMoved): a reminder that a
+// click set meanwhile must stand.
+func (j *Journal) show(ctx context.Context, old, w wait, offers []offer, forget time.Time) error {
 	return j.tx(ctx, func(tx *sql.Tx) error {
+		now, err := scanWait(tx.QueryRowContext(ctx, "SELECT "+waitColumns+" FROM waits WHERE key = ?", w.key))
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if now.revision != old.revision || !now.remind.Equal(old.remind) || !now.ended.Equal(old.ended) {
+			return errMoved
+		}
 		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO waits ("+waitColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
 			w.key, w.task, w.revision, w.asked, w.idx, w.sign, stamp(w.minted), stamp(w.remind), w.reminded, stamp(w.ended), w.words); err != nil {
 			return err
@@ -309,7 +320,7 @@ func (j *Journal) show(ctx context.Context, w wait, offers []offer, forget time.
 		if _, err := tx.ExecContext(ctx, "DELETE FROM offers WHERE expires_at < ?", stamp(forget)); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM posted WHERE NOT EXISTS
+		_, err = tx.ExecContext(ctx, `DELETE FROM posted WHERE NOT EXISTS
 			(SELECT 1 FROM offers WHERE offers.key = posted.key AND offers.revision = posted.revision)`)
 		return err
 	})

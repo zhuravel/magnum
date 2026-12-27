@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -56,6 +57,8 @@ type rig struct {
 	needs   []needyou.Item
 	ticking sync.Mutex
 	peer    error
+	log     io.Writer                  // serve's log
+	first   time.Duration              // Timing.First of the next run
 	cards   map[string]buttonwire.Card // what Slack shows, as magnum-slack names it
 	dbGone  string                     // after the registry's path: it is not there
 }
@@ -68,7 +71,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	r := &rig{t: t, cfg: config.Defaults(), layout: paths.Layout{Home: t.TempDir()}, socket: filepath.Join(dir, "buttons.sock"), up: true, cards: map[string]buttonwire.Card{}}
+	r := &rig{t: t, cfg: config.Defaults(), layout: paths.Layout{Home: t.TempDir()}, socket: filepath.Join(dir, "buttons.sock"), up: true, first: 5 * time.Second, log: io.Discard, cards: map[string]buttonwire.Card{}}
 	r.cfg.Buttons = config.Buttons{Enabled: true, SlackTeam: team, SlackUser: user}
 	r.cfg.Board.Trackers = []string{"https://example.atlassian.net/browse/PR-{num}"}
 	r.reg = registrytest.OpenFile(t, r.layout.FactoryDB(), registry.Options{})
@@ -124,9 +127,9 @@ func (r *rig) kick() error {
 // serve starts a server over the journal, as a new process would.
 func (r *rig) serve() {
 	r.t.Helper()
-	timing := Timing{Look: 20 * time.Millisecond, First: 5 * time.Second, PollMin: 5 * time.Millisecond, PollMax: 20 * time.Millisecond, Idle: 10 * time.Second}
+	timing := Timing{Look: 20 * time.Millisecond, First: r.first, PollMin: 5 * time.Millisecond, PollMax: 20 * time.Millisecond, Idle: 10 * time.Second}
 	s, err := New(Options{Config: r.cfg, Journal: r.journal, FactoryDB: r.layout.FactoryDB() + r.dbGone, Kick: r.kick, Alive: r.alive, Commit: "abc", Now: r.now,
-		Timing: timing, Log: slog.New(slog.DiscardHandler),
+		Timing: timing, Log: slog.New(slog.NewTextHandler(r.log, nil)),
 		Needs: func(context.Context) []needyou.Item { r.mu.Lock(); defer r.mu.Unlock(); return r.needs },
 		Peer:  func(*net.UnixConn) error { r.mu.Lock(); defer r.mu.Unlock(); return r.peer }})
 	if err != nil {
