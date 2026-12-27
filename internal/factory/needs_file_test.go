@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factory/registry/registrytest"
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/services"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -214,6 +216,27 @@ func TestAProvisionalQuestionKeepsItsDetails(t *testing.T) {
 	var n alertspool.Need
 	if h.e.taskQuestion(h.ctx, coding, &n); n.Question != whenQuestion.Text || n.QuestionID != qs[0].ID || n.QuestionRevision != qs[0].Revision || n.Questions != 1 {
 		t.Fatalf("%+v", n)
+	}
+}
+
+// The key of a service that is down has its place in the config, so the
+// recovery of another of its kind does not move it.
+func TestAServicesKeyKeepsItsPlaceWhenAnotherOfItsKindRecovers(t *testing.T) {
+	r := newNeedsRig(t, func(cfg *config.Config) {
+		cfg.Factory.Repos = []config.FactoryRepo{{Repo: "example/shop", Services: []string{"mysql", "postgres"}},
+			{Repo: "example/web", Services: []string{"postgres"}, Env: map[string]string{"PGHOST": "127.0.0.1", "PGPORT": "5433"}}}
+	})
+	second := serviceHoldKey(services.Service{Kind: services.KindPostgres, Network: "tcp", Addr: "127.0.0.1:5433"})
+	r.e.blockers = map[string]string{pgKey: "down", second: "down", mysqlKey: "down"}
+	want := map[string]string{pgKey: "factory:infra@postgres (1)", second: "factory:infra@postgres (2)", mysqlKey: "factory:infra@mysql"}
+	for _, up := range []string{"", pgKey} {
+		delete(r.e.blockers, up)
+		got := r.e.blockerKeys()
+		for k := range r.e.blockers {
+			if got[k] != want[k] {
+				t.Fatalf("%q with %q up, want %q", got, up, want)
+			}
+		}
 	}
 }
 

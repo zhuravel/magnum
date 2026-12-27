@@ -7056,7 +7056,8 @@ file is one line):
   escaped**. magnum puts each on one line, drops control, bidirectional and zero-width characters, then takes
   secrets and the machine's own paths out and cuts it (title 120 characters, question 300, an option 60, at most 6 options; the file 16
   KiB). A blocker of the factory and a pause have fixed words, never a command's output,
-  and the key of a service that is down names its kind alone (`factory:infra@mysql`). A reader escapes it for where it shows it (for Slack `&`, `<` and `>`), and never runs or links it.
+  and the key of a service that is down names its kind alone (`factory:infra@mysql`), with its place
+  in the config when there are several of the kind (`factory:infra@postgres (2)`). A reader escapes it for where it shows it (for Slack `&`, `<` and `>`), and never runs or links it.
 - A file whose `count` is not the newest count record's, or whose `written_at` is before that record, is
   stale: a reader then has the count alone. One stale file is not seen this way: a file that a crash or a failed
   write left behind while the items changed and their count did not. So a reader that answers a question must check
@@ -7066,7 +7067,7 @@ file is one line):
 
 Each daemon also replaces `heartbeat-review.json` or `heartbeat-factory.json` at the end of each tick
 (`{"v":1,"at":"…","daemon":"review","tick":42}`), so the watcher can page a loop that stopped ticking while
-its unit runs. Records older than 7 days, and past the newest 1000 of both daemons, go at each write. The
+its unit runs. Records older than 7 days, and past the newest 1000 of both daemons, go at each write, but the newest `factory_needs_you` and `review_needs_you` stay. The
 golden files of `internal/alertspool/testdata/v1` are the contract the watcher's tests copy; a new field is
 additive within v1, a breaking change bumps `v`.
 

@@ -30237,7 +30237,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     before the scrub, since one inside a token hides it from the scrub, and the cap comes last. An absolute path is
     hidden (it names an account or a disk), and a blocker and a pause have fixed words, since theirs hold a command's
     output. The key of a service that is down names its kind alone (`factory:infra@mysql`), in `magnum needs --json` too:
-    its address can be a socket's path. A key with a path in it leaves its item out.
+    its address can be a socket's path. Several of one kind have their place in the config (`factory:infra@postgres (2)`),
+    so the recovery of one does not move the key of another. A key with a path in it leaves its item out.
   - **Only what takes an answer is a question.** A call card's items that are no call count for nothing and never give the
     question. A question that coding went on the recommended answer of keeps its details while it is open, when the task
     waits on nothing else of yours.
@@ -30260,7 +30261,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     So the daemon writes it again after each count record, also when the items are the same. It is not synced to the disk:
     after a crash it is stale at worst. **Limit:** when a crash or a failed write leaves an old file behind and the count
     did not change, nothing in the file shows it. A page then names an old item. A reader that acts on an answer checks
-    `question_id` and `question_revision` with the daemon.
+    `question_id` and `question_revision` with the daemon. **Limit:** while the review daemon is stopped, the home screen
+    does not list a published task's call under the task, so `magnum needs --json` has the PR's key where the file has the
+    task's.
+  - **Pruning keeps each daemon's newest count record,** whatever its age and the number of records after it: it says what
+    waits now, and a watcher that no longer finds it takes the waits for ended.
   Rejected: text in the records (their guarantee), one file for both daemons (two writers), a file per item (a reader could
   see half a change).
   Tests: `internal/alertspool/needs_test.go`, `internal/needyou/kinds_test.go`, `internal/factory/needs_file_test.go`, `internal/cli/needs_file_test.go`,

@@ -367,8 +367,9 @@ func parseName(name string) (int64, bool) {
 }
 
 // prune removes the records of both daemons older than KeepFor at at and
-// those past the newest KeepMax. A file the other daemon removed first is
-// no error.
+// those past the newest KeepMax, but never the newest count of what waits
+// on you of each daemon: it says what waits now, however old it is. A file
+// the other daemon removed first is no error.
 func prune(root *os.Root, at time.Time) error {
 	d, err := root.Open(".")
 	if err != nil {
@@ -392,8 +393,13 @@ func prune(root *os.Root, at time.Time) error {
 	slices.SortFunc(recs, func(a, b rec) int { return cmp.Compare(b.n, a.n) }) // newest first
 	oldest := at.Add(-KeepFor).UnixNano()
 	var errs []error
+	counts := []string{"-" + string(Factory) + "-" + string(FactoryNeedsYou) + ".json", "-" + string(Review) + "-" + string(ReviewNeedsYou) + ".json"}
 	for i, r := range recs {
-		if i < KeepMax && r.n >= oldest {
+		count := slices.IndexFunc(counts, func(end string) bool { return strings.HasSuffix(r.name, end) })
+		if count >= 0 { // the first is the newest
+			counts = slices.Delete(counts, count, count+1)
+		}
+		if count >= 0 || i < KeepMax && r.n >= oldest {
 			continue
 		}
 		if err := root.Remove(r.name); err != nil && !errors.Is(err, fs.ErrNotExist) {
