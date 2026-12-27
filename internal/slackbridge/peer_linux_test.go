@@ -43,11 +43,11 @@ func TestTheSystemPeerCheckReadsTheKernelsWordForThePeer(t *testing.T) {
 	if err := p.Check(c); !errors.Is(err, ErrPeer) {
 		t.Errorf("a process outside the cgroup: %v", err)
 	}
-	fallback := &systemPeer{uid: uid, in: own.in, pidfd: func(int, int) (int, error) { return 0, unix.ENOPROTOOPT }}
-	if err := fallback.Check(c); err != nil {
+	old := &systemPeer{uid: uid, in: own.in, pidfd: func(int) (int, error) { return 0, unix.ENOPROTOOPT }}
+	if err := old.Check(c); !errors.Is(err, ErrPeer) {
 		t.Errorf("a kernel without SO_PEERPIDFD: %v", err)
 	}
-	wrong := &systemPeer{uid: uid, in: own.in, pidfd: func(int, int) (int, error) { return unix.PidfdOpen(1, 0) }}
+	wrong := &systemPeer{uid: uid, in: own.in, pidfd: func(int) (int, error) { return unix.PidfdOpen(1, 0) }}
 	if err := wrong.Check(c); !errors.Is(err, ErrPeer) {
 		t.Errorf("a pid that is not the pidfd's: %v", err)
 	}

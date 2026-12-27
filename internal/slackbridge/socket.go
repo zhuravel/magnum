@@ -17,10 +17,9 @@ import (
 const (
 	maxFrame     = 4 << 20
 	helloTimeout = 15 * time.Second
-	ackTimeout   = 5 * time.Second
 	// steady is how long a connection must have lived for its successor to be opened without a wait.
 	steady = time.Minute
-	// maxClicks bounds the interactions in work at once; the next one waits, unread.
+	// maxClicks bounds the interactions in work before their acknowledgement; the next one waits, unread.
 	maxClicks = 16
 )
 
@@ -64,6 +63,11 @@ func (b *Bridge) socketLoop(ctx context.Context) {
 	var links sync.WaitGroup
 	read, stop := context.WithCancel(context.WithoutCancel(ctx))
 	defer stop()
+	b.mu.Lock()
+	for _, t := range b.st.Takes {
+		b.takes.Go(func() { b.drive(read, t) })
+	}
+	b.mu.Unlock()
 	for fails := 0; ctx.Err() == nil; {
 		l, err := b.connect(ctx)
 		if err != nil {
@@ -97,6 +101,7 @@ func (b *Bridge) socketLoop(ctx context.Context) {
 	b.mu.Unlock()
 	b.handlers.Wait()
 	stop()
+	b.takes.Wait() // each one is written down, for the next run
 	links.Wait()
 }
 
@@ -141,9 +146,8 @@ func (b *Bridge) verify(ctx context.Context) error {
 		return errTeam
 	}
 	b.mu.Lock()
-	b.verified = true
+	b.verified, b.bot = true, ans.UserID
 	b.mu.Unlock()
-	wake(b.wakeSlack)
 	return nil
 }
 
@@ -182,9 +186,13 @@ func (b *Bridge) connect(ctx context.Context) (*link, error) {
 	}
 	b.mu.Lock()
 	b.links++
-	b.linkRefused, b.slackOK = false, time.Now()
+	b.linkRefused, b.slackOK, b.app = false, time.Now(), hello.Info.AppID
+	if b.st.move(home{b.o.Config.Team, b.o.Config.Channel, b.bot, b.app}) {
+		b.saveLocked()
+	}
 	b.mu.Unlock()
 	wake(b.wakeHealth)
+	wake(b.wakeSlack) // the messages wait for the first connection, which says which app's they are
 	b.o.Log.Info("connected to Slack")
 	return &link{ws: ws, app: hello.Info.AppID, over: make(chan string, 1)}, nil
 }
@@ -242,8 +250,11 @@ func (b *Bridge) readLink(ctx context.Context, l *link) {
 		}
 		go func() {
 			defer b.handlers.Done()
-			defer func() { <-slots }()
-			b.handle(ctx, l, f, arrived)
+			after := b.handle(ctx, l, f, arrived)
+			<-slots
+			if after != nil {
+				after(context.WithoutCancel(ctx))
+			}
 		}()
 	}
 }
@@ -288,28 +299,28 @@ type ack struct {
 	Payload    any    `json:"payload,omitempty"`
 }
 
-// handle works on one envelope: it finds the answer, acknowledges, and then does what may take longer.
-func (b *Bridge) handle(ctx context.Context, l *link, f frame, arrived time.Time) {
-	ctx = context.WithoutCancel(ctx)
-	var (
-		payload any
-		after   func(context.Context)
-	)
+// handle works on one envelope up to its acknowledgement and gives what is left to do behind it.
+func (b *Bridge) handle(run context.Context, l *link, f frame, arrived time.Time) func(context.Context) {
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(run), arrived.Add(b.o.Timing.Ack))
+	defer cancel()
+	var re reaction
 	if f.Type == "interactive" {
 		limit, cancel := context.WithDeadline(ctx, arrived.Add(b.o.Timing.Click))
-		payload, after = b.interact(limit, l.app, f)
+		re = b.interact(limit, run, l.app, f)
 		cancel()
 	}
-	raw, err := json.Marshal(ack{f.EnvelopeID, payload})
+	if re.silent {
+		return re.after
+	}
+	raw, err := json.Marshal(ack{f.EnvelopeID, re.payload})
 	if err == nil {
-		c, cancel := context.WithTimeout(ctx, ackTimeout)
-		err = l.ws.Write(c, websocket.MessageText, raw)
-		cancel()
+		err = ctx.Err() // too late for Slack; a write with no time left would end the connection
+	}
+	if err == nil {
+		err = l.ws.Write(ctx, websocket.MessageText, raw)
 	}
 	if err != nil {
-		b.o.Log.Warn("an acknowledgement did not reach Slack, which may send the click again", "type", codeOf(f.Type))
+		b.o.Log.Warn("an acknowledgement did not reach Slack in time, which may send the click again", "type", codeOf(f.Type))
 	}
-	if after != nil {
-		after(ctx)
-	}
+	return re.after
 }

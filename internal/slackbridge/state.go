@@ -23,8 +23,8 @@ const (
 	// from an old screen still gets serve's answer.
 	keepClosed = 7 * 24 * time.Hour
 	maxClosed  = 200
-	// maxPosts bounds the messages of one wait whose post had no answer from Slack: each may have appeared.
-	maxPosts = 5
+	// maxTakes bounds the clicks that wait for serve or for their outcome.
+	maxTakes = 100
 )
 
 // phase is where a wait's message stands.
@@ -32,7 +32,7 @@ type phase string
 
 const (
 	phaseOpen    phase = "open"    // it takes clicks
-	phaseWorking phase = "working" // a click runs in serve
+	phaseWorking phase = "working" // an answer is on its way or runs in serve
 	phaseClosed  phase = "closed"  // answered or ended: no buttons
 )
 
@@ -44,14 +44,12 @@ type record struct {
 	Gen int `json:"gen"`
 	// Note is the outcome or a remark, in serve's words or magnum-slack's own.
 	Note string `json:"note,omitempty"`
-	// Chose and At say what was chosen and when. Won: serve took that choice, so no other click changes it.
+	// Chose and At say what was chosen and when. Won: magnum did what was chosen, so no other click changes it.
 	Chose string    `json:"chose,omitempty"`
 	At    time.Time `json:"at,omitzero"`
 	Won   bool      `json:"won,omitempty"`
-	// Receipt is the click's that runs.
-	Receipt string `json:"receipt,omitempty"`
-	// Reminded: a later reminder was chosen, so the next revision is a new message, which Slack announces.
-	Reminded bool      `json:"reminded,omitempty"`
+	// Quiet: a later reminder was chosen, so the reminders' buttons are gone.
+	Quiet    bool      `json:"quiet,omitempty"`
 	ClosedAt time.Time `json:"closed_at,omitzero"`
 	Messages []message `json:"messages,omitempty"`
 }
@@ -61,18 +59,30 @@ type record struct {
 type message struct {
 	ID       string    `json:"id"`
 	TS       string    `json:"ts,omitempty"`
-	Gen      int       `json:"gen"`      // the look it shows
-	Revision int64     `json:"revision"` // the revision it shows
-	Asked    int64     `json:"asked"`    // the question's revision in magnum that it shows
-	Buttons  bool      `json:"buttons"`  // it shows buttons
-	Told     bool      `json:"told"`     // serve knows that it shows that revision
+	Gen      int       `json:"gen"`             // the look it shows
+	Revision int64     `json:"revision"`        // the revision it shows
+	Asked    int64     `json:"asked"`           // the question's revision in magnum that it shows
+	Buttons  bool      `json:"buttons"`         // it shows buttons
+	Reminded int64     `json:"reminded"`        // the wait's last reminder when it was posted
+	Maybe    bool      `json:"maybe,omitempty"` // no TS, and a post of it may have worked
+	Told     bool      `json:"told"`            // serve knows that it shows that revision
 	Gone     bool      `json:"gone,omitempty"`
 	PostedAt time.Time `json:"posted_at,omitzero"`
 }
 
+// home is whose messages the state holds: another bot, app or channel cannot edit them or take their clicks.
+type home struct {
+	Team    string `json:"team"`
+	Channel string `json:"channel"`
+	Bot     string `json:"bot"`
+	App     string `json:"app"`
+}
+
 type state struct {
 	V       int       `json:"v"`
+	Home    home      `json:"home"`
 	Records []*record `json:"records"`
+	Takes   []*take   `json:"takes,omitempty"`
 }
 
 func loadState(dir string) (*state, error) {
@@ -89,8 +99,13 @@ func loadState(dir string) (*state, error) {
 	if err := json.Unmarshal(b, s); err != nil {
 		return nil, fmt.Errorf("%s is broken (%w); without it every wait would be posted again: move it away to start anew", stateFile, err)
 	}
-	if s.V != stateVersion || slices.Contains(s.Records, nil) {
+	if s.V != stateVersion || slices.Contains(s.Records, nil) || slices.Contains(s.Takes, nil) {
 		return nil, fmt.Errorf("%s is of another version", stateFile)
+	}
+	for _, r := range s.Records {
+		for i := range r.Messages {
+			r.Messages[i].Maybe = r.Messages[i].TS == "" // the process ended before Slack's answer
+		}
 	}
 	err = s.save(dir)
 	return s, err
@@ -102,6 +117,22 @@ func (s *state) save(dir string) error {
 		return err
 	}
 	return fsx.WriteFileAtomic(filepath.Join(dir, stateFile), b, 0o600)
+}
+
+// move brings the state to another home: what waits is posted there anew, and the messages of the old one are
+// forgotten. It says whether anything changed.
+func (s *state) move(h home) bool {
+	if s.Home == h {
+		return false
+	}
+	if s.Home != (home{}) {
+		s.Records = slices.DeleteFunc(s.Records, func(r *record) bool { return r.Phase == phaseClosed })
+		for _, r := range s.Records {
+			r.Messages = nil
+		}
+	}
+	s.Home = h
+	return true
 }
 
 // change gives the record its next look.
@@ -132,24 +163,43 @@ func (r *record) deleted() bool {
 // buttons: its message, as it must look now, has some.
 func (r *record) buttons() bool { return r.Phase == phaseOpen && len(r.Wait.Offers) > 0 }
 
-// wantsPost: it is open, nobody can see it, and it was not posted too often without an answer.
-func (r *record) wantsPost() bool {
-	return r.Phase == phaseOpen && r.posted() == nil && !r.deleted() && len(r.Messages) < maxPosts
-}
+// wantsPost: it is open, and no message of it is known to stand in the channel.
+func (r *record) wantsPost() bool { return r.Phase == phaseOpen && r.posted() == nil && !r.deleted() }
 
 func (r *record) wantsEdit() bool {
 	return slices.ContainsFunc(r.Messages, func(m message) bool { return m.TS != "" && !m.Gone && m.Gen != r.Gen })
 }
 
-// message returns the message with this id, which the record holds.
-func (r *record) message(id string) *message {
-	i := slices.IndexFunc(r.Messages, func(m message) bool { return m.ID == id })
-	return &r.Messages[i]
+// message returns the message with this id and ts, or nil.
+func (r *record) message(id, ts string) *message {
+	if i := slices.IndexFunc(r.Messages, func(m message) bool { return m.ID == id && m.TS == ts }); i >= 0 {
+		return &r.Messages[i]
+	}
+	return nil
 }
 
-// forget drops a message that Slack never took, unless a click proved it wrong.
-func (r *record) forget(id string) {
-	r.Messages = slices.DeleteFunc(r.Messages, func(m message) bool { return m.ID == id && m.TS == "" })
+// draft returns the message to post: one that had no answer from Slack goes again under its own id, so a click on
+// any copy of it is known.
+func (r *record) draft() *message {
+	i := slices.IndexFunc(r.Messages, func(m message) bool { return m.TS == "" })
+	if i < 0 {
+		i = len(r.Messages)
+		r.Messages = append(r.Messages, message{ID: newID()})
+	}
+	m := &r.Messages[i]
+	m.Gen, m.Revision, m.Asked, m.Buttons, m.Reminded = r.Gen, r.Wait.Revision, r.Wait.AskedRevision, r.buttons(), r.Wait.Reminded
+	return m
+}
+
+// unposted says that Slack surely did not take the last post of the message; one that may stand is kept.
+func (r *record) unposted(id string) {
+	r.Messages = slices.DeleteFunc(r.Messages, func(m message) bool { return m.ID == id && m.TS == "" && !m.Maybe })
+}
+
+// reminded: a reminder of w came due after the record's newest message was posted.
+func (r *record) reminded(w *buttonwire.Wait) bool {
+	n := len(r.Messages)
+	return n > 0 && w.Reminded > r.Messages[n-1].Reminded
 }
 
 // newest returns the last record of key, or nil.
@@ -162,23 +212,57 @@ func (s *state) newest(key string) *record {
 	return nil
 }
 
-// find returns the record and the message of a click: the message by its ts, or, when its ts was never
-// learned, by the id in the clicked block's id, which then gets its ts.
+// at returns the record that shows revision of key, or nil.
+func (s *state) at(key string, revision int64) *record {
+	for _, r := range slices.Backward(s.Records) {
+		if r.Wait.Key == key && r.Wait.Revision == revision {
+			return r
+		}
+	}
+	return nil
+}
+
+// find returns the record and the message of a click: the message by its ts, or, for a copy whose ts was never
+// learned, by the id in the clicked block's id. Such a copy is written down, to be edited as the others.
 func (s *state) find(ts, block string) (*record, *message) {
-	id, _, _ := strings.Cut(block, ".")
 	for _, r := range s.Records {
 		for i := range r.Messages {
-			m := &r.Messages[i]
-			if m.TS == ts {
-				return r, m
-			}
-			if m.TS == "" && id != "" && m.ID == id {
-				m.TS = ts
-				return r, m
+			if r.Messages[i].TS == ts {
+				return r, &r.Messages[i]
 			}
 		}
 	}
+	id, _, _ := strings.Cut(block, ".")
+	for _, r := range s.Records {
+		i := slices.IndexFunc(r.Messages, func(m message) bool { return id != "" && m.ID == id })
+		if i < 0 {
+			continue
+		}
+		if r.Messages[i].TS != "" {
+			r.Messages = append([]message{r.Messages[i]}, r.Messages...) // the newest one stays the last
+			i = 0
+		}
+		m := &r.Messages[i]
+		m.TS, m.Gen, m.Told, m.Gone = ts, -1, false, false
+		return r, m
+	}
 	return nil, nil
+}
+
+// open lists the cards that serve must name an end for: those that take an answer or have one on its way, then
+// those whose last edit Slack has not taken.
+func (s *state) open() []buttonwire.Card {
+	var out, edits []buttonwire.Card
+	for _, r := range s.Records {
+		c := buttonwire.Card{Key: r.Wait.Key, Revision: r.Wait.Revision}
+		if r.Phase != phaseClosed {
+			out = append(out, c)
+		} else if r.wantsEdit() {
+			edits = append(edits, c)
+		}
+	}
+	out = append(out, edits...)
+	return out[:min(len(out), buttonwire.MaxOpen)]
 }
 
 // take brings the records to what serve listed and says whether anything changed.
@@ -186,7 +270,7 @@ func (s *state) take(l buttonwire.List, now time.Time) bool {
 	changed := false
 	for _, e := range l.Ended {
 		for _, r := range s.Records {
-			if r.Wait.Key == e.Key && r.Wait.Revision <= e.Revision && r.Phase == phaseOpen { // a click that runs ends by its own result
+			if r.Wait.Key == e.Key && r.Wait.Revision <= e.Revision && r.Phase == phaseOpen { // an answer on its way ends by its own result
 				r.change(phaseClosed, e.Words, now)
 				changed = true
 			}
@@ -197,8 +281,8 @@ func (s *state) take(l buttonwire.List, now time.Time) bool {
 		switch {
 		case r != nil && w.Revision <= r.Wait.Revision:
 			continue
-		case r != nil && r.Phase == phaseOpen && !r.Reminded && (r.posted() != nil || len(r.Messages) == 0):
-			r.Wait, r.Chose, r.At = w, "", time.Time{}
+		case r != nil && r.Phase == phaseOpen && !r.reminded(&w) && (r.posted() != nil || len(r.Messages) == 0):
+			r.Wait, r.Quiet = w, false
 			r.change(phaseOpen, "", now)
 		default:
 			if r != nil && r.Phase == phaseOpen {
@@ -211,7 +295,8 @@ func (s *state) take(l buttonwire.List, now time.Time) bool {
 	return s.prune(now) || changed
 }
 
-// prune forgets the closed records that are old, and those that never had a message.
+// prune forgets the closed records that are old, and those that never had a message. One whose last edit Slack
+// has not taken, or with a click that has no outcome, stays.
 func (s *state) prune(now time.Time) bool {
 	before, closed := len(s.Records), 0
 	for _, r := range s.Records {
@@ -220,7 +305,7 @@ func (s *state) prune(now time.Time) bool {
 		}
 	}
 	s.Records = slices.DeleteFunc(s.Records, func(r *record) bool {
-		if r.Phase != phaseClosed {
+		if r.Phase != phaseClosed || r.wantsEdit() || s.pending(r, nil) {
 			return false
 		}
 		old := len(r.Messages) == 0 || now.Sub(r.ClosedAt) > keepClosed || closed > maxClosed

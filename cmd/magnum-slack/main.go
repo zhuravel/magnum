@@ -87,7 +87,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	if err == nil {
 		return 0
 	}
-	if e, ok := errors.AsType[*slackbridge.SlackError](err); ok {
+	if e, ok := errors.AsType[*slackbridge.SlackError](err); ok && !errors.Is(err, slackbridge.ErrMaybePosted) {
 		if advice := channelAdvice[e.Code]; cmd == "hello" && advice != "" {
 			fmt.Fprintf(stderr, "magnum-slack: %s: %s\n", e.Code, advice)
 			return exitChannel

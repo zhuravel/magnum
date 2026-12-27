@@ -344,7 +344,8 @@ func (s *Slack) Element(ts, label string) (block string, el Object) {
 		els, _ := Dig(b, "elements").([]any)
 		for _, e := range els {
 			if strings.HasSuffix(Str(e, "text", "text"), label) || strings.HasSuffix(Str(e, "placeholder", "text"), label) {
-				return Str(b, "block_id"), e.(Object)
+				el, _ = e.(Object)
+				return Str(b, "block_id"), el
 			}
 		}
 	}

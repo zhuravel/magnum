@@ -12,12 +12,12 @@ import (
 )
 
 // systemPeer asks the kernel who listens: SO_PEERCRED gives the user and process id of the process that
-// called listen, a pidfd holds that process, and its cgroup names its systemd unit. A pid alone could name
+// called listen, SO_PEERPIDFD holds that very process (Linux 6.5; without it nobody is trusted), and its cgroup names its systemd unit. A pid alone could name
 // another process by the time its cgroup is read.
 type systemPeer struct {
 	uid   int
 	in    func(cgroup string) bool
-	pidfd func(fd, pid int) (int, error) // nil: the kernel's
+	pidfd func(fd int) (int, error) // nil: the kernel's
 }
 
 // NewPeerCheck is the check of the kernel's word for the peer: its user id and its cgroup.
@@ -25,7 +25,7 @@ func NewPeerCheck(uid int, cgroup string) (PeerCheck, error) {
 	return &systemPeer{uid: uid, in: func(text string) bool { return isCgroup(text, cgroup) }}, nil
 }
 
-func peerPidfd(fd, _ int) (int, error) {
+func peerPidfd(fd int) (int, error) {
 	return unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_PEERPIDFD)
 }
 
@@ -53,10 +53,7 @@ func (p *systemPeer) check(fd int) error {
 	if open == nil {
 		open = peerPidfd
 	}
-	pfd, err := open(fd, pid)
-	if errors.Is(err, unix.ENOPROTOOPT) { // a kernel before 6.5
-		pfd, err = unix.PidfdOpen(pid, 0)
-	}
+	pfd, err := open(fd)
 	if err != nil {
 		return fmt.Errorf("%w: its process cannot be held: %w", ErrPeer, err)
 	}

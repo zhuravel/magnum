@@ -195,6 +195,7 @@ func TestHelloSaysWhatToDoAboutAChannelItCannotReach(t *testing.T) {
 		"channel_not_found": {exitChannel, "the channel's id"},
 		"not_in_channel":    {exitChannel, "invite the app"},
 		"token_revoked":     {exitRefused, "token_revoked"},
+		"internal_error":    {exitFailed, "look in the channel"}, // a part of the call may have worked
 	} {
 		f := setup(t, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte(`{"ok":false,"error":"` + code + `"}`))

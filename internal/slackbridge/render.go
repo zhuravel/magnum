@@ -72,7 +72,11 @@ func mrkdwn(s string) block { return block{"type": "mrkdwn", "text": s, "verbati
 
 func plain(s string) block { return block{"type": "plain_text", "text": s, "emoji": false} }
 
-func section(s string) block { return block{"type": "section", "text": mrkdwn(s)} }
+// section holds a text without any style: what others wrote stays as they wrote it.
+func section(s string) block { return block{"type": "section", "text": plain(s)} }
+
+// styled is a section with a link, a date or a mention of magnum-slack's own.
+func styled(s string) block { return block{"type": "section", "text": mrkdwn(s)} }
 
 // when writes a time in the reader's own zone.
 func when(t time.Time) string {
@@ -83,23 +87,21 @@ func when(t time.Time) string {
 // notification and the blocks. user is the configured one, the only one whose choice it can show.
 func render(r *record, id, user string) (string, []block) {
 	w := &r.Wait
-	title := esc(oneLine(w.Title), 600)
-	if w.Link != "" {
-		title = "<" + linkText(w.Link) + "|" + title + ">"
+	title, rest := esc(oneLine(w.Title), 600), "\n"+esc(oneLine(w.Kind), 250)+", since "+when(w.Since)
+	if link := "<" + linkText(w.Link) + "|" + title + ">"; w.Link != "" && utf8.RuneCountInString(link+rest) <= maxSection {
+		title = link // one that is too long for Slack is left out: the title names the thing
 	}
-	blocks := []block{section(title + "\n" + esc(oneLine(w.Kind), 250) + ", since " + when(w.Since))}
+	blocks := []block{styled(title + rest)}
 	if q := esc(w.Question, maxSection); q != "" {
 		blocks = append(blocks, section(q))
 	}
 	if r.Phase == phaseOpen {
 		blocks = append(blocks, optionBlocks(w)...)
 		if c := esc(w.Context, maxSection); c != "" {
-			blocks = append(blocks, block{"type": "context", "elements": []block{mrkdwn(c)}})
+			blocks = append(blocks, block{"type": "context", "elements": []block{plain(c)}})
 		}
 	}
-	if s := outcome(r, user); s != "" {
-		blocks = append(blocks, section(s))
-	}
+	blocks = append(blocks, outcome(r, user)...)
 	if r.Phase == phaseOpen {
 		blocks = append(blocks, actionBlocks(r, id)...)
 	}
@@ -148,12 +150,17 @@ func optionBlocks(w *buttonwire.Wait) []block {
 }
 
 // outcome says who chose what and what became of it, or holds a remark on an open wait.
-func outcome(r *record, user string) string {
+func outcome(r *record, user string) []block {
+	var out []block
 	note := esc(r.Note, 2000)
-	if r.Chose == "" {
-		return note
+	if r.Chose != "" {
+		out = append(out, styled("<@"+user+"> chose, "+when(r.At)+":"))
+		note = "“" + esc(oneLine(r.Chose), 600) + "”\n" + note
 	}
-	return "<@" + user + "> chose “" + esc(oneLine(r.Chose), 600) + "”, " + when(r.At) + ".\n" + note
+	if note != "" {
+		out = append(out, section(note))
+	}
+	return out
 }
 
 // The actions' ids: what a click does is told by them, since Slack gives them back with it.
@@ -166,12 +173,6 @@ const (
 func actionBlocks(r *record, id string) []block {
 	w := &r.Wait
 	var answers, reminders []block
-	number := map[string]string{}
-	for i, o := range w.Options {
-		if _, ok := number[o.Label]; !ok {
-			number[o.Label] = strconv.Itoa(i+1) + ". "
-		}
-	}
 	var options []buttonwire.Offer
 	for _, o := range w.Offers {
 		if o.Group == buttonwire.GroupOption {
@@ -179,18 +180,18 @@ func actionBlocks(r *record, id string) []block {
 		}
 	}
 	if len(options) > maxButtons {
-		answers = append(answers, menu(options, number))
+		answers = append(answers, menu(options))
 		options = nil
 	}
 	for i, o := range options {
-		answers = append(answers, button(actionTake+strconv.Itoa(i), number[o.Label], o))
+		answers = append(answers, button(actionTake+strconv.Itoa(i), o))
 	}
 	for i, o := range w.Offers {
 		switch {
 		case o.Group == buttonwire.GroupOwnWords:
-			answers = append(answers, button(actionOwn+strconv.Itoa(i), "", o))
-		case o.Group == buttonwire.GroupRemind && !r.Reminded:
-			reminders = append(reminders, button(actionTake+strconv.Itoa(i), "", o))
+			answers = append(answers, button(actionOwn+strconv.Itoa(i), o))
+		case o.Group == buttonwire.GroupRemind && !r.Quiet:
+			reminders = append(reminders, button(actionTake+strconv.Itoa(i), o))
 		}
 	}
 	var out []block
@@ -207,19 +208,28 @@ func actionBlocks(r *record, id string) []block {
 	return out
 }
 
-func button(action, number string, o buttonwire.Offer) block {
-	b := block{"type": "button", "action_id": action, "text": plain(number + esc(oneLine(o.Label), maxButton-len(number))), "value": o.ID}
+// label is an offer's text, with the number of its option as optionBlocks shows it. Two options can have one label:
+// the number alone tells them apart, so it comes from the offer.
+func label(o buttonwire.Offer) block {
+	number := ""
+	if o.Number > 0 {
+		number = strconv.Itoa(o.Number) + ". "
+	}
+	return plain(number + esc(oneLine(o.Label), maxButton-len(number)))
+}
+
+func button(action string, o buttonwire.Offer) block {
+	b := block{"type": "button", "action_id": action, "text": label(o), "value": o.ID}
 	if o.Style != buttonwire.StyleNone {
 		b["style"] = string(o.Style)
 	}
 	return b
 }
 
-func menu(offers []buttonwire.Offer, number map[string]string) block {
+func menu(offers []buttonwire.Offer) block {
 	var opts []block
 	for _, o := range offers {
-		n := number[o.Label]
-		opts = append(opts, block{"text": plain(n + esc(oneLine(o.Label), maxButton-len(n))), "value": o.ID})
+		opts = append(opts, block{"text": label(o), "value": o.ID})
 	}
 	return block{"type": "static_select", "action_id": actionTake + "menu", "placeholder": plain("Choose an answer"), "options": opts}
 }

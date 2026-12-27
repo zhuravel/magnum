@@ -13,6 +13,9 @@ import (
 // serveTimeout bounds one question to serve that no click waits for.
 const serveTimeout = 10 * time.Second
 
+// errNoReply marks a request that went out and got no answer: serve may have worked on it.
+var errNoReply = errors.New("magnum buttons serve did not answer")
+
 // errServe is serve's own refusal of a request.
 var errServe = errors.New("magnum buttons serve could not do it")
 
@@ -41,11 +44,11 @@ func (b *Bridge) ask(ctx context.Context, req buttonwire.Request) (buttonwire.Re
 		return none, err
 	}
 	if err := w.WriteRequest(req); err != nil {
-		return none, err
+		return none, fmt.Errorf("%w: %w", errNoReply, err)
 	}
 	rep, err := w.ReadReply()
 	if err != nil {
-		return none, err
+		return none, fmt.Errorf("%w: %w", errNoReply, err)
 	}
 	if rep.Type == buttonwire.ReplyError {
 		return none, fmt.Errorf("%w: %s", errServe, oneLine(rep.Error))
@@ -55,7 +58,7 @@ func (b *Bridge) ask(ctx context.Context, req buttonwire.Request) (buttonwire.Re
 		buttonwire.RequestTake: buttonwire.ReplyResult, buttonwire.RequestResult: buttonwire.ReplyResult,
 	}
 	if rep.Type != want[req.Type] {
-		return none, fmt.Errorf("%w: another reply than the request's", buttonwire.ErrInvalid)
+		return none, fmt.Errorf("%w: %w: another reply than the request's", errNoReply, buttonwire.ErrInvalid)
 	}
 	return rep, nil
 }

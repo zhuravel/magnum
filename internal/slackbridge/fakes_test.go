@@ -54,6 +54,7 @@ type fakeServe struct {
 	requests []buttonwire.Request
 	take     func(buttonwire.Take) buttonwire.Result
 	result   func(receipt string) buttonwire.Result
+	drop     int // so many takes are read and get no answer
 }
 
 func newServe(t *testing.T, waits ...buttonwire.Wait) *fakeServe {
@@ -114,7 +115,17 @@ func (s *fakeServe) talk(c net.Conn) {
 			}
 			return
 		}
-		_ = w.WriteReply(s.answer(r))
+		rep := s.answer(r)
+		s.mu.Lock()
+		lost := r.Type == buttonwire.RequestTake && s.drop > 0
+		if lost {
+			s.drop--
+		}
+		s.mu.Unlock()
+		if lost {
+			return
+		}
+		_ = w.WriteReply(rep)
 	}
 }
 
@@ -127,6 +138,9 @@ func (s *fakeServe) answer(r buttonwire.Request) buttonwire.Reply {
 	case buttonwire.RequestList:
 		return buttonwire.Reply{Type: buttonwire.ReplyWaits, List: &list}
 	case buttonwire.RequestTake:
+		if take == nil {
+			return buttonwire.Reply{Type: buttonwire.ReplyError, Error: "no"}
+		}
 		res := take(*r.Take)
 		return buttonwire.Reply{Type: buttonwire.ReplyResult, Result: &res}
 	case buttonwire.RequestResult:
@@ -197,7 +211,7 @@ type rig struct {
 func testTiming() Timing {
 	return Timing{
 		List: 15 * time.Millisecond, Follow: 10 * time.Millisecond, Health: 15 * time.Millisecond, Pace: time.Millisecond,
-		Ping: time.Minute, PongWait: 100 * time.Millisecond, Click: 2 * time.Second, Drain: 2 * time.Second,
+		Ping: time.Minute, PongWait: 100 * time.Millisecond, Click: 2 * time.Second, Ack: 2500 * time.Millisecond, GiveUp: 10 * time.Second, Drain: 2 * time.Second,
 		BackoffMin: 10 * time.Millisecond, BackoffMax: 40 * time.Millisecond, Refused: 50 * time.Millisecond, API: 5 * time.Second,
 	}
 }
@@ -266,6 +280,11 @@ func (r *rig) noSecret() {
 	}
 }
 
+func (r *rig) state() string {
+	b, _ := os.ReadFile(filepath.Join(r.opts.Config.StateDir, stateFile))
+	return string(b)
+}
+
 func (r *rig) health() Health {
 	r.t.Helper()
 	var h Health
@@ -286,8 +305,8 @@ func aWait() buttonwire.Wait {
 		Since:   time.Unix(1700000000, 0),
 		Options: []buttonwire.Option{{Label: "Keep it", Means: "both stay", Recommended: true}, {Label: "Rename it"}, {Label: "Drop the task", OnlyInMagnum: true}},
 		Offers: []buttonwire.Offer{
-			{ID: offerID("keep"), Label: "Keep it", Style: buttonwire.StylePrimary, Group: buttonwire.GroupOption},
-			{ID: offerID("rename"), Label: "Rename it", Group: buttonwire.GroupOption},
+			{ID: offerID("keep"), Label: "Keep it", Style: buttonwire.StylePrimary, Group: buttonwire.GroupOption, Number: 1},
+			{ID: offerID("rename"), Label: "Rename it", Group: buttonwire.GroupOption, Number: 2},
 			{ID: offerID("own"), Label: "Answer in my words", Group: buttonwire.GroupOwnWords},
 			{ID: offerID("hour"), Label: "In 1 hour", Group: buttonwire.GroupRemind},
 		},
