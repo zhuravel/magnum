@@ -30226,6 +30226,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestAToolReportNamesVersionsAndNoEnvironment, TestAFailureTheOperatorAgentEndedIsCountedApart, TestARepairTheOperatorAgentAskedForIsNotCodes,
   TestRepairRefusesASlotPinnedOrHeldAfterItsRead, TestTheLastOffIsReadAfterTheFlagIsWritten,
   TestTheEscOfAPaneAgentIsBounded, TestCheckPromptsReadsTheOperatorPromptOnlyWhenItIsOn. No new dependencies.
+- **A page can say which task asks what: `needs-<daemon>.json` beside the alert spool's records** (2026-12-27). On the
+  server the watcher's page said "1 factory task waits on you" and no more: you opened a terminal to learn which task and
+  what it asks. The records stay as they are, without free text: a watcher may post any of them unread. So the text has a
+  file of its own (`internal/alertspool/needs.go`), which each daemon replaces: the count, and the first 5 items with
+  their key, title, first question, its options and the recommended one, the ticket's or the PR's page and a command.
+  - **The text is untrusted and stays plain.** It comes from tickets, PRs and agents. magnum scrubs secrets
+    (`scrub.Text`), puts it on one line, drops characters that hide or turn text, and caps it; it does not escape it for
+    Slack, since each reader escapes for its own place and a text escaped twice reads wrong.
+  - **`key_id` is the key of `magnum needs --json`**, so a reader can match the two. A task keeps it over a new question;
+    `question_id` and `question_revision` tell questions apart. The file has no ids for buttons: it is text alone.
+  - **The command runs the screen itself** (`magnum factory --goto 13`, `magnum tui --goto 'example/shop#7'`), since it is
+    typed into a plain SSH login. `magnum goto` asks the pane server for a window, which such a login does not show. A key
+    that a shell line cannot safely carry gives the screen alone.
+  - **The write never holds a tick.** One goroutine per daemon writes, at most one at a time; while it hangs, only the
+    newest state waits for it. It has its own lock, so a hung write holds no record either.
+  - **How a reader knows a stale file:** its count is not the newest count record's, or its time is before that record's.
+    So the daemon writes it again after each count record, also when the items are the same. It is not synced to the disk:
+    after a crash it is stale at worst.
+  Rejected: text in the records (their guarantee), one file for both daemons (two writers), a file per item (a reader could
+  see half a change).
+  Tests: `internal/alertspool/needs_test.go`, `internal/factory/needs_file_test.go`, `internal/cli/needs_file_test.go`,
+  TestTheFileOfWhatWaitsOnYouFollowsTheWaitsWhileTheirCountHolds,
+  TestAHungWriteOfTheFileOfWhatWaitsOnYouHoldsNoTick (engine). No new dependencies.
 
 ## The factory (2026-11-03)
 
