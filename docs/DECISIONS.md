@@ -30248,6 +30248,9 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The message names who chose only after magnum did it. An outcome for an older revision, or of a click that lost, goes
     to its user alone and never changes another card.
   - A rotated token is refused at the start: it ends after 12 hours, and refreshing it needs a secret on the server.
+  - Both tokens must be of one app. Slack tells the bot token's app only in the answer to a post, so a mix is found at the
+    first post: the health file says `slack_refused`, nothing more is posted, and that message loses its buttons.
+  - In another channel, or as another app or bot user, what waits is posted anew, and the old messages stay as they are.
   - A message is written down before it is posted, by a random id that its block ids hold. The scope `chat:write` cannot
     read the channel, so after a crash between the post and its record a second message appears; a click on the
     first still counts, since Slack sends the block id with it. At most 5 posts of a wait go without an answer.
@@ -50916,23 +50919,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
     your past answers) is what the ready card waits for, and with `push_when_recommended` on its answer pushed the
     card at once. Such a question is `push_hold`: the gate binds the open question before it writes provisional.json,
     so a restart between the two leaves it bound and not recorded, never the reverse. A new revision keeps the kind,
-    and a question asked while a record holds its text gets it. The same holds for every open question past the last
-    stage that reviews or tests the change (the PR body's role may ask one): its answer goes straight to the card.
+    and a question asked while a record holds its text gets it. The same holds for every open question with no
+    check of the change ahead of the next decision (the PR body's role may ask one): its answer goes straight to the
+    card. A stage the task skips is no such check, and neither is a review or a QA that already ended on the task's head.
+    When this cannot be known, the question holds the push.
     The click also checks both facts itself, for a question an older build recorded. The key does not count, since
     it can change after the click. An answer given before that point still moves a task on, through its checks, the
     local review and QA, to a card your rule may push.
   - A Slack answer carries its receipt, who clicked and what the button was made for. The daemon checks the team and
     the user against its own config first, then refuses words some reader takes as a decision, on any question. One
-    transaction then checks the revision, the text's hash, the kind and the option, stores the answer and binds the
-    receipt. The loser of two clicks hears the answer that stands. The same receipt gets its first result again, also
-    after the request's words are gone.
-  - The readers. `questions.answered_via` marks an answer from Slack, and every reader that turns an answer into a
-    decision takes such a one only on a question of its own kind (`Question.Decides`). A finding with the title of an
-    ordinary question answered in Slack is asked for itself. An answer given in magnum is read as before.
+    transaction then checks the revision, the text's hash, the kind and the option, stores the answer and the click's
+    input and binds the receipt. The loser of two clicks hears the answer that stands. One click is one request for good:
+    `requests.receipt` is unique, set at the enqueue, and stays when the request's words go, so the same receipt gets its
+    first result again and a refused click stays refused. A click whose answer is stored is finished after a restart,
+    also past the 30 minutes and with `[buttons]` off. Its audit event says only that it answered or was refused.
+  - The readers. Every reader that turns an answer into a decision takes one only when its question was asked as that
+    decision, wherever the answer was given (`Question.Decides`). A finding with the title of an ordinary question you
+    answered is asked for itself. A question from before the kinds is read by its words as before, but never when
+    `questions.answered_via` says that its answer came from Slack.
   - Refused words are more than needed: an option an agent labels "skip" or "keep it" gets no button. A refusal costs
     a walk to magnum; the other mistake costs a task.
   - No other request is taken from Slack: a retry, a stop or a decision of that surface is refused by its surface.
-  Tests: internal/factory/answers_slack_test.go, answers_slack_refused_test.go and answers_slack_push_test.go,
+  Tests: internal/factory/answers_slack_test.go, answers_slack_refused_test.go, answers_slack_push_test.go and answers_slack_review_test.go,
   internal/factory/registry/offers_test.go, internal/config/buttons_test.go. Migration 0014 of the factory's registry. No new dependency.
 
 ## Learned rules

@@ -7003,13 +7003,13 @@ not start.
   did not reproduce, a finding of the local review, the issue a task is, and one you asked of someone else
   are decisions: you answer them in magnum. So is every question asked before this version.
 - **Never a push.** A question that the push of a finished change waits for is answered in magnum too, whatever
-  `push_when_recommended` says: one that coding went on the recommended answer of, and any question asked past the
-  last stage that reviews or tests the change.
+  `push_when_recommended` says: one that coding went on the recommended answer of, and any question after which no
+  review or test of the change runs before the next decision.
 - **Only words that decide nothing.** An option or your own words that magnum reads as a decision anywhere
   (`ask:<login>`, `drop`, `skip`, `accept`, `change it`, `bound 40m`) are refused.
 - **Only you.** The daemon compares the click's team and user with the two ids, whatever program sent the request.
 - **Once.** The first answer wins, from Slack or from magnum. A later click hears "already answered" with the
-  answer that stands. The same click sent again gets its first result.
+  answer that stands. The same click sent again gets its first result, a refusal too: press again for a new try.
 
 Nothing else is taken from Slack: a retry, a stop, a push or a decision of that surface is refused.
 
@@ -12786,7 +12786,8 @@ else can write it. Every key is required, and an unknown key is an error:
   without a question). A wait is in `posted` only while its message shows that question with open buttons.
 
 The tokens are the systemd credentials `slack-app-token` and `slack-bot-token`. The Slack app needs Socket Mode and
-interactivity, the bot scope `chat:write`, and an app-level token with `connections:write`. Leave token rotation off: a rotated token ends after 12 hours and is refused. Invite the app to the
+interactivity, the bot scope `chat:write`, and an app-level token with `connections:write`. Both tokens are of the same app. Never switch on its token rotation: a rotated token ends after
+12 hours and is refused, and Slack cannot switch rotation off again, so you would need a new app. Invite the app to the
 channel. `magnum-slack whoami --json` reads the bot token alone and prints its team, its bot user and its scopes.
 `magnum-slack hello --channel <name or id> --json` reads the bot token alone too. It posts "magnum is connected." in the
 channel and prints `{"v":1,"channel_id":"C...","ts":"..."}`: that id is the config's `channel`. A public channel can be
