@@ -209,6 +209,11 @@ func (r *Registry) CreateTask(ctx context.Context, t Task) (Task, error) {
 // transaction; a refused move and an update of bookkeeping columns (the head,
 // the copy) write none.
 func (r *Registry) TransitionTask(ctx context.Context, id int64, from []string, to string, set func(*TaskUpdate)) error {
+	return r.tx(ctx, func(tx *sql.Tx) error { return r.transitionTaskIn(ctx, tx, id, from, to, set) })
+}
+
+// transitionTaskIn is TransitionTask in the caller's transaction tx.
+func (r *Registry) transitionTaskIn(ctx context.Context, tx *sql.Tx, id int64, from []string, to string, set func(*TaskUpdate)) error {
 	u := &TaskUpdate{update: update{settable: taskSettable}}
 	if set != nil {
 		set(u)
@@ -239,7 +244,7 @@ func (r *Registry) TransitionTask(ctx context.Context, id int64, from []string, 
 			return insertSpan(ctx, tx, id, before.state, after, u.reason, now)
 		},
 	}
-	return r.transition(ctx, "tasks", "id", "task", id, taskStates, from, to, &u.update, hooks)
+	return transitionIn(ctx, tx, "tasks", "id", "task", id, taskStates, from, to, &u.update, hooks)
 }
 
 // LinkKey gives task id the Jira key key (a task of a free prompt, once you

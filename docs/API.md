@@ -8437,18 +8437,18 @@ type Board struct {
     Board tunes the PR board ([board]).
 
 type Buttons struct {
-	// Enabled lets the factory take answers from Slack; false (the default)
+	// Enabled lets the factory take clicks in Slack; false (the default)
 	// refuses every request of that surface.
 	Enabled bool `toml:"enabled"`
 	// SlackTeam and SlackUser are the ids (not the names) of the workspace
-	// and of the one user who may answer; both are required while Enabled.
+	// and of the one user who may click; both are required while Enabled.
 	SlackTeam string `toml:"slack_team"`
 	SlackUser string `toml:"slack_user"`
 }
-    Buttons is [buttons]: answers to the factory's questions from Slack. The
-    factory daemon takes such an answer only while it is on and only from the
-    one Slack user it names, whom it checks itself, whatever sent the request.
-    magnum holds no Slack token.
+    Buttons is [buttons]: answers to the factory's questions, and the go-on
+    of a task that waits on you, from Slack. The factory daemon takes such a
+    click only while it is on and only from the one Slack user it names, whom it
+    checks itself, whatever sent the request. magnum holds no Slack token.
 
 type Config struct {
 	Daemon     Daemon     `toml:"daemon"`
@@ -20293,7 +20293,8 @@ const SurfaceRule = registry.DecidedByRule
 
 const SurfaceSlack = registry.AnsweredViaSlack
     SurfaceSlack is the surface of a request a click in Slack sent. Only a
-    ReqAnswer takes it.
+    ReqAnswer and a ReqRetry that lets a waiting task go on (go_on_slack.go)
+    take it.
 
 const WithdrawnResult = "no factory daemon answered, so nothing runs it"
     WithdrawnResult is the answer the CLI fails a request of the factory's
@@ -20571,6 +20572,19 @@ func FixLoopsOf(ctx context.Context, l paths.Layout, refs []PRRef) (map[PRRef]Fi
     included) counts magnum's whole. A PR it has no event of counts zero.
     It reads and never writes or migrates the registry, as PRStates; no registry
     counts nothing and creates none.
+
+func GoOnOffer(t registry.Task, kind config.FactoryKind, spans []registry.Span, qs []registry.Question) (registry.Wait, error)
+    GoOnOffer is the one rule of a go-on from Slack, for whoever offers the
+    button and for the daemon that takes the click: the wait on you of task t
+    that a click may end, which the button carries (RetryPayload.Expect), or
+    why there is none, in words for you. kind is the task's kind as configured,
+    spans are its spans (oldest first) and qs its questions, of every revision.
+    There is none when t does not wait on you; while a question is open (a
+    stop's too, which a retry in magnum closes: that is a decision); at a stage
+    that is not one of goOnStages; when no local review stands between the
+    stage and the first decision or effect, or the task was at a review before
+    (its next pass may lead to the ready card without another round); and while
+    changes that may be yours stay in its copy, which the go-on may put back.
 
 func Guard(next execx.Runner, cfg *config.Config) execx.Runner
     Guard puts the deny list (Denied) in front of next, with the consoles of
@@ -20938,6 +20952,11 @@ func UnstackPlan(l paths.Layout, b registry.Task) (string, error)
     and, when b's branch was seen holding a head of it, that its PR would carry
     both changes. It reads b's folder alone: the screen runs no git and reads no
     stack requests.
+
+func WentOnAlready(result string) bool
+    WentOnAlready reports whether result, of a refused go-on from Slack,
+    says that the task went on from that wait before the click: another click or
+    your retry in magnum did it, and the task works.
 
 func WriteDrain(l paths.Layout, value string) error
     WriteDrain asks the factory daemon of layout l for a drain: value is
@@ -23327,9 +23346,22 @@ type RetryPayload struct {
 	// are left out of a task's retry.
 	Repo   string `json:",omitempty"`
 	Number int    `json:",omitempty"`
+	// Receipt, By and Expect are a click's in Slack (SurfaceSlack), which
+	// needs all three and takes no other field than TaskID beside them; a
+	// retry of any other surface has none of them. By is who clicked, whom
+	// the daemon checks itself, and Expect the wait on you that the button
+	// was made for (go_on_slack.go).
+	Receipt string         `json:",omitempty"`
+	By      *AnswerBy      `json:",omitempty"`
+	Expect  *registry.Wait `json:",omitempty"`
 }
     RetryPayload is a ReqRetry: task TaskID, which waits on you, goes on at its
     stage. Surface is where you asked, for the record of your input.
+
+func (p RetryPayload) RequestReceipt() string
+    RequestReceipt is the receipt of the click in Slack that sent p,
+    "" for a retry of another surface: the registry keeps it on the request
+    (registry.Receipted).
 
 type ReviewAsk struct {
 	Who string
@@ -24329,11 +24361,12 @@ var ErrNotOrdinary = errors.New("factory registry: not an ordinary question")
     an option, that is a decision.
 
 var ErrOfferExpired = errors.New("factory registry: the click's request is too old")
-    ErrOfferExpired is returned for a first answer from Slack whose request is
+    ErrOfferExpired is returned for a first click in Slack whose request is
     older than its MaxAge: whoever clicked was told that nothing was done.
 
-var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
-    ErrReceiptUsed is returned for a receipt that gave another answer before.
+var ErrReceiptUsed = errors.New("factory registry: the receipt did something else before")
+    ErrReceiptUsed is returned for a receipt that did something else before:
+    it gave another answer, or let a task go on.
 
 var ErrSameLabels = errors.New("factory registry: two options of the question have this label")
     ErrSameLabels is returned for an option from Slack whose label another
@@ -24654,6 +24687,17 @@ type Finding struct {
     and Blocking whether it blocks the round. FirstCycle and LastCycle are round
     numbers (Cycle.N), Reopened counts how often a fixed finding came back,
     and FixCommit is the last commit that claimed to fix it.
+
+type GoOn struct {
+	Receipt string
+	Wait    Wait
+	Because string
+	Input   Input
+	MaxAge  time.Duration // how old the click's request may be, 0 for any age
+}
+    GoOn is a click in Slack that lets a task go on: its Receipt, the Wait it
+    was made for, why the task moves (Because, its new span's reason) and the
+    click as your input, whose task and stage the wait gives.
 
 type Input struct {
 	ID, TaskID    int64
@@ -25212,6 +25256,10 @@ func (r *Registry) FlagQuestion(ctx context.Context, id int64, flag, why string)
     or unclear, with the reason in words. A later flag replaces an earlier one.
     A missing question is ErrNotFound.
 
+func (r *Registry) GoOnResult(ctx context.Context, receipt string) (string, error)
+    GoOnResult is ReceiptResult of the click that let a task go on with receipt
+    (TakeGoOn); ErrNotFound for a receipt that let none.
+
 func (r *Registry) Inputs(ctx context.Context, taskID int64) ([]Input, error)
     Inputs returns a task's inputs in the order they were recorded.
 
@@ -25222,7 +25270,7 @@ func (r *Registry) JiraPlans(ctx context.Context) ([]JiraPlan, error)
 
 func (r *Registry) KeepReceiptResult(ctx context.Context, receipt, result string) error
     KeepReceiptResult keeps result as the first result of receipt, which the
-    same receipt gets again (TakeOffer). A result kept before stays.
+    same receipt gets again (TakeOffer, TakeGoOn). A result kept before stays.
 
 func (r *Registry) LastEnded(ctx context.Context, since time.Time, kinds ...string) (Request, bool, error)
     LastEnded is the newest request of kinds the daemon answered, done or
@@ -25471,13 +25519,14 @@ func (r *Registry) ReplaceQuestions(ctx context.Context, taskID int64, rev int, 
 func (r *Registry) RequestByID(ctx context.Context, id int64) (Request, error)
     RequestByID looks up a request; a missing one is ErrNotFound.
 
-func (r *Registry) RequestByReceipt(ctx context.Context, receipt string) (q Request, answered bool, err error)
-    RequestByReceipt returns the request that a click's receipt sent, pending or
-    ended, its payload emptied or not: its State and Result are what became of
-    the click. answered reports that the click's answer is stored (TakeOffer),
-    which it can be while the request is pending (what follows the answer is not
-    done) or failed (it could not be done). ErrNotFound when no request was ever
-    enqueued with receipt, so the click may be sent.
+func (r *Registry) RequestByReceipt(ctx context.Context, receipt string) (q Request, stored bool, err error)
+    RequestByReceipt returns the request that a click's receipt sent, pending
+    or ended, its payload emptied or not: its State and Result are what became
+    of the click. stored reports that what the click does is stored: its answer
+    (TakeOffer) or its go-on (TakeGoOn), which it can be while the request
+    is pending (what follows is not done) or failed (it could not be done).
+    ErrNotFound when no request was ever enqueued with receipt, so the click may
+    be sent.
 
 func (r *Registry) Resume(ctx context.Context, taskID int64) error
     Resume closes the task's open suspension at the clock's time. A task
@@ -25543,6 +25592,15 @@ func (r *Registry) Suspend(ctx context.Context, s Suspension) error
     Suspend opens a suspension of s.TaskID, stamped with the clock. The task
     must exist (ErrNotFound) and have no open suspension (ErrConflict); a stage
     is required, and an empty AttemptID means no attempt.
+
+func (r *Registry) TakeGoOn(ctx context.Context, g GoOn) (result string, first bool, err error)
+    TakeGoOn moves the task of g from its wait on you to work, records g's
+    input and binds its receipt, in one transaction. first is false when
+    the receipt let the task go on before: nothing moves, and result is what
+    KeepReceiptResult kept for it ("": a restart came before that). It returns
+    ErrReceiptUsed for a receipt that did something else, ErrOfferExpired
+    for a request too old for a first click, ErrNotFound for no such task and
+    WaitOverError when the task does not wait on you so any more.
 
 func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string, first bool, err error)
     TakeOffer answers the question of offer o, records its input and binds
@@ -25832,6 +25890,32 @@ type Tracking struct {
     read it (migrations/0006_tracking.sql, and 0008 for who moved it): the
     facts of the last read that worked, of the key JiraKey, and the last try,
     which a failure moves with its cause while the facts stay.
+
+type Wait struct {
+	TaskID, Span int64
+	Stage        string
+}
+    Wait is one wait of a task on you: Span is the id of the span that put the
+    task there, its newest while it waits so, and Stage its stage. A later wait
+    is another one, at the same stage too.
+
+func (w Wait) Over(t Task, spans []Span) error
+    Over is why w is not the wait of task t, whose spans are spans, oldest
+    first: nil while it is, else a WaitOverError.
+
+type WaitOverError struct {
+	State  string
+	WentOn bool
+}
+    WaitOverError refuses a go-on made for a wait that is not the task's any
+    more: State is the task's state now, and WentOn says that the task went
+    on from that wait and did not come back to you or end since. It is an
+    ErrConflict.
+
+func (w WaitOverError) Error() string
+
+func (w WaitOverError) Is(target error) bool
+    Is reports whether target is ErrConflict.
 
 ```
 

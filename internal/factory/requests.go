@@ -128,6 +128,14 @@ type RetryPayload struct {
 	// are left out of a task's retry.
 	Repo   string `json:",omitempty"`
 	Number int    `json:",omitempty"`
+	// Receipt, By and Expect are a click's in Slack (SurfaceSlack), which
+	// needs all three and takes no other field than TaskID beside them; a
+	// retry of any other surface has none of them. By is who clicked, whom
+	// the daemon checks itself, and Expect the wait on you that the button
+	// was made for (go_on_slack.go).
+	Receipt string         `json:",omitempty"`
+	By      *AnswerBy      `json:",omitempty"`
+	Expect  *registry.Wait `json:",omitempty"`
 }
 
 // TalkPayload is a ReqTalk: you want to talk with the liaison of task
@@ -199,8 +207,8 @@ func (e *Engine) handleRequests(ctx context.Context) {
 	}
 }
 
-// clickStored reports whether request q is a click in Slack whose answer is
-// stored.
+// clickStored reports whether request q is a click in Slack whose answer or
+// go-on is stored.
 func (e *Engine) clickStored(ctx context.Context, q registry.Request) (bool, error) {
 	if q.Receipt == "" {
 		return false, nil
@@ -301,8 +309,8 @@ var wordsKinds = []string{ReqPreview, ReqStart, ReqAnswer, ReqOverride, ReqDecid
 // err's text, its secrets masked (scrub.Secrets: the answer the CLI and the
 // screen show you keeps the hosts it names, a tracker's or a server's), its
 // event scrubbed whole, as Engine.event's; the payload of a request of your
-// words goes (wordsKinds). A click in Slack whose answer is stored never
-// fails: it stays pending until all that follows the answer is done
+// words goes (wordsKinds). A click in Slack whose answer or whose go-on is
+// stored never fails: it stays pending until all that follows is done
 // (tryClickAgain).
 func (e *Engine) complete(ctx context.Context, q registry.Request, err error, result string) {
 	if err != nil && e.tryClickAgain(ctx, q, err) {
@@ -328,13 +336,15 @@ func (e *Engine) complete(ctx context.Context, q registry.Request, err error, re
 // eventWords is what the event of request q's end says of its result: that
 // of an answer only how it ended, on every surface, since a refusal quotes
 // the answer that stands; of a preview, whose form carries your draft, that
-// it was answered.
+// it was answered; of a click's go-on also where it came from.
 func eventWords(q registry.Request, failed bool, result string) string {
 	switch {
 	case q.Kind == ReqAnswer || q.Kind == ReqOverride:
 		return map[bool]string{true: "refused", false: "answered"}[failed] + map[bool]string{true: " (a click in Slack)"}[q.Receipt != ""]
 	case q.Kind == ReqPreview && !failed:
 		return "the new task's form, answered"
+	case q.Kind == ReqRetry && q.Receipt != "":
+		return result + " (a click in Slack)"
 	}
 	return result
 }
@@ -343,9 +353,9 @@ func eventWords(q registry.Request, failed bool, result string) string {
 const clickRetry = time.Minute
 
 // tryClickAgain leaves request q pending when it is a click in Slack whose
-// answer is stored and what follows the answer failed with err: it is tried
+// answer or go-on is stored and what follows failed with err: it is tried
 // again after clickRetry, as after a restart, for as long as it takes, and
-// the log says so once. A click whose answer cannot be read now waits too.
+// the log says so once. A click for which that cannot be read now waits too.
 func (e *Engine) tryClickAgain(ctx context.Context, q registry.Request, err error) bool {
 	stored, serr := e.clickStored(ctx, q)
 	if serr == nil && !stored {
@@ -355,7 +365,7 @@ func (e *Engine) tryClickAgain(ctx context.Context, q registry.Request, err erro
 		err = serr // the refusal may quote an answer
 	}
 	if _, told := e.clickTries[q.ID]; !told {
-		e.log.Warn("what follows an answer from Slack failed: it is tried again until it is done", "request", q.ID, "every", clickRetry,
+		e.log.Warn("what follows a click in Slack failed: it is tried again until it is done", "request", q.ID, "every", clickRetry,
 			"err", scrub.Text(err.Error()))
 	}
 	e.clickTries[q.ID] = e.now().Add(clickRetry)
@@ -636,9 +646,15 @@ func (e *Engine) letGo(ctx context.Context, p LetGoPayload) (string, error) {
 // input) is what gives a writer at its cap of fix turns more of them
 // (fixBudgetOf) and starts the runtime's ladders over: a record that fails
 // to write still lets the task go on, and the answer says so
-// (retryUnrecorded).
+// (retryUnrecorded). A click in Slack is none of this: it lets the task go
+// on from the one wait its button was made for (goOnFromSlack).
 func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) {
+	if p.Surface == SurfaceSlack {
+		return e.goOnFromSlack(ctx, p)
+	}
 	switch {
+	case p.Receipt != "" || p.By != nil || p.Expect != nil:
+		return "", errClickElsewhere
 	case p.Staging != "" && p.AcceptDeclined:
 		return "", errors.New("--accept-declined accepts the writer's declines at the local review's stop: it takes no --staging, " +
 			"which is your word on a published task's staging QA")
@@ -680,7 +696,7 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 		}
 		same, undo = same+accepted, u
 	}
-	if err := e.goOn(ctx, t, "you let it go on"); err != nil {
+	if err := e.goOn(ctx, t, youLetItGoOn); err != nil {
 		if undo != nil {
 			undo()
 		}
@@ -690,7 +706,15 @@ func (e *Engine) retryTask(ctx context.Context, p RetryPayload) (string, error) 
 		e.log.Warn("record a retry", "task", t.ID, "err", err)
 		same += "; " + retryUnrecorded
 	}
-	return fmt.Sprintf("%s goes on at %s", TaskKey(t), cmp.Or(t.Stage, "its first stage")) + same + e.pausedNote(), nil
+	return goesOnAt(t) + same + e.pausedNote(), nil
+}
+
+// youLetItGoOn is the reason of the span of a task you let go on.
+const youLetItGoOn = "you let it go on"
+
+// goesOnAt is what the answer to your retry of task t says first.
+func goesOnAt(t registry.Task) string {
+	return fmt.Sprintf("%s goes on at %s", TaskKey(t), cmp.Or(t.Stage, "its first stage"))
 }
 
 // recordAccept records your accept of task t's writer's declines that kept
@@ -722,7 +746,9 @@ func (e *Engine) recordAccept(ctx context.Context, t registry.Task, surface stri
 // you, a role stuck with no turn at work, which the rebuild hands the
 // runtime to recover, agentsRunOf) and its checks' failures. Each caller
 // checks the task's state first: a retry and the repairs take only a task
-// that needs you.
+// that needs you. A click in Slack moves its task in the registry's
+// transaction instead (TakeGoOn), with the same transition, and does the rest
+// here (wentOn).
 func (e *Engine) goOn(ctx context.Context, t registry.Task, because string) error {
 	if err := e.reg.TransitionTask(ctx, t.ID, []string{registry.TaskNeedsYou, registry.TaskWaiting}, registry.TaskActive, func(u *registry.TaskUpdate) {
 		u.Set("waits_who", "")
@@ -731,6 +757,13 @@ func (e *Engine) goOn(ctx context.Context, t registry.Task, because string) erro
 	}); err != nil {
 		return err
 	}
+	e.wentOn(ctx, t)
+	return nil
+}
+
+// wentOn is what goOn does once task t moved to work; doing it again before
+// the task comes back to you changes nothing.
+func (e *Engine) wentOn(ctx context.Context, t registry.Task) {
 	if err := e.closeStops(ctx, t); err != nil { // your retry answers a stop's question as before it: none stays open
 		e.log.Warn("close the stop questions a retry answers", "task", t.ID, "err", err)
 	}
@@ -741,7 +774,6 @@ func (e *Engine) goOn(ctx context.Context, t registry.Task, because string) erro
 	e.checksMu.Lock()
 	delete(e.checkFails, t.ID)
 	e.checksMu.Unlock()
-	return nil
 }
 
 // asksOnCheckAt reports whether task t's question of a check that named no
@@ -768,29 +800,39 @@ const retryUnrecorded = "your retry was not recorded: the writer gets no more fi
 // any of it cannot be read. It refuses nothing: a cause of the moment may
 // be gone.
 func (e *Engine) unchangedSince(ctx context.Context, t registry.Task) string {
+	line, same := e.sameFailure(ctx, t)
+	if !same {
+		return ""
+	}
+	if line != "" {
+		line = ": " + line
+	}
+	return unchangedWords + line + "; an edit of the configuration or of your shell's PATH reaches the checks only after `magnum factory install`"
+}
+
+// unchangedWords say that a retry runs what failed again as it was.
+const unchangedWords = ", though nothing the factory sees changed since its last failure (the same head, precheck commands and environment)"
+
+// sameFailure reports whether the precheck's failure task t waits on would
+// only come again (unchangedSince), with the line its command printed.
+func (e *Engine) sameFailure(ctx context.Context, t registry.Task) (line string, same bool) {
 	var rec precheckRecord
 	if b, err := os.ReadFile(filepath.Join(e.d.Layout.FactoryTaskDir(t.ID), precheckRecordFile)); err != nil ||
 		json.Unmarshal(b, &rec) != nil {
-		return ""
+		return "", false
 	}
 	if rec.Passed || !rec.ForYou || rec.Commands == "" || !(strings.Contains(t.WaitsWhat, rec.Why) || e.asksOnCheckAt(t, rec.Head)) {
-		return ""
+		return "", false
 	}
 	repo, ok := e.cfg.FactoryRepo(t.Repo)
 	if !ok || e.d.Git == nil || t.Branch == "" {
-		return ""
+		return "", false
 	}
 	if head, err := e.d.Git.RevParse(ctx, repo.MainClone, "refs/heads/"+t.Branch); err != nil || head != rec.Head {
-		return ""
+		return "", false
 	}
-	if commands, env := e.checksPrint(repo); commands != rec.Commands || env != rec.Env {
-		return ""
-	}
-	same := ", though nothing the factory sees changed since its last failure (the same head, precheck commands and environment)"
-	if rec.Line != "" {
-		same += ": " + rec.Line
-	}
-	return same + "; an edit of the configuration or of your shell's PATH reaches the checks only after `magnum factory install`"
+	commands, env := e.checksPrint(repo)
+	return rec.Line, commands == rec.Commands && env == rec.Env
 }
 
 // retryRefusal is the guard of a retry of task t, as retryTask and the

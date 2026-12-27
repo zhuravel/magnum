@@ -686,7 +686,7 @@ func (e *Engine) answerRequest(ctx context.Context, p AnswerPayload) (string, er
 		return e.answerFromSlack(ctx, p)
 	}
 	if p.Receipt != "" || p.By != nil || p.Expect != nil {
-		return "", fmt.Errorf("a receipt, who clicked and what a button was made for come with the surface %s alone", SurfaceSlack)
+		return "", errClickElsewhere
 	}
 	if err := e.answer(ctx, p); err != nil {
 		return "", err

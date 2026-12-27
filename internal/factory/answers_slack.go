@@ -21,7 +21,8 @@ import (
 )
 
 // SurfaceSlack is the surface of a request a click in Slack sent. Only a
-// ReqAnswer takes it.
+// ReqAnswer and a ReqRetry that lets a waiting task go on (go_on_slack.go)
+// take it.
 const SurfaceSlack = registry.AnsweredViaSlack
 
 // receiptMax bounds a click's receipt, in bytes.
@@ -68,13 +69,13 @@ func AlreadyAnswered(result string) (answer string, ok bool) {
 	return answer, err == nil
 }
 
-// notFromSlack refuses request q when a click in Slack sent it and it is no
-// answer: nothing else has a button.
+// notFromSlack refuses request q when a click in Slack sent it and it is
+// neither an answer nor a retry: nothing else has a button.
 func notFromSlack(q registry.Request) error {
 	var p struct{ Surface string }
-	// An answer checks its own, and a payload that does not parse is its
-	// handler's to refuse.
-	if q.Kind != ReqAnswer && json.Unmarshal(q.Payload, &p) == nil && p.Surface == SurfaceSlack {
+	// An answer and a retry check their own, and a payload that does not
+	// parse is its handler's to refuse.
+	if q.Kind != ReqAnswer && q.Kind != ReqRetry && json.Unmarshal(q.Payload, &p) == nil && p.Surface == SurfaceSlack {
 		return fmt.Errorf("a %s request is not taken from Slack: do it in magnum", q.Kind)
 	}
 	return nil
@@ -108,16 +109,25 @@ func (e *Engine) slackOffer(ctx context.Context, p AnswerPayload) (registry.Answ
 	return o, nil
 }
 
-// mayAnswer refuses offer o of p before it is stored: the buttons are off,
-// the click is not by the configured user, the words decide something, or
-// the question holds a push (offerHoldsPush).
-func (e *Engine) mayAnswer(ctx context.Context, p AnswerPayload, o registry.AnswerOffer) error {
+// mayClick refuses a click in Slack by by: the buttons are off, or by is not
+// the configured user. Every click is checked here before it does anything.
+func (e *Engine) mayClick(by AnswerBy) error {
 	b := e.cfg.Buttons
 	switch {
 	case !b.Enabled:
-		return errors.New("answers from Slack are off ([buttons] enabled): answer in magnum")
-	case b.SlackTeam == "" || b.SlackUser == "" || p.By.Team != b.SlackTeam || p.By.User != b.SlackUser:
-		return errors.New("only the Slack user of [buttons] may answer")
+		return errors.New("clicks in Slack are off ([buttons] enabled): do it in magnum")
+	case b.SlackTeam == "" || b.SlackUser == "" || by.Team != b.SlackTeam || by.User != b.SlackUser:
+		return errors.New("only the Slack user of [buttons] may click")
+	}
+	return nil
+}
+
+// mayAnswer refuses offer o of p before it is stored: the click is not yours
+// (mayClick), the words decide something, or the question holds a push
+// (offerHoldsPush).
+func (e *Engine) mayAnswer(ctx context.Context, p AnswerPayload, o registry.AnswerOffer) error {
+	if err := e.mayClick(*p.By); err != nil {
+		return err
 	}
 	if effect := wordsEffect(o.Answer); effect != registry.OptionText {
 		return fmt.Errorf("these words decide more than an answer (%s): answer in magnum", effect)
@@ -217,7 +227,7 @@ func (e *Engine) offerRefused(ctx context.Context, p AnswerPayload, err error) e
 	case errors.Is(err, registry.ErrSameLabels):
 		return errors.New("two options of the question have this label: answer in magnum")
 	case errors.Is(err, registry.ErrReceiptUsed):
-		return errors.New("this click answered another question before: nothing was sent")
+		return errors.New("this click did something else before: nothing was sent")
 	case errors.Is(err, registry.ErrStaleRevision):
 		if t, terr := e.reg.TaskByID(ctx, p.TaskID); terr == nil {
 			if all, qerr := e.reg.Questions(ctx, t.ID); qerr == nil {

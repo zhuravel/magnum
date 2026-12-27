@@ -420,6 +420,13 @@ type moveHooks struct {
 // matches and, when from is not nil, the state is one of from. When no row
 // matched it tells a missing row (ErrNotFound) from a moved one (ErrConflict).
 func (r *Registry) transition(ctx context.Context, table, keyCol, what string, key any, validStates map[string]bool, from []string, to string, u *update, hooks moveHooks) error {
+	return r.tx(ctx, func(tx *sql.Tx) error {
+		return transitionIn(ctx, tx, table, keyCol, what, key, validStates, from, to, u, hooks)
+	})
+}
+
+// transitionIn is transition in the caller's transaction tx.
+func transitionIn(ctx context.Context, tx *sql.Tx, table, keyCol, what string, key any, validStates map[string]bool, from []string, to string, u *update, hooks moveHooks) error {
 	if u.err != nil {
 		return fmt.Errorf("update %s %v: %w", what, key, u.err)
 	}
@@ -442,31 +449,29 @@ func (r *Registry) transition(ctx context.Context, table, keyCol, what string, k
 			args = append(args, s)
 		}
 	}
-	return r.tx(ctx, func(tx *sql.Tx) error {
-		if hooks.before != nil {
-			if err := hooks.before(tx); err != nil {
+	if hooks.before != nil {
+		if err := hooks.before(tx); err != nil {
+			return fmt.Errorf("transition %s %v: %w", what, key, err)
+		}
+	}
+	res, err := tx.ExecContext(ctx, q, args...)
+	if err != nil {
+		return fmt.Errorf("transition %s %v %v -> %s: %w", what, key, from, to, mapErr(err))
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		if hooks.after != nil {
+			if err := hooks.after(tx); err != nil {
 				return fmt.Errorf("transition %s %v: %w", what, key, err)
 			}
 		}
-		res, err := tx.ExecContext(ctx, q, args...)
-		if err != nil {
-			return fmt.Errorf("transition %s %v %v -> %s: %w", what, key, from, to, mapErr(err))
-		}
-		if n, _ := res.RowsAffected(); n > 0 {
-			if hooks.after != nil {
-				if err := hooks.after(tx); err != nil {
-					return fmt.Errorf("transition %s %v: %w", what, key, err)
-				}
-			}
-			return nil
-		}
-		var state string
-		err = tx.QueryRowContext(ctx, "SELECT state FROM "+table+" WHERE "+keyCol+" = ?", key).Scan(&state)
-		if err != nil {
-			return notFound(err, what, key)
-		}
-		return fmt.Errorf("transition %s %v -> %s: %w: state is %s, want one of %v", what, key, to, ErrConflict, state, from)
-	})
+		return nil
+	}
+	var state string
+	err = tx.QueryRowContext(ctx, "SELECT state FROM "+table+" WHERE "+keyCol+" = ?", key).Scan(&state)
+	if err != nil {
+		return notFound(err, what, key)
+	}
+	return fmt.Errorf("transition %s %v -> %s: %w: state is %s, want one of %v", what, key, to, ErrConflict, state, from)
 }
 
 // placeholders returns n comma-separated question marks.

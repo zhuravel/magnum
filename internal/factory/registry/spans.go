@@ -50,7 +50,12 @@ func insertSpan(ctx context.Context, tx *sql.Tx, taskID int64, from string, to s
 // Spans returns a task's spans oldest first; a task with none, or no task,
 // has an empty list.
 func (r *Registry) Spans(ctx context.Context, taskID int64) ([]Span, error) {
-	rows, err := r.db.QueryContext(ctx, "SELECT id, task_id, from_state, to_state, stage, waits_who, waits_what, on_you, reason, at FROM task_spans WHERE task_id = ? ORDER BY id", taskID)
+	return spansIn(ctx, r.db, taskID)
+}
+
+// spansIn is Spans on db, the registry or a transaction of it.
+func spansIn(ctx context.Context, db querier, taskID int64) ([]Span, error) {
+	rows, err := db.QueryContext(ctx, "SELECT id, task_id, from_state, to_state, stage, waits_who, waits_what, on_you, reason, at FROM task_spans WHERE task_id = ? ORDER BY id", taskID)
 	if err != nil {
 		return nil, fmt.Errorf("spans of task %d: %w", taskID, err)
 	}

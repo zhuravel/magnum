@@ -167,7 +167,7 @@ func TestAClickSentAgainAfterARestartGetsItsFirstResult(t *testing.T) {
 	if again := h.mustAnswer(reused); again.Result != first.Result {
 		t.Errorf("the receipt with another question says %q, want its first result %q", again.Result, first.Result)
 	}
-	if _, err := h.e.answerRequest(h.ctx, reused); err == nil || !strings.Contains(err.Error(), "this click answered another question before") {
+	if _, err := h.e.answerRequest(h.ctx, reused); err == nil || !strings.Contains(err.Error(), "this click did something else before") {
 		t.Errorf("the receipt on another question: %v, want it refused", err)
 	}
 }

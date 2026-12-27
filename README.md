@@ -6983,8 +6983,8 @@ owners = ["talkable"]                # the watch owners the App is installed on;
 
 ### Answers from Slack: `[buttons]`
 
-The factory daemon can take an answer to a task's question that a click in Slack sent. This is the daemon's side,
-the rules that such an answer must pass; [Slack buttons](#slack-buttons) has the two programs that bring it. Off by
+The factory daemon can take an answer to a task's question that a click in Slack sent, and let a waiting task go on.
+This is the daemon's side, the rules that such a click must pass; [Slack buttons](#slack-buttons) has the two programs that bring it. Off by
 default:
 
 ```toml
@@ -7011,7 +7011,22 @@ not start.
 - **Once.** The first answer wins, from Slack or from magnum. A later click hears "already answered" with the
   answer that stands. The same click sent again gets its first result, a refusal too: press again for a new try.
 
-Nothing else is taken from Slack: a retry, a stop, a push or a decision of that surface is refused.
+A click can also let a task that waits on you go on, as `magnum factory retry <task>` does. The daemon takes such a
+click, but `magnum buttons serve` offers no button for it yet.
+
+- **Only where to go on decides nothing.** The task waits at a stage before its first local review: the
+  investigation, the judge, a critic, the questions, the reproduction or the coding. The stage only runs again,
+  under the same checks, and the writer may get more fix turns, as after your retry. At the local review, QA, the PR
+  body, the ready card and the publish you go on in magnum: a retry there can overrule the writer, take back your end
+  of the review, or lead to the push.
+- **Never past a question.** While the task has an open question, also one that a retry in magnum would close, or
+  changes in its copy for you to look at, the click is refused.
+- **Only that wait.** The button is for one wait. When the task waits on you again, at the same stage and for the same
+  reason too, an old button does nothing and says so. The first click moves the task; another click hears that it
+  went on already, and the same click sent again gets its first result.
+- **Nothing beside it.** `--accept-qa`, `--accept-declined`, `--staging` and `--skip` are refused from Slack.
+
+Nothing else is taken from Slack: a stop, a push or a decision of that surface is refused.
 
 ### The alert spool: what needs you, for a watcher of the machine
 

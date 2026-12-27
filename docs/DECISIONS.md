@@ -50970,6 +50970,33 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Tests: internal/factory/answers_slack_test.go, answers_slack_refused_test.go, answers_slack_push_test.go, answers_slack_review_test.go,
   asked_of_others_test.go and buttons_of_the_gate_test.go,
   internal/factory/registry/offers_test.go, internal/config/buttons_test.go. Migration 0014 of the factory's registry. No new dependency.
+- **2026-12-27: a click in Slack lets a waiting task go on once, for the wait it was made for.** The daemon's side of a
+  go-on button; the button itself comes later. It is a `retry` request of the surface `slack`, under `[buttons]`.
+  - One wait. A task can wait at the same stage twice for the same words, and an old button must not end the second
+    wait. The button names the id of the span that moved the task to you. One transaction checks that this span is the
+    task's newest, that the task still needs you at that stage, moves it, writes your input and binds the receipt
+    (`go_on_receipts`, unique for the receipt and for the span). A wait whose words change is a new span too, so its old button
+    is refused: a new press costs less than a go-on from a wait you did not see.
+  - Which stages. A closed list by what a stage does, not by its name: the investigation, the judge, the critics, the
+    questions, the reproduction and the coding. There a retry reads the same files under the same checks. It restarts
+    the counts of recoveries and gives the writer more fix turns, as your retry does.
+  - Not the local review and QA. A plain retry after a review's stop starts a fresh loop in which what the writer
+    declined no longer holds the change, and it takes back your end of the review. After QA's stop it sends declined
+    defects back, or lets pass the states a second walk could not reach. Each is a decision. The PR body is off the list
+    because the ready card is next and `push_when_recommended` may push it. Failures of the review that a
+    retry only repeats are refused with the rest: the rule reads the stage, not the failure.
+  - Also refused, more than needed on purpose: any open question, a stop's too (a retry in magnum closes it, which
+    waives what it asked); a task that was at a review before (its next pass may reach the card without another round);
+    a kind with no review ahead; changes left in the copy for you to look at, which a go-on may put back.
+  - One rule. `GoOnOffer` says whether a wait may go on and with which wait, or why not. The daemon asks it for a
+    click, and whoever offers the button asks the same function. The fields are compared with a payload that holds only
+    the click's own, so an accept, a skip, a staging env and any field added later are refused.
+  - After a restart the same request finishes what follows the move, as a stored answer does, whatever
+    `[buttons]` says by then. Once the task left work since, nothing more is done: closing a stop's question then would
+    close one that was asked after the click.
+  - The answer to a click says when nothing changed since the check's failure, without the line the command printed.
+  Tests: internal/factory/go_on_slack_test.go, internal/factory/coding_checks_test.go, internal/factory/registry/go_on_test.go. Migration 0015 of
+  the factory's registry. No new dependency.
 
 ## Learned rules
 

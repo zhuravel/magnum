@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -752,6 +753,33 @@ func TestARetryThatChangedNothingSinceTheFailureSaysSo(t *testing.T) {
 	}
 }
 
+// A click in Slack says so too, without the line the command printed, which
+// stays out of Slack.
+func TestAGoOnFromSlackThatChangedNothingSaysSoWithoutTheCommandsLine(t *testing.T) {
+	r := newCodingRig(t)
+	r.buttonsOn()
+	r.e.getenv = func(string) string { return "/usr/bin:/bin" }
+	task := r.codingTask("PR-12820", "bug")
+	r.startStage(task)
+	r.fix(task)
+	r.setLintCrash("Error: boom\n")
+	r.endTurns(task, 2)
+	r.retryAnswer(task.ID) // it closes the check's question, past which no click goes
+	var rec precheckRecord
+	if err := json.Unmarshal([]byte(r.readTaskFile(task.ID, precheckRecordFile)), &rec); err != nil {
+		t.Fatal(err)
+	}
+	r.e.toOperator(r.ctx, r.reload(task.ID), rec.Why, becauseStageStopped)
+	id, err := r.reg.EnqueueRequest(r.ctx, ReqRetry, r.goOnClick(r.reload(task.ID), "click"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.e.handleRequests(r.ctx)
+	if q := r.request(id); q.State != registry.RequestDone || !strings.Contains(q.Result, unchangedWords) || strings.Contains(q.Result, "boom") {
+		t.Fatalf("the click is %s: %q, want it to say nothing changed and not the command's line", q.State, q.Result)
+	}
+}
+
 // A retry after a commit at the branch says nothing of nothing changed: the
 // head moved, so the checks run on another change.
 func TestARetryAfterTheHeadMovedSaysNothingOfNothingChanged(t *testing.T) {
@@ -776,7 +804,7 @@ func TestARetryAfterTheHeadMovedSaysNothingOfNothingChanged(t *testing.T) {
 // installs failed, with the line that says why.
 func TestAHealWhoseInstallsFailedSaysSo(t *testing.T) {
 	r := installsRig(t)
-	task := r.codingTask("PR-12394", "bug")
+	task := r.codingTask("PR-12820", "bug")
 	r.fix(task)
 	r.setLintCrash("Could not find rubocop-rails-2.30.0 in locally installed gems (Bundler::GemNotFound)\n")
 	r.bundleFails = "Could not reach host index.rubygems.org. Check your network connection and try again.\n"

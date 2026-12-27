@@ -58,12 +58,13 @@ var ErrSameLabels = errors.New("factory registry: two options of the question ha
 // you took the recommendation reads it (tookRecommendation).
 func SameLabel(a, b string) bool { return strings.TrimSpace(a) == strings.TrimSpace(b) }
 
-// ErrOfferExpired is returned for a first answer from Slack whose request is
+// ErrOfferExpired is returned for a first click in Slack whose request is
 // older than its MaxAge: whoever clicked was told that nothing was done.
 var ErrOfferExpired = errors.New("factory registry: the click's request is too old")
 
-// ErrReceiptUsed is returned for a receipt that gave another answer before.
-var ErrReceiptUsed = errors.New("factory registry: the receipt gave another answer")
+// ErrReceiptUsed is returned for a receipt that did something else before:
+// it gave another answer, or let a task go on.
+var ErrReceiptUsed = errors.New("factory registry: the receipt did something else before")
 
 // AlreadyAnsweredError refuses an answer from Slack to a question that is
 // answered: Answer is the answer that stands. It is an ErrConflict.
@@ -186,7 +187,10 @@ func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string,
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		}
-		if err := r.offerInTime(ctx, tx, o); err != nil {
+		if err := unusedReceipt(ctx, tx, "go_on_receipts", o.Receipt); err != nil {
+			return err
+		}
+		if err := r.clickInTime(ctx, tx, o.Receipt, o.MaxAge); err != nil {
 			return err
 		}
 		if err := offerFits(ctx, tx, q, o); err != nil {
@@ -220,17 +224,30 @@ func (r *Registry) TakeOffer(ctx context.Context, o AnswerOffer) (result string,
 	return result, first, nil
 }
 
-// offerInTime refuses offer o when the request that its receipt sent is
-// older than o.MaxAge now, as its answer would be stored.
-func (r *Registry) offerInTime(ctx context.Context, tx *sql.Tx, o AnswerOffer) error {
+// unusedReceipt is ErrReceiptUsed when table, the receipts of the clicks that
+// did another thing, holds receipt.
+func unusedReceipt(ctx context.Context, tx *sql.Tx, table, receipt string) error {
+	var used bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM "+table+" WHERE receipt = ?)", receipt).Scan(&used); err != nil {
+		return err
+	}
+	if used {
+		return ErrReceiptUsed
+	}
+	return nil
+}
+
+// clickInTime refuses the first click of receipt when the request it sent is
+// older than maxAge now (0: any age), as what it does would be stored.
+func (r *Registry) clickInTime(ctx context.Context, tx *sql.Tx, receipt string, maxAge time.Duration) error {
 	var created time.Time
-	err := tx.QueryRowContext(ctx, "SELECT created_at FROM requests WHERE receipt = ?", o.Receipt).Scan(timeCol{&created})
+	err := tx.QueryRowContext(ctx, "SELECT created_at FROM requests WHERE receipt = ?", receipt).Scan(timeCol{&created})
 	switch {
-	case o.MaxAge == 0 || errors.Is(err, sql.ErrNoRows):
+	case maxAge == 0 || errors.Is(err, sql.ErrNoRows):
 		return nil
 	case err != nil:
 		return err
-	case r.now().Sub(created) > o.MaxAge:
+	case r.now().Sub(created) > maxAge:
 		return ErrOfferExpired
 	}
 	return nil
@@ -277,10 +294,12 @@ func offerFits(ctx context.Context, tx *sql.Tx, q Question, o AnswerOffer) error
 }
 
 // KeepReceiptResult keeps result as the first result of receipt, which the
-// same receipt gets again (TakeOffer). A result kept before stays.
+// same receipt gets again (TakeOffer, TakeGoOn). A result kept before stays.
 func (r *Registry) KeepReceiptResult(ctx context.Context, receipt, result string) error {
-	if _, err := r.db.ExecContext(ctx, "UPDATE answer_receipts SET result = ? WHERE receipt = ? AND result = ''", result, receipt); err != nil {
-		return fmt.Errorf("keep the result of a receipt: %w", err)
+	for _, table := range []string{"answer_receipts", "go_on_receipts"} { // a receipt is in one of them
+		if _, err := r.db.ExecContext(ctx, "UPDATE "+table+" SET result = ? WHERE receipt = ? AND result = ''", result, receipt); err != nil {
+			return fmt.Errorf("keep the result of a receipt: %w", err)
+		}
 	}
 	return nil
 }

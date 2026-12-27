@@ -745,8 +745,8 @@ type Engine struct {
 	// Linear (retryJira, linkedTicket), by task: a task waits for one at a
 	// time.
 	jiraTries map[int64]*jiraTry
-	// clickTries are the next tries of what follows an answer from Slack that
-	// is stored (tryClickAgain), by request.
+	// clickTries are the next tries of what follows a click in Slack that is
+	// stored (tryClickAgain), by request.
 	clickTries map[int64]time.Time
 	// jiraLeft is how many of the Jira tries the tick may still make
 	// (jiraTriesPerTick, none after a try Jira did not answer); the batch of

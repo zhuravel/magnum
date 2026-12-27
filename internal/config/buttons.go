@@ -5,16 +5,16 @@ import (
 	"regexp"
 )
 
-// Buttons is [buttons]: answers to the factory's questions from Slack. The
-// factory daemon takes such an answer only while it is on and only from the
-// one Slack user it names, whom it checks itself, whatever sent the
-// request. magnum holds no Slack token.
+// Buttons is [buttons]: answers to the factory's questions, and the go-on
+// of a task that waits on you, from Slack. The factory daemon takes such a
+// click only while it is on and only from the one Slack user it names, whom
+// it checks itself, whatever sent the request. magnum holds no Slack token.
 type Buttons struct {
-	// Enabled lets the factory take answers from Slack; false (the default)
+	// Enabled lets the factory take clicks in Slack; false (the default)
 	// refuses every request of that surface.
 	Enabled bool `toml:"enabled"`
 	// SlackTeam and SlackUser are the ids (not the names) of the workspace
-	// and of the one user who may answer; both are required while Enabled.
+	// and of the one user who may click; both are required while Enabled.
 	SlackTeam string `toml:"slack_team"`
 	SlackUser string `toml:"slack_user"`
 }
