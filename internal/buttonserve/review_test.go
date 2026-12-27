@@ -1,9 +1,11 @@
 package buttonserve
 
 import (
+	"database/sql"
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -335,20 +337,6 @@ func TestOnlyTheAttentionsOfMagnumsRuleGetACard(t *testing.T) {
 	}
 }
 
-// A held slot is normal: no list of what waits on you says that reviews wait for a slot, so no message is about one.
-func TestAHeldSlotMakesNoMessage(t *testing.T) {
-	r := newRig(t)
-	id := r.parks(7, attention.KindIdentityError)
-	if _, err := r.st.CreateSlot(t.Context(), store.Slot{Name: "review1", RepoFullName: "example/shop", Kind: store.SlotKindPool, Path: "/slots/review1",
-		State: store.SlotHeld, PRID: &id}); err != nil {
-		t.Fatal(err)
-	}
-	r.serve()
-	if l := r.list(); len(l.Waits) != 0 {
-		t.Errorf("the list is %+v, want nothing", l)
-	}
-}
-
 func TestARefusalOfTheReviewDaemonLeavesTheButtonsAndSaysWhy(t *testing.T) {
 	r := newRig(t)
 	id := r.parks(7, attention.KindNoReview)
@@ -594,7 +582,7 @@ func TestNoErrorAndNoSecretOfAPRIsInItsMessage(t *testing.T) {
 	r.serve()
 	w := r.waitOf(parkedKey)
 	b, err := json.Marshal(w)
-	if err != nil || strings.Contains(string(b), "ghp_") || strings.Contains(string(b), "/home/") || strings.Contains(w.Title, "\x1b") || w.Question != "Its review kept failing." {
+	if err != nil || strings.Contains(string(b), "ghp_") || strings.Contains(string(b), "/srv/") || strings.Contains(w.Title, "\x1b") || w.Question != "Its review kept failing." {
 		t.Errorf("the message is %s, %v", b, err)
 	}
 }
@@ -664,4 +652,160 @@ func TestAReviewClickThatTheDaemonFoundTooLateSaysSo(t *testing.T) {
 	if r.pr(id).Forced {
 		t.Error("the late click put a review in line")
 	}
+}
+
+// Serve read a request just before its deadline and was suspended after it. The daemon took the click meanwhile.
+func TestADeadlineJudgesNoReadMadeBeforeIt(t *testing.T) {
+	r := newRig(t)
+	id := r.parks(7, attention.KindNoReview)
+	r.serve()
+	w := r.post(r.waitOf(parkedKey))
+	r.stop()
+	c := r.cut(w)
+	if err := (reviewDesk{nil, r.server}).send(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	var once sync.Once
+	r.server.o.Now = func() time.Time { // the first look at the clock comes after the suspension
+		once.Do(r.tickReview)
+		return time.Now().Add(requestOver + time.Minute)
+	}
+	res, err := r.server.step(t.Context(), c)
+	if err != nil || res == nil || res.State != buttonwire.StateDone || !r.pr(id).Forced {
+		t.Errorf("the outcome is %+v, %v, forced %v; want the click that the daemon took", res, err, r.pr(id).Forced)
+	}
+}
+
+// cut is a click on the first button of w that serve wrote down and did not send before it ended.
+func (r *rig) cut(w buttonwire.Wait) click {
+	r.t.Helper()
+	take := takeOf(w.Offers[0], "e1", "")
+	take.Offer = hashID(take.Offer)
+	c, _, err := r.journal.begin(r.t.Context(), click{take: take, receipt: "receipt-1", state: buttonwire.StateRunning, outcome: wordsRuns, at: r.server.now()})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return c
+}
+
+// The registry forgets a request before it forgets what its click did.
+func TestAClickWhoseRequestIsForgottenIsFoundByItsReceipt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wait  func(r *rig) buttonwire.Wait
+		send  func(r *rig, c click) error
+		tick  func(r *rig)
+		db    func(r *rig) *sql.DB
+		words string
+	}{
+		"a review": {func(r *rig) buttonwire.Wait {
+			r.parks(7, attention.KindNoReview)
+			r.serve()
+			return r.waitOf(parkedKey)
+		},
+			func(r *rig, c click) error { return (reviewDesk{nil, r.server}).send(r.t.Context(), c) }, (*rig).tickReview, (*rig).magnumDB, inLine},
+		"a go-on": {func(r *rig) buttonwire.Wait { id := r.waitsAt("PR-1", "coding"); r.serve(); return r.waits(id) },
+			func(r *rig, c click) error { return r.server.enqueue(r.t.Context(), c) }, (*rig).tick, (*rig).rawDB, wordsWentOn},
+		"an answer": {func(r *rig) buttonwire.Wait {
+			id := r.asks("PR-1", ordinary("When?", "Now"))
+			r.serve()
+			return r.waits(id)
+		},
+			func(r *rig, c click) error { return r.server.enqueue(r.t.Context(), c) }, (*rig).tick, (*rig).rawDB, wordsDone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			w := r.post(tc.wait(r))
+			r.stop()
+			if err := tc.send(r, r.cut(w)); err != nil {
+				t.Fatal(err)
+			}
+			tc.tick(r)
+			if _, err := tc.db(r).ExecContext(t.Context(), "DELETE FROM requests"); err != nil {
+				t.Fatal(err)
+			}
+			r.serve()
+			r.wants("the click", r.ends("receipt-1"), buttonwire.StateDone, tc.words)
+		})
+	}
+}
+
+// Slack was away while the first attention ended: its card is still open there, and an edit would tell nobody.
+func TestALaterWaitIsANewMessageAlsoAfterAnEndThatSlackDidNotSee(t *testing.T) {
+	r := newRig(t)
+	id, task := r.parks(7, attention.KindNoReview), r.waitsAt("PR-1", "coding")
+	r.serve()
+	oldPR, oldTask := r.post(r.waitOf(parkedKey)), r.post(r.waits(task))
+	r.reviews(id)
+	r.retryInMagnum(task)
+	r.endedPR(parkedKey)
+	r.ended(task)
+	r.parkAgain(id, attention.KindNoReview)
+	r.waitAgain(task, planGone)
+	if w := r.waitOf(parkedKey); w.Reminded <= oldPR.Reminded {
+		t.Errorf("the later attention has reminded %d after %d, want a new message", w.Reminded, oldPR.Reminded)
+	}
+	if w := r.waits(task); w.Reminded <= oldTask.Reminded {
+		t.Errorf("the later wait has reminded %d after %d, want a new message", w.Reminded, oldTask.Reminded)
+	}
+}
+
+// An older copy of the journal was restored: it knows an end, and Slack shows a card that came after it.
+func TestAnOlderJournalClosesNoNewerCardBeforeTheRegistrySaysSo(t *testing.T) {
+	r := newRig(t)
+	id := r.parks(7, attention.KindNoReview)
+	r.serve()
+	w := r.post(r.waitOf(parkedKey))
+	r.stop()
+	if err := r.journal.end(t.Context(), parkedKey, "Reviewed.", r.now()); err != nil {
+		t.Fatal(err)
+	}
+	card := buttonwire.Card{Key: parkedKey, Revision: w.Revision + 5}
+	r.cards[parkedKey] = card
+	r.stGone = ".gone"
+	r.serve()
+	r.list()
+	r.server.look(t.Context())
+	if l := r.list(); len(l.Ended) != 0 {
+		t.Errorf("ended %+v while the registry did not read", l.Ended)
+	}
+	r.stop()
+	r.reviews(id)
+	r.stGone = ""
+	r.serve()
+	r.list()
+	if e := r.endedPR(parkedKey); e.Revision < card.Revision || e.Words == "Reviewed." {
+		t.Errorf("the end is %+v, want the card's own, in words that are true of it", e)
+	}
+}
+
+// A mute hides the offer and ends nothing, also when the journal does not know the card.
+func TestAMutedPREndsNoCardThatTheJournalForgot(t *testing.T) {
+	r := newRig(t)
+	id := r.parks(7, attention.KindNoReview)
+	r.serve()
+	old := r.post(r.waitOf(parkedKey))
+	r.stop()
+	if _, err := r.journal.db.ExecContext(t.Context(), "DELETE FROM waits"); err != nil {
+		t.Fatal(err)
+	}
+	r.setPR(id, func(u *store.PRUpdate) { u.Set("muted", true) })
+	r.serve()
+	r.list()
+	r.server.look(t.Context())
+	if l := r.list(); len(l.Ended) != 0 || len(l.Waits) != 0 {
+		t.Errorf("the list of a muted PR is %+v, want no end and no card", l)
+	}
+	r.setPR(id, func(u *store.PRUpdate) { u.Set("muted", false) })
+	if w := r.waitOf(parkedKey); w.Revision <= old.Revision || w.Reminded != old.Reminded {
+		t.Errorf("without the mute the wait is %+v, want the same message", w)
+	}
+	// The kind of another attention was never offered: the card is over.
+	r.stop()
+	if _, err := r.journal.db.ExecContext(t.Context(), "DELETE FROM waits"); err != nil {
+		t.Fatal(err)
+	}
+	r.parkAgain(id, attention.KindBlocked)
+	r.serve()
+	r.list()
+	r.endedPR(parkedKey)
 }

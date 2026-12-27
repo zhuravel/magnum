@@ -8454,9 +8454,9 @@ type Buttons struct {
 }
     Buttons is [buttons]: clicks in Slack. The factory daemon takes an answer
     to a question and the go-on of a task that waits on you, and the review
-    daemon a review of a parked PR or the release of a held slot, only while it
-    is on and only from the one Slack user it names, whom each checks itself,
-    whatever sent the request. magnum holds no Slack token.
+    daemon a review of a parked PR, only while it is on and only from the one
+    Slack user it names, whom each checks itself, whatever sent the request.
+    magnum holds no Slack token.
 
 type Config struct {
 	Daemon     Daemon     `toml:"daemon"`
@@ -46932,8 +46932,9 @@ func (s *Slack) Delete(ts string)
     Delete removes a message, as a person can.
 
 func (s *Slack) Deliver(envelope string, payload Object) Object
-    Deliver sends an interaction on the newest connection and waits for its
-    acknowledgement.
+    Deliver sends an interaction on the newest connection that is up and waits
+    for its acknowledgement. The one of a bridge that just stopped can look up
+    until a write fails.
 
 func (s *Slack) Do(w http.ResponseWriter, method string, body Object)
     Do is Slack's own answer.

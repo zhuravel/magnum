@@ -63,16 +63,19 @@ type factoryDesk struct {
 }
 
 func (d factoryDesk) sent(ctx context.Context, c click) (*request, error) {
-	q, stored, err := d.RequestByReceipt(ctx, c.receipt)
-	switch {
-	case errors.Is(err, registry.ErrNotFound):
-		return nil, nil //nolint:nilnil // no request is an answer, not a failure
-	case err != nil:
-		return nil, err
-	}
-	done := wordsDone
+	done, result := wordsDone, d.ReceiptResult
 	if c.offer.act == waitact.ActGoOn {
-		done = wordsWentOn
+		done, result = wordsWentOn, d.GoOnResult
+	}
+	q, stored, err := d.RequestByReceipt(ctx, c.receipt)
+	if errors.Is(err, registry.ErrNotFound) { // the registry can forget a request and still know what its click did
+		if _, err = result(ctx, c.receipt); errors.Is(err, registry.ErrNotFound) {
+			return nil, nil //nolint:nilnil // no request is an answer, not a failure
+		}
+		stored = true
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &request{stored: stored, done: done, failed: q.State == registry.RequestFailed, result: q.Result, created: q.Created,
 		used: factory.WentOnAlready(q.Result), expired: factory.Expired(q.Result)}, nil

@@ -30427,7 +30427,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   that fails the same way), and `Force` from a phone.
   Tests: `internal/store/clicks_test.go`, `internal/engine/clicks_test.go`, `internal/engine/review_click_test.go`,
   `internal/engine/release_click_test.go`, `internal/slots/release_click_test.go`. No new dependencies.
-- **2026-12-27: a parked PR gets a card with "Review again" in Slack, and a held slot gets none.** `magnum buttons serve`
+- **2026-12-27: a parked PR gets a card with "Review again" in Slack.** `magnum buttons serve`
   reads magnum's registry beside the factory's, and a click becomes the `review` request that the review daemon takes
   from Slack.
   - One rule and one path. `engine.OfferReviewAgain` says whether there is a card, for the list and again at the click.
@@ -30444,10 +30444,21 @@ skill versions); people add theirs to the sections before it, at the end of the 
     A newer commit in the same attention edits the message; a later attention is a message of its own.
   - The daemon parks a PR first and writes the event that dates the attention after it. A look between the two reads the
     attention that an earlier click ended, so a card is not offered for one that a click has taken.
-  - No release card. A held slot is normal, and no wait that `magnum needs` lists says that reviews wait for a slot: the
-    review daemon records that only per PR (its wait of the kind `slot`), as something that ends by itself. A card
-    needs such a wait first.
   - No change of the protocol and none of the journal's schema.
+  - The card says the limit: a judge that has its prompt may still finish its review of the old commit after a push.
+  After a review of the whole range, for every kind of card:
+  - A go-on is made of one moment. The task's spans are read first and again last, and a new one between them means that
+    the task moved: all is read again. Else the words of one wait could stand on the button of the next.
+    The questions are read with the task they belong to in the same way: between two batches the card would end and come back.
+  - A suppressed offer is no end. A mute, a fix at work or a request on its way hides the button, and a card that a lost
+    journal forgot stays open meanwhile. It ends when the registry says that the wait is over.
+  - An end is of the card that the journal knows. A card of a newer revision (an older copy of the journal) stays until
+    a good read settles it.
+  - A wait after an ended one is a new message, also when Slack did not see the end of the first.
+  - "Nothing was done" needs a read that began after the deadline, and a click whose request is gone is looked for by
+    its receipt before it counts as never sent.
+  - Absolute paths below a system's usual roots are masked in every text. Not every word with a slash: a title may name
+    a route.
   Tests: `internal/buttonserve/review_test.go`, `internal/waitact/waitact_test.go`, `internal/slackbridge/parts_test.go`,
   `internal/cli/buttons_test.go`. No new dependencies.
 

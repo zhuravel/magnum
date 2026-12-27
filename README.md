@@ -7029,8 +7029,7 @@ offers the button by the same rule.
 Nothing else is taken from Slack there: a stop, a push or a decision of that surface is refused.
 
 The review daemon takes two acts from a click in Slack, by the same `[buttons]` and the same two ids, which it reads at
-its start. Every other request of that surface is refused. `magnum buttons serve` offers a button for the first one. No
-button offers a release yet: this is the daemon's side.
+its start. Every other request of that surface is refused. `magnum buttons serve` offers a button for the review.
 
 - **Review a parked PR again.** Only a PR that needs your attention because its round failed, the model was overloaded,
   or the judge posted nothing. Every other attention has another remedy (a login, a decision, a Codex flag), so it is
@@ -12851,24 +12850,27 @@ the click counts.
   an answer (its kind is not `ordinary`) is listed without buttons and says "Answer in magnum". When the factory gives an
   open question such a kind, its buttons end. A question you asked of someone else comes after your own. A wait's key is
   the `key` of `magnum needs --json` and the `key_id` of the needs file. The other waits of `magnum needs` are not listed.
-  A held slot is normal and makes no message, and no wait of `magnum needs` says that reviews wait for a slot, so there is
-  no card for a release.
 - **Go on.** A task that waits on you with no open question gets a card with "Go on" only where the daemon would take
   it: at a stage before its first local review, where the stage just runs again. The card says why the task waits, at
   which stage and since when. A wait anywhere else gets no card. When the task waits on you again after it worked, that
   is a new message, and the older one loses its buttons. A question that opens takes the card's place. While
   an answer or a retry of the task is still with the daemon, no "Go on" is offered.
+- **When a card ends.** Only when the registry says that its wait is over. While something hides the button for a time
+  (a mute, a fix at work), a card that magnum does not know any more stays open. A wait that comes after an ended one is
+  always a new message, also when Slack did not see the end of the first.
 - **Review again.** A PR that needs your attention gets a card only where the review daemon would take the click: its
   review kept failing, the agents' service stayed overloaded, or its judge posted no review. The card says which of these
   in magnum's own words, the commit and since when. The error itself stays in magnum. The click starts an ordinary review, which posts as
   always. The message then says that the review is in line, not that it was posted. When a newer commit ends the
-  review before magnum told Slack, it says that. A newer commit before the click gives the same message a new button.
+  review before magnum told Slack, it says that. A judge that had its prompt by then may still post its review of the older
+  commit. A newer commit before the click gives the same message a new button.
   When the PR needs you again after another review, that is a new message.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
   in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on" and "Review again" have the same reminders. Two options with the same label get no button. A
   reminder keeps the message quiet, and asks again in a new message if the
   question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets new ones after 5.
-- **What the channel reads.** A message never shows an answer that you typed, in Slack or in magnum: it says where and
+- **What the channel reads.** Secrets and the absolute paths of a machine (`/home/…`, `/srv/…`, `/etc/…`) are masked; a
+  route such as `/api/v1/coupons` stays. A message never shows an answer that you typed, in Slack or in magnum: it says where and
   when the question was answered. If you click too late, you alone read the answer that stands.
 - **When a click's daemon does not run.** The message says which one, that nothing was done yet, and until when the daemon
   still takes the click. After that the buttons come back.

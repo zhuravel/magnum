@@ -142,6 +142,7 @@ type seen struct {
 	task        int64
 	title, link string
 	open        bool // it waits on you, and ask is its card
+	hidden      bool // it may wait all the same, and gets no card for now: that ends nothing
 	ask         waitact.Ask
 	over        *closure // why the card that stands is over; nil: it is not, or none stands
 }
@@ -187,8 +188,8 @@ func (s *Server) readTasks(ctx context.Context, known map[string]wait, lost map[
 // see is task t as it waits on you now: its question, else its go-on when the factory's rule offers one, never both;
 // and what became of its card old.
 func (s *Server) see(ctx context.Context, reg *registry.Registry, t registry.Task, old wait) (seen, error) {
+	t, qs, err := questions(ctx, reg, t)
 	x := seen{task: t.ID, title: title(t), link: s.link(t)}
-	qs, err := reg.Questions(ctx, t.ID)
 	if err != nil {
 		return x, err
 	}
@@ -199,7 +200,7 @@ func (s *Server) see(ctx context.Context, reg *registry.Registry, t registry.Tas
 	x.ask, x.open = waitact.Of(qs, t.QuestionRev, asked)
 	x.open = x.open && !taskOver(t)
 	if !x.open && t.State == registry.TaskNeedsYou {
-		if x.ask, x.open, err = s.goOn(ctx, reg, t.ID, qs); err != nil {
+		if x.ask, x.open, x.hidden, err = s.goOn(ctx, reg, t.ID); err != nil {
 			return x, err
 		}
 	}
@@ -209,35 +210,83 @@ func (s *Server) see(ctx context.Context, reg *registry.Registry, t registry.Tas
 	return x, err
 }
 
-// goOn is the card of the go-on that task id, whose questions qs were read before, waits for; false: none.
+// questions are the questions of t with the task they belong to: of a new batch read with the task of the one before, none
+// would be open, and the card would end for a moment and come back as a new message.
+func questions(ctx context.Context, reg taskReader, t registry.Task) (registry.Task, []registry.Question, error) {
+	for range 5 {
+		qs, err := reg.Questions(ctx, t.ID)
+		if err != nil {
+			return t, nil, err
+		}
+		now, err := reg.TaskByID(ctx, t.ID)
+		if err != nil {
+			return t, nil, err
+		}
+		if now.QuestionRev == t.QuestionRev && now.State == t.State {
+			return now, qs, nil
+		}
+		t = now
+	}
+	return t, nil, errors.New("the task moved at each read")
+}
+
+// taskReader is what questions and goOn read of the registry.
+type taskReader interface {
+	Spans(ctx context.Context, taskID int64) ([]registry.Span, error)
+	Questions(ctx context.Context, taskID int64) ([]registry.Question, error)
+	PendingRequests(ctx context.Context, limit int) ([]registry.Request, error)
+	TaskByID(ctx context.Context, id int64) (registry.Task, error)
+}
+
+// goOn is the card of the go-on that task id waits for; not open: none, and hidden: only for now.
 //
 // The daemon stores an answer first and moves the task then: between the two the task waits on you with nothing to
-// answer. The request is pending until both are done, so none is offered while one is, and the task is read again after.
-func (s *Server) goOn(ctx context.Context, reg *registry.Registry, id int64, qs []registry.Question) (waitact.Ask, bool, error) {
-	none := waitact.Ask{}
+// answer. The request is pending until both are done, so none is offered while one is. The questions are
+// read before the requests, and the task after them.
+func (s *Server) goOn(ctx context.Context, reg taskReader, id int64) (ask waitact.Ask, open, hidden bool, err error) {
+	// Each move of a task adds a span. So when none came while the rest was read, all of it is of one wait.
+	spans, err := reg.Spans(ctx, id)
+	for range 5 {
+		if err != nil {
+			return ask, false, false, err
+		}
+		ask, open, hidden, err = s.goOnAt(ctx, reg, id, spans)
+		if err != nil {
+			return ask, false, false, err
+		}
+		var after []registry.Span
+		if after, err = reg.Spans(ctx, id); err == nil && len(after) == len(spans) {
+			return ask, open, hidden, nil
+		}
+		spans = after
+	}
+	return ask, false, false, errors.New("the task moved at each read")
+}
+
+func (s *Server) goOnAt(ctx context.Context, reg taskReader, id int64, spans []registry.Span) (ask waitact.Ask, open, hidden bool, err error) {
+	qs, err := reg.Questions(ctx, id)
+	if err != nil {
+		return ask, false, false, err
+	}
 	pending, err := reg.PendingRequests(ctx, 0)
 	if err != nil {
-		return none, false, err
+		return ask, false, false, err
 	}
 	for _, q := range pending {
 		var of struct{ TaskID int64 }
 		if (q.Kind == factory.ReqAnswer || q.Kind == factory.ReqRetry) && json.Unmarshal(q.Payload, &of) == nil && of.TaskID == id {
-			return none, false, nil
+			return ask, false, true, nil
 		}
 	}
 	t, err := reg.TaskByID(ctx, id)
 	if err != nil {
-		return none, false, err
-	}
-	spans, err := reg.Spans(ctx, id)
-	if err != nil {
-		return none, false, err
+		return ask, false, false, err
 	}
 	w, err := factory.GoOnOffer(t, s.o.Config.Factory.Kinds[t.Kind], spans, qs)
 	if err != nil {
-		return none, false, nil //nolint:nilerr // the rule says why there is no button, and the page of the alerts tells of the wait
+		return ask, false, false, nil //nolint:nilerr // the rule says why there is no button, and the page of the alerts tells of the wait
 	}
-	return waitact.GoOn(t, w, spans[len(spans)-1].At), true, nil // w is of the newest span
+	return waitact.GoOn(t, w, spans[len(spans)-1].At), true, false, nil // w is of the newest span
 }
 
 // look brings the list to what the registry says now. A read that fails changes nothing.
@@ -285,16 +334,8 @@ func (s *Server) lookNow(ctx context.Context) error {
 	for _, x := range tasks {
 		old := known[x.key]
 		if !x.open {
-			if card, ok := lost[x.key]; ok && old.key == "" {
-				if err := s.j.endLost(ctx, x.key, card, "This does not wait any more. Look in magnum.", now); err != nil {
-					return err
-				}
-			}
-			if x.over != nil {
-				if err := s.j.end(ctx, x.key, x.over.ended(), now); err != nil {
-					return err
-				}
-				delete(s.shown, x.key)
+			if err := s.close(ctx, x, old, lost[x.key], now); err != nil {
+				return err
 			}
 			continue
 		}
@@ -330,15 +371,31 @@ func (s *Server) unread(tasks, prs bool) []buttonwire.Wait {
 	return out
 }
 
+// close writes down that the wait of x is over, when the registry says so. card is the revision of its card in Slack
+// when the journal does not know that one: what the journal knows is then not of it.
+func (s *Server) close(ctx context.Context, x seen, old wait, card int64, now time.Time) error {
+	switch {
+	case card > 0 && !x.hidden && (x.over != nil || !old.stands()):
+		delete(s.shown, x.key)
+		return s.j.endLost(ctx, x.key, card, "This does not wait any more. Look in magnum.", now)
+	case card == 0 && x.over != nil:
+		delete(s.shown, x.key)
+		return s.j.end(ctx, x.key, x.over.ended(), now)
+	}
+	return nil
+}
+
 // show gives the buttons of x and the wait with the revision they belong to: a new one for another ask, a due reminder,
-// buttons that grow old and a card above what the journal knows, which was lost; the same one otherwise. After a restart the ids are not known any more, so the same
-// revision gets a second set: the first one, which a message shows, works on.
+// buttons that grow old and a card above what the journal knows, which was lost; the same one otherwise. After a restart
+// the ids are not known any more, so the same revision gets a second set: the first one, which a message shows, works on.
 func (s *Server) show(ctx context.Context, x seen, old wait, card int64, now time.Time) (w wait, buttons []buttonwire.Offer, err error) {
 	ask, stands := x.ask, old.stands()
 	is := purpose{act: ask.Act, task: x.task, asked: ask.Revision, idx: ask.Index, expect: ask.Expect}
 	same := stands && (old.purpose == is || old.act == is.act && x.over != nil && x.over.still)
 	// Another wait of the task: a message of its own, for Slack announces no edit. The next question edits, as it did.
 	another := stands && !same && (old.act != waitact.ActAnswer || is.act != waitact.ActAnswer)
+	// So is one after a wait that ended: Slack may not have seen the end, and still shows the old card.
+	another = another || !old.ended.IsZero() && card <= old.revision
 	due := same && !old.remind.IsZero() && !now.Before(old.remind)
 	stale := old.remind.IsZero() && len(ask.Choices) > 0 && now.Sub(old.minted) >= renewAfter
 	w = old
@@ -463,11 +520,11 @@ func (s *Server) waiting(ctx context.Context, open []buttonwire.Card) (*buttonwi
 		if c.Revision > w.revision { // an unknown key has revision 0
 			lost[c.Key] = c.Revision
 		}
-		if !ok || listed[c.Key] || w.ended.IsZero() {
+		if !ok || listed[c.Key] || w.ended.IsZero() || c.Revision > w.revision { // the end of an earlier card says nothing of this one
 			continue
 		}
 		listed[c.Key] = true
-		e := buttonwire.Ended{Key: c.Key, Revision: max(w.revision, c.Revision), Words: w.words} // the key waits no more, whatever the card's revision
+		e := buttonwire.Ended{Key: c.Key, Revision: w.revision, Words: w.words}
 		if n := size(e); n <= room && len(l.Ended) < buttonwire.MaxEnded {
 			room -= n
 			l.Ended = append(l.Ended, e)

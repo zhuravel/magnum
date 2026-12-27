@@ -227,6 +227,7 @@ func (s *Server) step(ctx context.Context, c click) (*buttonwire.Result, error) 
 		return nil, err
 	}
 	defer func() { _ = d.Close() }()
+	asked := s.now() // before the read: what the daemon does until a deadline is then in a read that comes after it
 	q, err := d.sent(ctx, c)
 	switch {
 	case err != nil:
@@ -237,7 +238,7 @@ func (s *Server) step(ctx context.Context, c click) (*buttonwire.Result, error) 
 		return &buttonwire.Result{State: buttonwire.StateDone, Words: q.done}, nil
 	case q.failed:
 		return failed(ctx, d, c.offer, *q)
-	case s.now().Sub(q.created) > requestOver: // no daemon takes it any more, also one that only looks alive
+	case asked.Sub(q.created) > requestOver: // no daemon takes it any more, also one that only looks alive
 		r := refused(fmt.Sprintf(wordsTooLate, d.daemon()))
 		return &r, nil
 	}

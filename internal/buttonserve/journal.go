@@ -273,10 +273,12 @@ func (j *Journal) end(ctx context.Context, key, words string, at time.Time) erro
 	return err
 }
 
-// endLost writes down that the wait of key ended, which this journal does not know (it was lost).
+// endLost writes down that the wait of key ended, whose card of revision this journal does not know (it was lost, or is
+// an older copy).
 func (j *Journal) endLost(ctx context.Context, key string, revision int64, words string, at time.Time) error {
-	_, err := j.db.ExecContext(ctx, `INSERT OR IGNORE INTO waits (key, task, revision, asked_revision, idx, sign, minted_at, ended_at, end_words)
-		VALUES (?, 0, ?, 0, 0, '', ?, ?, ?)`, key, revision, stamp(at), stamp(at), words)
+	_, err := j.db.ExecContext(ctx, `INSERT INTO waits (key, task, revision, asked_revision, idx, sign, minted_at, ended_at, end_words)
+		VALUES (?, 0, ?, 0, 0, '', ?, ?, ?) ON CONFLICT (key) DO UPDATE SET revision = excluded.revision, remind_at = '',
+		ended_at = excluded.ended_at, end_words = excluded.end_words WHERE excluded.revision > revision`, key, revision, stamp(at), stamp(at), words)
 	return err
 }
 

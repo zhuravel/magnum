@@ -501,6 +501,24 @@ func TestAReminderStandsWhenItsQuestionChangesItsLook(t *testing.T) {
 	}
 }
 
+// A look that read the task right before its next questions came sees those: the card is edited, and does not end.
+func TestALookBetweenTwoBatchesOfQuestionsEndsNoCard(t *testing.T) {
+	r := newRig(t)
+	id := r.asks("PR-1", ordinary("When?", "Now"))
+	r.serve()
+	r.stop()
+	before, err := r.reg.TaskByID(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.reg.ReplaceQuestions(t.Context(), id, 2, []registry.Question{ordinary("Who?", "Ann")}); err != nil {
+		t.Fatal(err)
+	}
+	if x, err := r.server.see(t.Context(), r.reg, before, wait{}); err != nil || !x.open || x.ask.Question != "Who?" {
+		t.Errorf("the look saw %+v, %v; want the next question open", x, err)
+	}
+}
+
 func TestButtonsAreRenewedBeforeTheyExpireAndAnOldOneSaysSo(t *testing.T) {
 	r := newRig(t)
 	id := r.asks("PR-1", ordinary("When?", "Now"))

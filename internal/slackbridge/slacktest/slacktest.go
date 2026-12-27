@@ -234,28 +234,29 @@ func (s *Slack) Send(c *Conn, v any) {
 	}
 }
 
-// Deliver sends an interaction on the newest connection and waits for its acknowledgement.
+// Deliver sends an interaction on the newest connection that is up and waits for its acknowledgement. The one of a
+// bridge that just stopped can look up until a write fails.
 func (s *Slack) Deliver(envelope string, payload Object) Object {
 	s.t.Helper()
-	var c *Conn
+	s.mu.Lock()
+	delete(s.acks, envelope)
+	s.mu.Unlock()
+	b, _ := json.Marshal(Object{"type": "interactive", "envelope_id": envelope, "accepts_response_payload": payload["type"] == "view_submission", "payload": payload})
 	Eventually(s.t, "a connection that is up", func() bool {
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		if len(s.conns) == 0 {
+			s.mu.Unlock()
 			return false
 		}
-		c = s.conns[len(s.conns)-1]
+		c := s.conns[len(s.conns)-1]
+		s.mu.Unlock()
 		select {
 		case <-c.closed:
 			return false
 		default:
-			return true
+			return c.ws.Write(s.t.Context(), websocket.MessageText, b) == nil
 		}
 	})
-	s.mu.Lock()
-	delete(s.acks, envelope)
-	s.mu.Unlock()
-	s.Send(c, Object{"type": "interactive", "envelope_id": envelope, "accepts_response_payload": payload["type"] == "view_submission", "payload": payload})
 	return s.Ack(envelope)
 }
 

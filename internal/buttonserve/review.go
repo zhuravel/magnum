@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/engine"
@@ -138,12 +139,25 @@ func (s *Server) seePR(ctx context.Context, st *store.Store, key string, repo st
 		if err != nil {
 			return x, err
 		}
-		x.open = c == nil
+		x.open, x.hidden = c == nil, c != nil
+	} else {
+		x.hidden = suppressed(facts)
 	}
 	if old.stands() {
 		x.over, err = s.overReview(ctx, st, key, old.purpose)
 	}
 	return x, err
+}
+
+// suppressed: the attention of f is one that a review may end, and something beside it (a mute, a fix at work) keeps the
+// button away for now. The rule stays engine.OfferReviewAgain's.
+func suppressed(f engine.ReviewAgainFacts) bool {
+	f.Watched, f.Muted, f.CodexHeld, f.HeldReview, f.Fixing = true, false, false, false, false
+	if f.Since.IsZero() {
+		f.Since = time.Unix(1, 0) // it waits since a time that is not known
+	}
+	_, why := engine.OfferReviewAgain(f)
+	return why == ""
 }
 
 func prTitle(key string, pr store.PR) string {
@@ -229,23 +243,22 @@ func (d reviewDesk) alive() bool    { return d.s.o.AliveReview() }
 
 func (d reviewDesk) sent(ctx context.Context, c click) (*request, error) {
 	q, err := d.RequestByReceipt(ctx, c.receipt)
+	gone := errors.Is(err, store.ErrNotFound)
+	if err != nil && !gone {
+		return nil, err
+	}
+	// The click's record, not the request, says that it was taken, and how its review ended. It outlives the request.
+	did, ok, err := d.ClickByReceipt(ctx, c.receipt)
 	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return nil, nil //nolint:nilnil // no request is an answer, not a failure
 	case err != nil:
 		return nil, err
+	case ok:
+		return &request{stored: true, done: reviewWords(did)}, nil
+	case gone:
+		return nil, nil //nolint:nilnil // no request is an answer, not a failure
 	}
-	r := &request{failed: q.State == store.RequestFailed, result: store.Deref(q.Result), created: q.CreatedAt}
-	r.expired = q.HandledAt != nil && q.HandledAt.Sub(q.CreatedAt) > requestLife
-	// The click's record, not the request, says that it was taken, and how its review ended.
-	did, ok, err := d.ClickByReceipt(ctx, c.receipt)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		r.stored, r.done = true, reviewWords(did)
-	}
-	return r, nil
+	return &request{failed: q.State == store.RequestFailed, result: store.Deref(q.Result), created: q.CreatedAt,
+		expired: q.HandledAt != nil && q.HandledAt.Sub(q.CreatedAt) > requestLife}, nil
 }
 
 // reviewWords are the words of a click that magnum took: that its review was put in line, and once it ended, how. They

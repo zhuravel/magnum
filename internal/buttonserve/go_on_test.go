@@ -1,6 +1,7 @@
 package buttonserve
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -537,4 +538,108 @@ func TestJointALaterWaitClosesTheOlderMessage(t *testing.T) {
 	j.slack.Deliver("e1", j.slack.Click(next, "Go on"))
 	j.closed(next, "chose, ", wordsWentOn)
 	slacktest.Eventually(t, "the task at work", func() bool { return j.state(id) == registry.TaskActive })
+}
+
+// moving is a registry whose task goes on and waits again right before one of the reads of a look.
+type moving struct {
+	taskReader
+	before string
+	move   func()
+}
+
+func (m *moving) at(read string) {
+	if m.before == read && m.move != nil {
+		move := m.move
+		m.move = nil
+		move()
+	}
+}
+
+func (m *moving) Spans(ctx context.Context, id int64) ([]registry.Span, error) {
+	m.at("spans")
+	defer m.at("after the first spans")
+	return m.taskReader.Spans(ctx, id)
+}
+
+func (m *moving) Questions(ctx context.Context, id int64) ([]registry.Question, error) {
+	m.at("questions")
+	return m.taskReader.Questions(ctx, id)
+}
+
+func (m *moving) PendingRequests(ctx context.Context, limit int) ([]registry.Request, error) {
+	m.at("requests")
+	return m.taskReader.PendingRequests(ctx, limit)
+}
+
+func (m *moving) TaskByID(ctx context.Context, id int64) (registry.Task, error) {
+	m.at("task")
+	defer m.at("after the task")
+	return m.taskReader.TaskByID(ctx, id)
+}
+
+// The words of a card and the wait it is bound to are of one moment, wherever between the reads the task moves.
+func TestAGoOnIsMadeOfOneMoment(t *testing.T) {
+	for _, read := range []string{"spans", "after the first spans", "questions", "requests", "task", "after the task"} {
+		t.Run(read, func(t *testing.T) {
+			r := newRig(t)
+			id := r.waitsAt("PR-1", "coding")
+			r.serve()
+			r.stop()
+			const later = "the plan is empty"
+			m := &moving{r.reg, read, func() { r.retryInMagnum(id); r.waitAgain(id, later) }}
+			ask, ok, _, err := r.server.goOn(t.Context(), m, id)
+			if err != nil || !ok {
+				t.Fatalf("no card: %v", err)
+			}
+			spans, err := r.reg.Spans(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var w registry.Wait
+			if err := json.Unmarshal([]byte(ask.Expect), &w); err != nil || w.Span != spans[len(spans)-1].ID || ask.Question != later {
+				t.Errorf("the card says %q for the span %d of %d, %v", ask.Question, w.Span, spans[len(spans)-1].ID, err)
+			}
+		})
+	}
+}
+
+// An answer on its way hides the go-on for a moment. A card that the journal does not know stands until that is over.
+func TestAnAnswerOnItsWayEndsNoCardThatTheJournalForgot(t *testing.T) {
+	r := newRig(t)
+	id := r.waitsAt("PR-1", "coding")
+	r.cards[strconv.FormatInt(id, 10)] = buttonwire.Card{Key: strconv.FormatInt(id, 10), Revision: 5}
+	if _, err := r.reg.EnqueueRequest(t.Context(), factory.ReqAnswer, factory.AnswerPayload{TaskID: id, Revision: 1, Answers: map[int]string{0: "Now"}, Surface: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	r.serve()
+	r.list()
+	r.server.look(t.Context())
+	if l := r.list(); len(l.Ended) != 0 || len(l.Waits) != 0 {
+		t.Errorf("the list is %+v, want no end and no card", l)
+	}
+	r.tick()
+	r.waits(id)
+}
+
+// An answer that comes while a look reads offers no go-on: the task moves a moment after it.
+func TestAnAnswerDuringALookOffersNoGoOn(t *testing.T) {
+	for _, read := range []string{"spans", "after the first spans", "questions", "requests", "task", "after the task"} {
+		t.Run(read, func(t *testing.T) {
+			r := newRig(t)
+			id := r.asks("PR-1", ordinary("When?", "Now"))
+			r.serve()
+			r.stop()
+			m := &moving{r.reg, read, func() {
+				if _, err := r.reg.EnqueueRequest(t.Context(), factory.ReqAnswer, factory.AnswerPayload{TaskID: id, Revision: 1, Answers: map[int]string{0: "Now"}, Surface: "cli"}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := r.rawDB().ExecContext(t.Context(), "UPDATE questions SET state = 'answered', answer = 'Now', answered_at = asked_at WHERE task_id = ?", id); err != nil {
+					t.Fatal(err)
+				}
+			}}
+			if ask, open, _, err := r.server.goOn(t.Context(), m, id); err != nil || open {
+				t.Errorf("the card is %+v, %v, want none", ask, err)
+			}
+		})
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -147,7 +148,7 @@ func ReviewAgain(expect, kind, head string, since time.Time) Ask {
 	a := Ask{Act: ActReviewAgain, Expect: expect, Kind: "needs your attention", Asked: since,
 		Question: Text(strings.ToUpper(words[:1])+words[1:]+".", buttonwire.MaxQuestion),
 		Context: Text("It is at commit "+textx.ShortSHA(head)+". “Review again” starts an ordinary review of that commit, which posts on the PR as always. "+
-			"After a newer commit it reviews nothing.", buttonwire.MaxContext),
+			"A newer commit ends it, but a judge that has its prompt by then may still finish its review of the old one.", buttonwire.MaxContext),
 		Choices: withReminders(Choice{Group: buttonwire.GroupOption, Label: "Review again", Style: buttonwire.StylePrimary})}
 	a.Sign = sign(a)
 	return a
@@ -214,6 +215,10 @@ func sign(a Ask) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// systemPath finds an absolute path below a usual root of a system, beside those that alertspool.HidePaths hides. A
+// bare "/data", or any other first folder ("/api/v1/coupons"), is more often a route.
+var systemPath = regexp.MustCompile(`(^|[^A-Za-z0-9._~/-])(?:file://)?/(?:srv|opt|etc|usr|mnt|data|run|proc|sys|bin|sbin|nix|Library|System|Applications)/[^\s"'` + "`" + `,;()<>]+`)
+
 // Text is s as a message may hold it, cleaned as the alert spool cleans its needs file, but with its line breaks: no
 // invisible characters, its secrets masked, its absolute paths hidden, at most limit characters.
 func Text(s string, limit int) string {
@@ -221,7 +226,7 @@ func Text(s string, limit int) string {
 	for i, l := range lines {
 		lines[i] = alertspool.Clean(l) // first: a character that shows nothing would hide a secret from the scrub
 	}
-	s = alertspool.HidePaths(scrub.Text(strings.Join(lines, "\n")))
+	s = alertspool.HidePaths(systemPath.ReplaceAllString(scrub.Text(strings.Join(lines, "\n")), "$1(a path)"))
 	return textx.Clip(strings.TrimSpace(s), limit)
 }
 

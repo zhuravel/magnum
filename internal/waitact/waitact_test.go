@@ -229,7 +229,7 @@ func TestAReviewAgainSaysTheReasonInMagnumsWordsAndIsBoundToItsAttention(t *test
 	head := "0123456789abcdef0123456789abcdef01234567"
 	a := ReviewAgain(`{"pr_id":7}`, attention.KindFailed, head, since)
 	if a.Act != ActReviewAgain || a.Expect != `{"pr_id":7}` || a.Question != "Its review kept failing." || a.Kind != "needs your attention" || !a.Asked.Equal(since) ||
-		!strings.Contains(a.Context, "commit 0123456.") || strings.Contains(a.Context, head) || len(a.Options) != 0 {
+		!strings.Contains(a.Context, "commit 0123456.") || !strings.Contains(a.Context, "may still finish its review of the old one") || strings.Contains(a.Context, head) || len(a.Options) != 0 {
 		t.Errorf("the card is %+v", a)
 	}
 	if len(a.Choices) != 4 || a.Choices[0].Label != "Review again" || a.Choices[0].Group != buttonwire.GroupOption || a.Choices[0].Number != 0 {
@@ -243,5 +243,20 @@ func TestAReviewAgainSaysTheReasonInMagnumsWordsAndIsBoundToItsAttention(t *test
 	}
 	if u := ReviewAgain("{}", "of_a_later_build", head, since); u.Question != "Its review stopped." {
 		t.Errorf("a kind without words says %q", u.Question)
+	}
+}
+
+func TestAPathOfTheMachineIsHiddenAndARouteIsNot(t *testing.T) {
+	for _, p := range []string{"/srv/magnum/log", "/opt/app/x.rb", "/var/lib/magnum", "/etc/magnum-slack/config.json", "/root/.config", "/usr/local/bin/x",
+		"/mnt/work/a", "/data/copies/b", "/tmp/x", "/private/var/x", "/Volumes/Work/x", "/run/magnum-buttons/s", "/home/alice/x", "/Users/alice/x",
+		"file:///srv/magnum/log"} {
+		if got := Text("Read "+p+", then stop", 100); got != "Read (a path), then stop" {
+			t.Errorf("%s gives %q", p, got)
+		}
+	}
+	for _, s := range []string{"Add /api/v1/coupons", "Move app/data/export", "Drop /datasets/new and /users/7", "and/or", "Serve /data"} {
+		if got := Text(s, 100); got != s {
+			t.Errorf("%q became %q", s, got)
+		}
 	}
 }

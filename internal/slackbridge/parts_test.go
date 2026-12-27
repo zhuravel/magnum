@@ -851,7 +851,7 @@ func TestAReviewAgainIsACardWithOnePlainButton(t *testing.T) {
 	t.Parallel()
 	r := &record{Phase: phaseOpen, Wait: buttonwire.Wait{Key: "example/shop#7", Revision: 5, Title: "example/shop#7: Coupon <expiry>",
 		Link: "https://github.com/example/shop/pull/7", Kind: "needs your attention", Question: "Its judge posted no review.",
-		Context: "It is at commit 0123456. “Review again” starts an ordinary review of that commit, which posts on the PR as always. After a newer commit it reviews nothing.",
+		Context: "It is at commit 0123456. “Review again” starts an ordinary review of that commit, which posts on the PR as always. A newer commit ends it, but a judge that has its prompt by then may still finish its review of the old one.",
 		Since:   time.Unix(1700000000, 0).UTC(), Offers: []buttonwire.Offer{{ID: offerID("again"), Label: "Review again", Style: buttonwire.StylePrimary, Group: buttonwire.GroupOption},
 			{ID: offerID("r1"), Label: "Remind me in 1 hour", Group: buttonwire.GroupRemind}}}}
 	_, blocks := render(r, "n1")
@@ -859,7 +859,7 @@ func TestAReviewAgainIsACardWithOnePlainButton(t *testing.T) {
 needs your attention
 Since <!date^1700000000^{date_short_pretty} {time}|2023-11-14 22:13 UTC> · <https://github.com/example/shop/pull/7|Open>
 Its judge posted no review.
-It is at commit 0123456. “Review again” starts an ordinary review of that commit, which posts on the PR as always. After a newer commit it reviews nothing.
+It is at commit 0123456. “Review again” starts an ordinary review of that commit, which posts on the PR as always. A newer commit ends it, but a judge that has its prompt by then may still finish its review of the old one.
 [Review again]
 [Remind me in 1 hour]`
 	if got := cardText(blocks); got != want {

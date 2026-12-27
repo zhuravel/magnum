@@ -7,9 +7,8 @@ import (
 
 // Buttons is [buttons]: clicks in Slack. The factory daemon takes an answer
 // to a question and the go-on of a task that waits on you, and the review
-// daemon a review of a parked PR or the release of a held slot, only while
-// it is on and only from the one Slack user it names, whom each checks
-// itself, whatever sent the request. magnum holds no Slack token.
+// daemon a review of a parked PR, only while it is on and only from the one
+// Slack user it names, whom each checks itself, whatever sent the request. magnum holds no Slack token.
 type Buttons struct {
 	// Enabled lets the daemons take clicks from Slack; false (the default)
 	// refuses every request of that surface.
