@@ -16355,6 +16355,9 @@ type GitHubCost struct {
 	// Windows are the GraphQL rate-limit windows the daemon's calls answered
 	// in, oldest reset first, until 24 hours after their reset.
 	Windows []GitHubWindow `json:"windows,omitempty"`
+	// Unseen are the repositories GitHub did not show to the identity in the
+	// last hour (github_unseen.go), by name.
+	Unseen []GitHubUnseen `json:"unseen,omitempty"`
 }
     GitHubCost is the meter's record of one identity (KVGitHubCost).
 
@@ -16415,6 +16418,26 @@ type GitHubRate struct {
 	SeenAt    time.Time `json:"seen_at"` // when the call that answered it returned
 }
     GitHubRate is a GraphQL rate limit as a call answered it.
+
+type GitHubUnseen struct {
+	Repo  string    `json:"repo"`
+	Since time.Time `json:"since"`
+	Last  time.Time `json:"last"`
+	Calls int       `json:"calls"`
+	Op    string    `json:"op"`
+	// Told: the operator heard of it (noteGitHubUnseen).
+	Told bool `json:"told,omitempty"`
+}
+    GitHubUnseen is a repository GitHub does not show to an identity
+    (GitHubCost.Unseen): the first and the last read that failed for it,
+    how many did, and what the last one was for (GitHubOpWords says it).
+
+func (u GitHubUnseen) Live(now time.Time) bool
+    Live reports whether u's reads still failed within githubUnseenFor before
+    now.
+
+func (u GitHubUnseen) Text(identity string) string
+    Text is u of identity in words.
 
 type GitHubWindow struct {
 	ResetAt time.Time `json:"reset_at"` // UTC
@@ -33626,6 +33649,10 @@ type Call struct {
 	// matching ErrRateLimited), so the identity's budget is spent, whatever
 	// its last reading said.
 	RateLimited bool
+	// Unseen is the repository ("owner/name") a GraphQL call named that
+	// GitHub does not show to the client's login: it does not exist, or the
+	// token has no right to it. "" for any other call.
+	Unseen string
 }
     Call is one gh api command a Client ran, as its Meter hears of it.
 

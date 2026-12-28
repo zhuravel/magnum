@@ -2122,6 +2122,18 @@ limit (1,000 of 5,000) says so once for that window, with a `github.outside_spen
 "GitHub budget of zhuravel: 1,050 points of this window went to calls outside magnum (another tool on this
 login, or the agents' own gh)". Nothing waits for it: the floor below reads the budget left as before.
 
+A repository that GitHub does not show to an identity ("Could not resolve to a Repository") is said, not only
+logged: the fifth such read raises an urgent notification once (`github.repository_unseen`, and an
+`identity_failed` record of the [alert spool](#the-alert-spool-what-needs-you-for-a-watcher-of-the-machine)), and `magnum status` shows a line until an hour
+passes without one:
+
+```
+access:   zhuravel cannot see example/shop on GitHub: 5 reads failed since Dec 28 15:04, the last for auto-approval at 15:09
+```
+
+The identity's token has no right to the repository, or the repository is gone (`unseen` under
+`github.identities` in the JSON).
+
 Below `[github] budget_floor` points of an identity's budget (default 500 of 5,000; `0` turns it off;
 at most 5000), no new work that reads GitHub as that identity starts until the budget's reset:
 

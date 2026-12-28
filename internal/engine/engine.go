@@ -1881,6 +1881,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.noteMachine(ctx)
 	e.noteGitHubBudget(ctx)  // github_cost.go: a run of low budget begins or ends
 	e.noteGitHubOutside(ctx) // github_cost.go: a window's spend outside magnum reached a fifth
+	e.noteGitHubUnseen(ctx)  // github_unseen.go: an identity asks for a repository its token cannot see
 	e.flushGitHubCost(ctx, false)
 	e.noteLogRepeats(ctx)  // log_repeats.go
 	e.tendRebootDrain(ctx) // reboot_drain.go: its acknowledgement, once every start path of the tick ran

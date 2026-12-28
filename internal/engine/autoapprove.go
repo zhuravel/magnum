@@ -448,6 +448,28 @@ func (e *Engine) autoClient(id *config.Identity) (GitHub, autoApproveGitHub) {
 	return gh, ag
 }
 
+// approvalClient is the client that follows and withdraws approval a of
+// repo, as autoClient, and names its identity in a (not in the registry):
+// the one the repository's watch names now (ApproveAsFor) when it is the
+// same account, else the one that posted a, while that is still a's
+// account. An account can have one
+// identity per owner, each with a token that sees that owner's
+// repositories alone, and a change of the configuration, or of the
+// machine, leaves approvals behind whose old identity no longer sees them.
+func (e *Engine) approvalClient(repo store.Repo, a *store.AutoApproval) (GitHub, autoApproveGitHub) {
+	if id := ApproveAsFor(e.cfg, repo.FullName()); id != nil && strings.EqualFold(id.Login, a.Login) {
+		if gh, ag := e.autoClient(id); ag != nil {
+			a.Identity = id.Name
+			return gh, ag
+		}
+	}
+	id := e.cfg.IdentityByName(a.Identity)
+	if id != nil && a.Login != "" && !strings.EqualFold(id.Login, a.Login) {
+		return nil, nil // the name is another account's now
+	}
+	return e.autoClient(id)
+}
+
 // considerAutoApproval approves candidate c as the operator when its
 // repository opts in, the registry allows it (autoApproveRefusal), no
 // approval followed its latest review yet (one whose post failed is tried
@@ -776,9 +798,9 @@ func (e *Engine) followAutoApproval(ctx context.Context, a store.AutoApprovalPR,
 		e.closeAutoApproval(ctx, repo, a)
 		return
 	}
-	gh, ag := e.autoClient(e.cfg.IdentityByName(a.Identity))
+	gh, ag := e.approvalClient(repo, &a.AutoApproval)
 	if ag == nil {
-		return // its identity left the configuration: nothing to act as
+		return // its identity left the configuration, or is another account now: nothing to act as
 	}
 	switch a.State {
 	case store.AutoPosting:
@@ -821,7 +843,8 @@ func (e *Engine) resumeAutoPost(ctx context.Context, repo store.Repo, a store.Au
 	}
 	reviews, complete, err := gh.AllReviews(ctx, repo.Owner, repo.Name, a.PR.Number)
 	if err != nil {
-		if errors.Is(err, github.ErrRateLimited) { // any other failure is asked again on the next tick, unlogged
+		// Any other failure is asked again on the next tick, unlogged.
+		if errors.Is(err, github.ErrRateLimited) || errors.Is(err, github.ErrNotFound) || errors.Is(err, github.ErrForbidden) {
 			e.autoReadFailed(ctx, "find a post on GitHub", a.Identity, a.PRID, err)
 		}
 		return
@@ -1063,7 +1086,7 @@ func (e *Engine) endAutoApproval(ctx context.Context, repo store.Repo, pr store.
 // withdrawAutoApproval dismisses approval a as its identity with message:
 // the row goes dismissing (by, message, its attempts from 0; a row already
 // dismissing keeps its own), then dismissed once GitHub answers, no longer
-// has the review, or refuses (422) a review it lists as dismissed already
+// has the review (a 404, and its list lacks it), or refuses (422) a review it lists as dismissed already
 // (withdrawnOnGitHub), with review.auto_approval_withdraw_begin,
 // review.auto_approval_withdrawn or review.auto_approval_withdraw_failed.
 // The dismissal is pending (kvAutoWithdrawPending) from before it goes
@@ -1143,7 +1166,11 @@ func (e *Engine) withdrawAutoApproval(ctx context.Context, repo store.Repo, pr s
 	switch {
 	case err == nil:
 	case errors.Is(err, github.ErrNotFound):
-		ended, err = store.AutoEndedGone, nil
+		// GitHub answers 404 for a repository the token cannot see too:
+		// only a whole list of the PR's reviews without it says it is gone.
+		if e.withdrawnOnGitHub(ctx, gh, repo, pr.Number, a.ReviewID) == onGitHubGone {
+			ended, err = store.AutoEndedGone, nil
+		}
 	case errors.As(err, &apiErr) && apiErr.Status == 422:
 		switch e.withdrawnOnGitHub(ctx, gh, repo, pr.Number, a.ReviewID) {
 		case onGitHubGone:
@@ -1301,7 +1328,7 @@ func (e *Engine) requestUnapprove(ctx context.Context, p UnapprovePayload) (stri
 	case store.AutoDismissing:
 		return fmt.Sprintf("the automatic approval of %s is already being withdrawn; magnum will not approve it as you again", label), nil
 	}
-	gh, _ := e.autoClient(e.cfg.IdentityByName(live.Identity))
+	gh, _ := e.approvalClient(repo, &live)
 	if gh == nil {
 		return "", fmt.Errorf("identity %q has no GitHub client: dismiss review %d of %s on GitHub", live.Identity, live.ReviewID, label)
 	}

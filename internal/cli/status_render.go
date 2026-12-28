@@ -283,6 +283,11 @@ func statusRenderGitHub(w io.Writer, g statusGitHub, now time.Time) {
 		}
 		fmt.Fprintf(w, "%s%s\n", label, statusGitHubIdentityText(id, now))
 	}
+	for _, id := range g.Identities {
+		for _, u := range id.Unseen {
+			fmt.Fprintf(w, "access:   %s\n", statusSafe(u.Text(id.Identity), 0))
+		}
+	}
 }
 
 // statusGitHubIdentityText is one identity's line: the budget the last call

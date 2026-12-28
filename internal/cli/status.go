@@ -547,6 +547,9 @@ type statusGitHubIdentity struct {
 	// in (engine.GitHubWindow), oldest reset first, those that reset
 	// included.
 	Windows []statusGitHubRateWindow `json:"windows"`
+	// Unseen are the repositories GitHub did not show to the identity in the
+	// last hour (engine.GitHubUnseen).
+	Unseen []engine.GitHubUnseen `json:"unseen,omitempty"`
 }
 
 // statusGitHubRateWindow is one rate-limit window: what GitHub counted used

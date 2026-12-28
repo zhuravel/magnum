@@ -78,6 +78,9 @@ type GitHubCost struct {
 	// Windows are the GraphQL rate-limit windows the daemon's calls answered
 	// in, oldest reset first, until 24 hours after their reset.
 	Windows []GitHubWindow `json:"windows,omitempty"`
+	// Unseen are the repositories GitHub did not show to the identity in the
+	// last hour (github_unseen.go), by name.
+	Unseen []GitHubUnseen `json:"unseen,omitempty"`
 }
 
 // GitHubWindow is one GraphQL rate-limit window of an identity as the
@@ -327,6 +330,9 @@ func (m *githubMeter) add(identity string, call github.Call, now time.Time) {
 	if call.RateLimited {
 		c.refused(now)
 	}
+	if call.Unseen != "" {
+		c.unseen(call.Unseen, op, now)
+	}
 	c.prune(now)
 	m.dirty[identity] = true
 }
@@ -458,10 +464,11 @@ func (c *GitHubCost) refused(now time.Time) {
 func (c *GitHubCost) prune(now time.Time) bool {
 	oldest := now.UTC().Truncate(time.Hour).Add(-(githubCostHours - 1) * time.Hour)
 	expired := now.Add(-githubCostHours * time.Hour)
-	hours, windows := len(c.Hours), len(c.Windows)
+	hours, windows, unseen := len(c.Hours), len(c.Windows), len(c.Unseen)
 	c.Hours = slices.DeleteFunc(c.Hours, func(h GitHubHour) bool { return h.Hour.Before(oldest) })
 	c.Windows = slices.DeleteFunc(c.Windows, func(w GitHubWindow) bool { return w.ResetAt.Before(expired) })
-	return len(c.Hours) != hours || len(c.Windows) != windows
+	c.Unseen = slices.DeleteFunc(c.Unseen, func(u GitHubUnseen) bool { return !u.Live(now) })
+	return len(c.Hours) != hours || len(c.Windows) != windows || len(c.Unseen) != unseen
 }
 
 // clone is a deep copy of the record, for a write outside the lock.
@@ -477,6 +484,7 @@ func (c *GitHubCost) clone() GitHubCost {
 		out.Hours[i] = h
 	}
 	out.Windows = slices.Clone(c.Windows)
+	out.Unseen = slices.Clone(c.Unseen)
 	return out
 }
 

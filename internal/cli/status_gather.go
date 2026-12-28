@@ -629,6 +629,7 @@ func statusGitHubOf(c engine.GitHubCost, low *engine.GitHubLow, window, now time
 			id.SeenAt = &seenAt
 		}
 	}
+	id.Unseen = slices.DeleteFunc(slices.Clone(c.Unseen), func(u engine.GitHubUnseen) bool { return !u.Live(now) })
 	total, ops := c.Since(window)
 	id.WindowPoints, id.WindowCalls, id.WindowRESTCalls = total.Points, total.Calls, total.RESTCalls
 	for _, op := range ops {

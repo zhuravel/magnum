@@ -144,7 +144,7 @@ func (e *Engine) withdrawForChanges(ctx context.Context, repo store.Repo, pr sto
 	case live.State == store.AutoPosting:
 		return fmt.Errorf("an approval of yours on %s is being posted: try again in a moment", label)
 	}
-	gh, _ := e.autoClient(e.cfg.IdentityByName(live.Identity))
+	gh, _ := e.approvalClient(repo, &live)
 	if gh == nil {
 		return fmt.Errorf("identity %q has no GitHub client to withdraw your approval of %s (review %d): dismiss it on GitHub first", live.Identity,
 			label, live.ReviewID)

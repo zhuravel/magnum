@@ -193,6 +193,28 @@ func TestAGitHubBudgetPastItsResetIsNotShownAsLeft(t *testing.T) {
 	}
 }
 
+// A repository GitHub does not show to an identity has a line of its own
+// while the reads go on, and none an hour after the last.
+func TestStatusNamesTheRepositoriesAnIdentityCannotSee(t *testing.T) {
+	_, st, d, _ := statusFixture(t)
+	d.Now = func() time.Time { return ghNow }
+	since, last := ghNow.Add(-90*time.Minute), ghNow.Add(-time.Minute)
+	putGitHubCost(t, st, engine.GitHubCost{Identity: "zhuravel", Unseen: []engine.GitHubUnseen{
+		{Repo: "example/shop", Since: since, Last: last, Calls: 1826, Op: "auto_approve"},
+		{Repo: "example/old", Since: since, Last: ghNow.Add(-2 * time.Hour), Calls: 9, Op: "auto_approve"}}})
+	r, err := statusGather(context.Background(), d, statusOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	statusRender(&b, r)
+	want := fmt.Sprintf("access:   zhuravel cannot see example/shop on GitHub: 1826 reads failed since %s, the last for auto-approval at %s\n",
+		since.Local().Format("Jan 2 15:04"), ghClock(last))
+	if !strings.Contains(b.String(), want) || strings.Contains(b.String(), "example/old") {
+		t.Fatalf("status lacks %q, or names a repository of two hours ago:\n%s", want, b.String())
+	}
+}
+
 // Without a readable record (a daemon that does not meter yet) the line is
 // the radar's, as it was.
 func TestStatusKeepsTheRadarsGitHubLineWithoutCostRecords(t *testing.T) {

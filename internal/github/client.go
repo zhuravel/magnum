@@ -359,8 +359,15 @@ func (c *Client) graphqlOnce(ctx context.Context, op, query string, vars map[str
 	args := append([]string{"api", "graphql"}, ghHost...)
 	args = append(args, "--input", "-")
 	res, runErr := c.gh(ctx, op, args, body, false, nil)
-	var rate RateLimit // what the meter hears: the answer's rate limit, when it carried one
-	defer func() { c.meter(ctx, op, true, rate, err) }()
+	var rate RateLimit            // what the meter hears: the answer's rate limit, when it carried one
+	var unresolved []GraphQLError // what GitHub did not resolve in an answer it gave
+	defer func() {
+		heard := err
+		if heard == nil && len(unresolved) > 0 {
+			heard = &APIError{Op: op, Errors: unresolved}
+		}
+		c.meter(ctx, op, true, rate, heard)
+	}()
 	var exitErr *execx.ExitError
 	if runErr != nil && !errors.As(runErr, &exitErr) {
 		return RateLimit{}, nil, fmt.Errorf("github %s: %w", op, runErr)
@@ -402,6 +409,7 @@ func (c *Client) graphqlOnce(ctx context.Context, op, query string, vars map[str
 			rate = RateLimit(*rl.RateLimit)
 		}
 	}
+	unresolved = notFound
 	if fatal {
 		return RateLimit{}, nil, &APIError{Op: op, Status: httpStatus(res.Stderr), Errors: env.Errors}
 	}

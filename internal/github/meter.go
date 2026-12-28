@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -32,6 +33,24 @@ type Call struct {
 	// matching ErrRateLimited), so the identity's budget is spent, whatever
 	// its last reading said.
 	RateLimited bool
+	// Unseen is the repository ("owner/name") a GraphQL call named that
+	// GitHub does not show to the client's login: it does not exist, or the
+	// token has no right to it. "" for any other call.
+	Unseen string
+}
+
+// unseenRE reads the repository out of GitHub's GraphQL refusal.
+var unseenRE = regexp.MustCompile(`Could not resolve to a Repository with the name '([A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100})'`)
+
+// unseenRepo is Call.Unseen of a call that ended with err.
+func unseenRepo(err error) string {
+	if err == nil || !errors.Is(err, ErrNotFound) {
+		return ""
+	}
+	if m := unseenRE.FindStringSubmatch(err.Error()); m != nil {
+		return m[1]
+	}
+	return ""
 }
 
 // opKey carries the label WithOp puts into a context.
@@ -115,7 +134,7 @@ func callKind(op string) string {
 
 // meter tells the client's Meter of one gh api command, the call whose
 // error label is op, made with ctx, which failed with err (nil: it did
-// not). A Meter that panics never fails the call: the call's result is
+// not) or left err's nodes unresolved. A Meter that panics never fails the call: the call's result is
 // GitHub's, whatever the meter does with it.
 func (c *Client) meter(ctx context.Context, op string, graphql bool, rate RateLimit, err error) {
 	m := c.Meter
@@ -123,5 +142,6 @@ func (c *Client) meter(ctx context.Context, op string, graphql bool, rate RateLi
 		return
 	}
 	defer func() { _ = recover() }()
-	m(Call{Op: OpOf(ctx), Kind: callKind(op), GraphQL: graphql, Rate: rate, RateLimited: errors.Is(err, ErrRateLimited)})
+	m(Call{Op: OpOf(ctx), Kind: callKind(op), GraphQL: graphql, Rate: rate, RateLimited: errors.Is(err, ErrRateLimited),
+		Unseen: unseenRepo(err)})
 }

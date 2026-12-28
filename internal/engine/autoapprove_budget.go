@@ -79,13 +79,21 @@ func (e *Engine) autoReadHeld(identity string, prID int64) bool {
 // autoReadFailed notes a read of PR prID as identity that failed with err:
 // one GitHub refused for its rate limit is made again only after
 // identity's reset (autoRetryAt), and the log line, the refusal's only
-// one, says when.
+// one, says when; one GitHub does not let identity make (the PR or its
+// repository not found, or forbidden) again after autoUnseenRetry, and not
+// at every tick; any other at the next tick.
 func (e *Engine) autoReadFailed(ctx context.Context, what, identity string, prID int64, err error) {
 	if ctx.Err() != nil {
 		return
 	}
 	if !errors.Is(err, github.ErrRateLimited) {
-		e.log.Info("auto approval: "+what, "pr", prID, "err", err)
+		e.log.Info("auto approval: "+what, "pr", prID, "identity", identity, "err", err)
+		if errors.Is(err, github.ErrNotFound) || errors.Is(err, github.ErrForbidden) { // no next tick answers it
+			e.budgetMu.Lock()
+			e.initBudget()
+			e.autoRetry[prID] = e.now().Add(autoUnseenRetry)
+			e.budgetMu.Unlock()
+		}
 		return
 	}
 	until := e.autoRetryAt(identity)
@@ -96,6 +104,10 @@ func (e *Engine) autoReadFailed(ctx context.Context, what, identity string, prID
 	e.log.Info("auto approval: "+what+"; GitHub refused it for its rate limit, read again after the reset", "pr", prID,
 		"identity", identity, "until", until, "err", err)
 }
+
+// autoUnseenRetry is how long auto-approval waits before it reads a PR
+// again that GitHub does not show to the identity.
+const autoUnseenRetry = 15 * time.Minute
 
 // autoRetryAt is when auto-approval reads GitHub as identity again after
 // GitHub refused a read for its rate limit: the reset the meter knows for

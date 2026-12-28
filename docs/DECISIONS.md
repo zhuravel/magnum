@@ -30513,6 +30513,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
     by magnum itself without a click.
   Tests: `internal/clauth/clauth_test.go`, `internal/engine/account_switch_test.go`,
   `internal/buttonserve/account_test.go`, `internal/factory/runtime/claude_login_test.go`. No new dependencies.
+- **An approval is followed as the identity its watch names now, and a repository an identity cannot see is said
+  (2026-12-28).** After the move to a server, 27 standing approvals recorded the plain gh identity, whose token there
+  sees none of the private repositories; the watches name an identity per owner, of the same login. Magnum followed the
+  approvals as the recorded identity: about 5,200 reads failed in an hour, and an approval that a later review had to
+  withdraw stood. Now:
+  - Following, withdrawing and `magnum unapprove` use the identity that would approve in the repository today when its
+    login is the approval's, else the recorded one. The row is not rewritten: it says who posted.
+  - A 404 for a dismissal ends the row as gone only when GitHub's list of the PR's reviews, read well, lacks the
+    review. GitHub answers 404 for a repository the token cannot see too.
+  - A read of an approval that GitHub answers with a 403 or a 404 is made again after 15 minutes, not at every tick.
+  - The meter of GitHub calls keeps, per identity, the repositories GitHub did not resolve. The fifth such read says it
+    once (an event, an urgent notification, an `identity_failed` record of the alert spool), and `magnum status` shows
+    an `access:` line until an hour passes without one. One failed read is no alert: a repository can be renamed.
 
 ## The factory (2026-11-03)
 
