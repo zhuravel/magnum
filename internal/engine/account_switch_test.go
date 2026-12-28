@@ -592,10 +592,10 @@ func TestTheOldClaudeLoginOnceMoreForgetsNoSwitch(t *testing.T) {
 	r.wants(r.enqueue(ReqSwitchAccount, r.asks("r1")), store.RequestDone, "and its pause is lifted")
 	r.advance(2 * time.Minute)
 	r.pause() // the new account's
-	for _, login := range []string{loginOld, loginNew} {
+	for _, login := range []string{loginOld, loginOld, loginNew} {
 		r.login.set(login, time.Time{})
 		r.e.checkClaudeLogin(r.ctx)
-		r.advance(2 * time.Minute)
+		r.advance(2 * time.Hour) // no Claude process starts for longer than a switch is looked at
 	}
 	if !r.paused() {
 		t.Error("the new account's pause is over")
@@ -618,6 +618,48 @@ func TestAPauseAfterAnExpiredOneHasItsOwnStart(t *testing.T) {
 	r.advance(3 * time.Hour)
 	if next := limit(time.Hour); !next.Equal(r.clock.Now()) {
 		t.Errorf("the pause after it began at %s, want now, %s", next, r.clock.Now())
+	}
+}
+
+// A hold for a lost login that is reported again after its short recheck time
+// ran out is the same hold: `magnum needs` says since when.
+func TestALoginHoldReportedAgainKeepsItsStart(t *testing.T) {
+	r := newSwitchRig(t, agents.KindCodex)
+	key := store.KVToolPausedReason(r.kind)
+	lost := func() time.Time {
+		r.e.pauseTool(r.ctx, pipeline.Pause{Tool: r.kind, Kind: string(agents.HealthLoginRequired)})
+		since, err := r.st.KVSince(r.ctx, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return since[key].At
+	}
+	first := lost()
+	r.advance(2 * loginRecheck)
+	if again := lost(); !again.Equal(first) {
+		t.Errorf("the hold began at %s, and its second report says %s", first, again)
+	}
+}
+
+// A pool or a repository can give its panes a config directory of its own.
+func TestAPoolWithALoginOfItsOwnIsOfferedNoAccount(t *testing.T) {
+	storetest.Parallel(t)
+	env := map[string]string{"CLAUDE_CONFIG_DIR": "/other"}
+	for name, set := range map[string]func(*config.Config){
+		"pool":              func(c *config.Config) { c.Pools = append(c.Pools, config.Pool{Env: env}) },
+		"repo":              func(c *config.Config) { c.Repos = append(c.Repos, config.Repo{Env: env}) },
+		"factory's repo":    func(c *config.Config) { c.Factory.Repos = append(c.Factory.Repos, config.FactoryRepo{Env: env}) },
+		"a pool without it": func(c *config.Config) { c.Pools = append(c.Pools, config.Pool{Env: map[string]string{"X": "/other"}}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newSwitchRig(t, agents.KindClaude)
+			r.pause()
+			set(r.cfg)
+			pauses, err := AccountPauses(r.ctx, r.st, r.cfg, r.clock.Now())
+			if err != nil || (len(pauses) == 0) != (name != "a pool without it") {
+				t.Errorf("the pauses are %+v, %v", pauses, err)
+			}
+		})
 	}
 }
 

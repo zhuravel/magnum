@@ -182,12 +182,12 @@ func (r *Runtime) lift(kind, why string, whos ...string) {
 	r.liftBefore(kind, why, time.Time{}, whos...)
 }
 
-// liftBefore is lift, but a usage pause stays unless it is from before at;
-// a zero at lifts it whatever its age.
+// liftBefore is lift for a switch of the account at at: only a usage pause
+// from before it ends. A zero at is no such switch, and lifts as lift does.
 func (r *Runtime) liftBefore(kind, why string, at time.Time, whos ...string) {
 	r.mu.Lock()
 	p := r.pauses[kind]
-	if p == nil || !slices.Contains(whos, p.who) || p.who == pauseUsage && !at.IsZero() && !p.since.Before(at) {
+	if p == nil || !slices.Contains(whos, p.who) || !at.IsZero() && (p.who != pauseUsage || !p.since.Before(at)) {
 		r.mu.Unlock()
 		return
 	}

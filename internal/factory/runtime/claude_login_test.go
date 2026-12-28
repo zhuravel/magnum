@@ -69,6 +69,31 @@ func TestASwitchFromSlackLiftsTheFactorysOlderUsagePauseAlone(t *testing.T) {
 	}
 }
 
+// A login hold after a switch from Slack is of the new account: the login that
+// shows then lifts none, and one that somebody changed by hand does.
+func TestTheLoginOfASwitchFromSlackLiftsNoLoginHold(t *testing.T) {
+	g := newRig(t)
+	var at time.Time
+	g.r.d.AccountSwitched = func(context.Context, string) (time.Time, bool, error) { return at, false, nil }
+	look := func(login string) bool {
+		g.mu.Lock()
+		g.claudeFP = login
+		g.mu.Unlock()
+		g.r.checkClaudeLogin(g.ctx)
+		return g.r.paused(agents.KindClaude) != nil
+	}
+	look("acct-a")
+	at = g.clock.Now()
+	g.clock.Add(time.Minute)
+	g.r.pause(g.ctx, agents.KindClaude, pauseLogin, g.clock.Now().Add(72*time.Hour))
+	if !look("acct-b") {
+		t.Error("the switch's login lifted the hold")
+	}
+	if look("acct-c") {
+		t.Error("another account later left the hold")
+	}
+}
+
 // The login that shows after a switch from Slack is the switch's: it lifts
 // only a usage pause from before it, and while the switch runs none. The next
 // change is somebody's own, and lifts whatever pause there is.

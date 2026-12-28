@@ -92,14 +92,11 @@ func (e *Engine) checkClaudeLogin(ctx context.Context) {
 	}
 	kept, had := e.getKV(ctx, KVClaudeLogin)
 	same := had && kept == login.Fingerprint
-	at, switched := e.kvTime(ctx, kvClaudeSwitched)
-	if switched && (!same || now.Sub(at) > switchLookFor) { // an old process may write the old account once more
-		e.delKV(ctx, kvClaudeSwitched)
-	}
-	if same {
+	if same { // also after a switch: an old process may write the old account once more
 		return
 	}
-	if switched { // account_switch.go did the rest at the switch, whose time stays the login's
+	if _, switched := e.kvTime(ctx, kvClaudeSwitched); switched { // account_switch.go did the rest at the switch, whose time stays the login's
+		e.delKV(ctx, kvClaudeSwitched)
 		e.setKV(ctx, KVClaudeLogin, login.Fingerprint)
 		return
 	}

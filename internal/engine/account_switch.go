@@ -137,21 +137,22 @@ func AccountPauses(ctx context.Context, st *store.Store, cfg *config.Config, now
 	return out, nil
 }
 
-// ownLogin reports whether a role of kind, the review's or the factory's,
-// runs with a config directory of its own: its login is then not the one that
-// clauth switches. For Codex the home that magnum and clauth take is none.
+// ownLogin reports whether a role of kind, the review's or the factory's, may
+// run with a config directory of its own, from its env or that of a pool or a
+// repository: its login is then not the one that clauth switches. For Codex
+// the home that magnum and clauth take is none.
 func ownLogin(cfg *config.Config, kind string) bool {
-	return slices.ContainsFunc(slices.Concat(cfg.AllRoles(), cfg.Factory.Roles), func(r config.Role) bool {
-		env := cfg.RoleEnv(r)
-		home := env["CODEX_HOME"]
-		switch {
-		case r.AgentKind() != kind:
-			return false
-		case kind == agents.KindClaude:
+	own := func(env map[string]string) bool {
+		if kind == agents.KindClaude {
 			return env["CLAUDE_CONFIG_DIR"] != ""
 		}
+		home := env["CODEX_HOME"]
 		return home != "" && filepath.Clean(paths.Expand(home)) != filepath.Clean(usage.DefaultCodexHome())
-	})
+	}
+	return slices.ContainsFunc(slices.Concat(cfg.AllRoles(), cfg.Factory.Roles), func(r config.Role) bool { return r.AgentKind() == kind && own(cfg.RoleEnv(r)) }) ||
+		slices.ContainsFunc(cfg.Pools, func(p config.Pool) bool { return own(p.Env) }) ||
+		slices.ContainsFunc(cfg.Repos, func(r config.Repo) bool { return own(r.Env) }) ||
+		slices.ContainsFunc(cfg.Factory.Repos, func(r config.FactoryRepo) bool { return own(r.Env) })
 }
 
 // requestSwitchAccount answers a click for another account, on the heavy

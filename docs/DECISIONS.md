@@ -30491,7 +30491,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
     in the factory. While a switch runs, the minute checks of the logins wait for it, and the factory takes the first new
     login after a switch for the switch's.
   - **No offer for a login that clauth does not switch:** a role of the kind with its own `CLAUDE_CONFIG_DIR` or
-    `CODEX_HOME` (`ownLogin`). The kind has one pause for all its roles, so one such role is enough.
+    `CODEX_HOME` (`ownLogin`), or a pool or a repository whose env has one. The kind has one pause for all its roles, so one is enough.
   - **A reading counts for 5 minutes** when clauth calls it `Cached`. Its `stale` is never set for Codex, and it calls a
     reading `Cached` as soon as one poll is late, so `Fresh` alone would take buttons away at random.
   - **It reuses what follows a changed login:** the login's time is the switch's, older sessions restart after their
