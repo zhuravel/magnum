@@ -1268,6 +1268,9 @@ func TestAFailedSettleLeavesNoHeldRefOrFile(t *testing.T) {
 func TestTheStartRemovesHeldRefsAndFilesNoRowNames(t *testing.T) {
 	h, mg := holdMerged(t)
 	clone := h.slot("review1").MainClone
+	if err := os.MkdirAll(clone, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := mg.UpdateRef(h.ctx, clone, HeldMergeRef(77), fixMergeHead); err != nil {
 		t.Fatal(err)
 	}
@@ -1290,6 +1293,27 @@ func TestTheStartRemovesHeldRefsAndFilesNoRowNames(t *testing.T) {
 	}
 	h.e.sweepHeldOrphans(h.ctx)
 	wantNoHeld(t, h, mg)
+}
+
+// The rows of removed slots keep the path of a clone that is gone (after a
+// move to another machine, dozens): git is not run there, where each run
+// would log a failure at every start.
+func TestTheStartSweepsNoCloneThatIsGone(t *testing.T) {
+	h, mg := holdMerged(t)
+	gone, there := filepath.Join(t.TempDir(), "gone"), t.TempDir()
+	for _, dir := range []string{gone, there} {
+		if err := mg.UpdateRef(h.ctx, dir, HeldMergeRef(77), fixMergeHead); err != nil {
+			t.Fatal(err)
+		}
+		h.e.sweepHeldRefs(h.ctx, mg, dir, nil)
+	}
+	refs := mg.heldRefs()
+	if _, ok := refs[gone+" "+HeldMergeRef(77)]; !ok {
+		t.Errorf("held refs = %v: git ran in the clone that is gone", refs)
+	}
+	if _, ok := refs[there+" "+HeldMergeRef(77)]; ok {
+		t.Errorf("held refs = %v: the ref of the clone that is there stayed", refs)
+	}
 }
 
 // The review's bug (H1): a diff past execx's cap came back cut and was

@@ -915,11 +915,17 @@ func (e *Engine) heldClones(ctx context.Context, rows map[int64]string) []string
 }
 
 // sweepHeldRefs deletes the refs under refs/magnum/held/ of dir that no
-// row of rows (by PR id, to the clone it names) names in dir.
+// row of rows (by PR id, to the clone it names) names in dir. A folder that
+// is gone holds none and is no fault: the rows of removed slots keep their
+// clone's path, also of the machine magnum ran on before.
 func (e *Engine) sweepHeldRefs(ctx context.Context, hg heldGit, dir string, rows map[int64]string) {
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		e.log.Debug("fix: no held refs to sweep in a clone that is gone", "clone", dir)
+		return
+	}
 	refs, err := hg.RefsUnder(ctx, dir, "refs/magnum/held/")
 	if err != nil {
-		return // a clone that is gone, or no git: nothing to sweep
+		return // no git there: nothing to sweep
 	}
 	for _, ref := range refs {
 		id, err := strconv.ParseInt(strings.TrimPrefix(ref, "refs/magnum/held/"), 10, 64)

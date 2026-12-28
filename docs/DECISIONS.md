@@ -30611,6 +30611,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   the daemon was down, is not said, since the channel works. Rejected: a record
   per failed message (the retries would page again and again), and the program's own error text (a record carries no
   free text).
+- **The sweep of held refs passes a clone that is gone** (2026-12-28). At each start it looked in the clone of every
+  slot row, also of removed slots. After the move to another machine 35 of those folders exist no more, and each
+  start logged 35 failed git runs. A folder that does not exist is skipped with a debug line. The rows stay: they
+  are history.
 
 ## The factory (2026-11-03)
 
