@@ -35,8 +35,8 @@ import (
 // The bounds of needs-<daemon>.json. Lengths are in characters (runes); a
 // longer text is cut on a word and ends in "…".
 const (
-	MaxNeedsBytes = 16 << 10 // the file
-	MaxNeeds      = 5        // its items; count says how many wait in all
+	MaxNeedsBytes = 64 << 10 // the file
+	MaxNeeds      = 40       // its items; count says how many wait in all
 	MaxOptions    = 6        // an item's options
 
 	maxTitle    = 120

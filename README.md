@@ -7140,8 +7140,8 @@ file is one line):
    "url":"https://jira.example.com/browse/EX-12","command":"magnum factory --goto 13"}]}
 ```
 
-- `count` is how many things wait, `items` the first 5 of them in the daemon's own order
-  (mostly the oldest wait first). `v`, `written_at`,
+- `count` is how many things wait, `items` the first 40 of them in the daemon's own order
+  (mostly the oldest wait first), fewer when their text fills the file. `v`, `written_at`,
   `daemon`, `count` and `items` are always there, and in an item `key_id`, `kind` (`task`, `pr`, `factory` or `pause`),
   `key` and `command`; any other field with nothing to say is left out, never null.
 - `key_id` is the wait's stable key, the `key` of the same item in `magnum needs --json`: printable ASCII, at
@@ -7157,7 +7157,7 @@ file is one line):
 - `author` is the author of an item's PR, a GitHub login.
 - The title, the question and the options come from tickets, PRs and agents: **untrusted plain text, not
   escaped**. magnum puts each on one line, drops control, bidirectional and zero-width characters, then takes
-  secrets and the machine's own paths out and cuts it (title 120 characters, question 300, an option 60, at most 6 options; the file 16
+  secrets and the machine's own paths out and cuts it (title 120 characters, question 300, an option 60, at most 6 options; the file 64
   KiB). A blocker of the factory and a pause have fixed words, never a command's output,
   and the key of a service that is down names its kind alone (`factory:infra@mysql`), with its place
   in the config when there are several of the kind (`factory:infra@postgres (2)`). A reader escapes it for where it shows it (for Slack `&`, `<` and `>`), and never runs or links it.

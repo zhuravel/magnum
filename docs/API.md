@@ -4929,8 +4929,8 @@ library and fsx alone.
 CONSTANTS
 
 const (
-	MaxNeedsBytes = 16 << 10 // the file
-	MaxNeeds      = 5        // its items; count says how many wait in all
+	MaxNeedsBytes = 64 << 10 // the file
+	MaxNeeds      = 40       // its items; count says how many wait in all
 	MaxOptions    = 6        // an item's options
 
 )

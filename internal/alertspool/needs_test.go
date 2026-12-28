@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -100,18 +101,33 @@ func TestTheTextOfANeedIsCleanedAndCappedAndNotEscaped(t *testing.T) {
 // last items go first, and count keeps the whole number.
 func TestTheFileOfNeedsIsBounded(t *testing.T) {
 	s, dir := testSpool(t)
+	log, _ := testLog()
+	const all = MaxNeeds + 5
+	n := Needs{At: at, Count: all}
+	for i := range all {
+		n.Items = append(n.Items, Need{KeyID: strconv.Itoa(i), Kind: NeedTask, Key: "EX-" + strconv.Itoa(i), Title: "Fix the totals", Command: "magnum factory"})
+	}
+	put(s, log, n, at)
+	s.WaitNeeds()
+	if _, w := readNeeds(t, dir, Review); w.Count != all || len(w.Items) != MaxNeeds || w.Items[0].KeyID != "0" || w.Items[MaxNeeds-1].KeyID != strconv.Itoa(MaxNeeds-1) {
+		t.Fatalf("count %d, %d items: want the first %d of %d", w.Count, len(w.Items), MaxNeeds, all)
+	}
 	wide := strings.Repeat("\U0001F600", 400) // four bytes each
-	n := Needs{At: at, Count: 9}
-	for range 9 {
-		n.Items = append(n.Items, Need{KeyID: "13", Kind: NeedTask, Key: wide, Title: wide, Question: wide,
+	n.Items = nil
+	for i := range all {
+		n.Items = append(n.Items, Need{KeyID: strconv.Itoa(i), Kind: NeedTask, Key: wide, Title: wide, Question: wide,
 			Options: []string{wide, wide, wide, wide, wide, wide, wide, wide}, Command: "magnum factory"})
 	}
-	log, _ := testLog()
 	put(s, log, n, at)
 	s.WaitNeeds()
 	data, w := readNeeds(t, dir, Review)
-	if len(data) > MaxNeedsBytes || w.Count != 9 || len(w.Items) == 0 || len(w.Items) > MaxNeeds || len(w.Items[0].Options) != MaxOptions {
+	if len(data) > MaxNeedsBytes || w.Count != all || len(w.Items) == 0 || len(w.Items) >= MaxNeeds || len(w.Items[0].Options) != MaxOptions {
 		t.Fatalf("%d bytes, count %d, %d items", len(data), w.Count, len(w.Items))
+	}
+	for i, it := range w.Items {
+		if it.KeyID != strconv.Itoa(i) {
+			t.Fatalf("item %d is %s: only the last ones go", i, it.KeyID)
+		}
 	}
 }
 

@@ -30565,6 +30565,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - **No command's output.** A stall's words can quote a retry's error or a slot's hold, so those have fixed words
     (`overduePageWhy`), as a pause has in the needs file.
   - The needs files also have a PR item's `author`.
+- **The needs files name every wait, not the first 5 (2026-12-28).** The page is read on a phone, with no terminal to
+  look the others up in, so `needs-<daemon>.json` holds up to 40 items in 64 KiB (5 in 16 KiB before). The order, the
+  fields and contract v1 stay; the last items still go when the bytes run out, and `count` still says how many wait. A
+  reader with the old bounds refuses a longer file and shows the count alone, so the reader is updated first.
 
 ## The factory (2026-11-03)
 
