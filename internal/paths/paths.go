@@ -518,6 +518,10 @@ func (l Layout) FactoryLog() string { return filepath.Join(l.Logs(), "factory.lo
 // started before a daemon-restart reaches the daemon after it.
 func (l Layout) HookSocket() string { return filepath.Join(l.State(), "run", "hooks.sock") }
 
+// OpenerSocket is where `magnum opener` takes the pages that a screen wants
+// your own machine to open (run/opener.sock under State; internal/opener).
+func (l Layout) OpenerSocket() string { return filepath.Join(l.State(), "run", "opener.sock") }
+
 // FactoryHookSocket is the factory daemon's hook socket
 // (run/factory-hooks.sock under State), HookSocket's twin.
 func (l Layout) FactoryHookSocket() string {

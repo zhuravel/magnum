@@ -78,6 +78,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
 | [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, nothing aloud while a call is on (its notifications still go out), and one summary line when such a hold ends that lasted a reminder's step; while another app plays sound, each line as its notifications alone, never said later. |
+| [opener](#opener) | Package opener hands a page that a screen wants to show to your own machine, when magnum runs on another one (stdlib only). |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
 | [pipeline](#pipeline) | Package pipeline runs one review round for a PR inside its herdr workspace: a readiness step in the checkout (the repository's prepare commands and ready probes and a Ruby check, readiness.go; failures only inform the judge), then the round's configured roles (config.Role: agent sessions on any configured kind, or shell commands) in stages (config.Config.Stages: the roles of a stage in parallel, then a check that they left HEAD and the tree as they found them, restoring both when not: no role may edit the checkout), then the judge, then verification on GitHub (the oracle for "review posted") and the optional dismissal of the identity's own stale CHANGES_REQUESTED. |
 | [postreview](#postreview) | Package postreview is `magnum post-review`, the judge's posting tool. |
@@ -42047,6 +42048,82 @@ func (st *State) Clone() *State
 
 ```
 
+## opener
+
+```text
+package opener // import "github.com/zhuravel/magnum/internal/opener"
+
+Package opener hands a page that a screen wants to show to your own machine,
+when magnum runs on another one (stdlib only).
+
+Your machine keeps one SSH connection open and runs `magnum opener` over it
+(Serve). A screen gives it a page's address through a Unix socket of magnum's
+state folder (Ask), whatever terminal the screen runs in. Serve writes the
+address to stdout as one JSON line, the program at your end opens it and answers
+on stdin, and the screen hears what became of it.
+
+The program at your end trusts nothing that arrives: it takes only the addresses
+it allows itself. This side sends only an https address.
+
+CONSTANTS
+
+const (
+	// AnswerWait bounds how long an Ask waits for your machine: a screen's
+	// key falls back to a link after it.
+	AnswerWait = 4 * time.Second
+)
+const Version = 1
+    Version is the version of the lines between Serve and your machine.
+
+
+VARIABLES
+
+var ErrNobody = errors.New("no machine of yours is connected (magnum opener)")
+    ErrNobody is Ask's answer when no machine of yours is connected.
+
+
+FUNCTIONS
+
+func Ask(ctx context.Context, socket, page string) error
+    Ask has your machine open page, through the Serve that listens on socket,
+    and returns once it did: ErrNobody when none listens, your machine's
+    refusal, or no answer within AnswerWait.
+
+func CheckURL(s string) error
+    CheckURL refuses an address that this side does not send: anything but an
+    https address of a host, without a user, in printable ASCII.
+
+func Serve(ctx context.Context, socket string, in io.Reader, out io.Writer) error
+    Serve listens on socket (its folder is made, for you alone) and passes
+    each page to your machine over out, its answers read from in. It ends
+    when in ends (the connection closed), out cannot be written, ctx is done,
+    or a newer Serve took the socket over, so a connection that hangs never
+    keeps a new one out. The socket's file stays: nobody listens on it then,
+    and the next Serve replaces it (removing it could take a newer one's).
+    A read of in or a write of out that hangs outlives Serve: the process ends.
+
+
+TYPES
+
+type Answer struct {
+	ID    int64  `json:"id"`
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+    Answer is your machine's answer to the Line ID: OK, or Error with why it did
+    not open the page.
+
+type Line struct {
+	V     int    `json:"v"`
+	Hello bool   `json:"hello,omitempty"`
+	ID    int64  `json:"id,omitempty"`
+	Open  string `json:"open,omitempty"`
+}
+    Line is a line of Serve to your machine: the first says Hello, each other
+    one asks to open the page Open and is answered with an Answer of its ID.
+
+```
+
 ## paths
 
 ```text
@@ -42427,6 +42504,10 @@ func (l Layout) NudgeState() string
     NudgeState is what `magnum nudge run` keeps between its passes, under State:
     what it said of each thing that waits on you, and when, so a restart does
     not say it all again.
+
+func (l Layout) OpenerSocket() string
+    OpenerSocket is where `magnum opener` takes the pages that a screen wants
+    your own machine to open (run/opener.sock under State; internal/opener).
 
 func (l Layout) Operator() string
     Operator holds the operator agent's runs, Operator()/<run>/ (the evidence it

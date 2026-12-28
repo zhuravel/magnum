@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
@@ -54,7 +55,7 @@ func (u GitHubUnseen) Text(identity string) string {
 
 // unseen counts one read of repo for op at now that GitHub did not resolve.
 func (c *GitHubCost) unseen(repo, op string, now time.Time) {
-	i := slices.IndexFunc(c.Unseen, func(u GitHubUnseen) bool { return u.Repo == repo })
+	i := slices.IndexFunc(c.Unseen, func(u GitHubUnseen) bool { return strings.EqualFold(u.Repo, repo) })
 	if i < 0 {
 		c.Unseen = append(c.Unseen, GitHubUnseen{Repo: repo, Since: now})
 		i = len(c.Unseen) - 1

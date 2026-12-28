@@ -397,7 +397,7 @@ func (a *factoryActions) talk(ctx context.Context, p factory.TalkPayload, l liai
 // runner: no registry of the board's is opened for it, and nothing is
 // recorded (it carries no words and no decision).
 func (a *factoryActions) OpenBrowser(ctx context.Context, url string) error {
-	return actOpenURL(ctx, daemonSys.runner(false, nil), url)
+	return actOpenURL(ctx, daemonSys.runner(false, nil), a.c.Layout, url)
 }
 
 // paneToOpen is the session of a task Open steps into: of its live ones,

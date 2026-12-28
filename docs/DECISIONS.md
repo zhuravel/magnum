@@ -30532,6 +30532,15 @@ skill versions); people add theirs to the sections before it, at the end of the 
   http or https address of printable ASCII, without a user, goes into the escape sequence. The link needs no setup on
   the Mac; the clipboard may be off in a terminal, so the text claims only the click and the paste of what it shows.
   A small opener on the Mac that opens the page by itself comes next; this stays what a key does without it.
+- **Your machine opens the page itself while it is connected (2026-12-28).** A socket forwarded by the SSH of each
+  screen would serve only the screens started over SSH, not the ones in a terminal app that runs its panes on the
+  server. So one connection serves all: your machine keeps `magnum opener` running over SSH (`internal/opener`), a key
+  hands the page to its socket, and the screen says "opened" only once your machine answered that it did. No answer
+  within 4 seconds, a refusal or no connection leaves the link above.
+  - The side that opens decides: it has its own list of hosts and paths, and Magnum sends it https addresses alone. An
+    agent on the server runs as the same user and can reach the socket, so the list must hold no page that acts by
+    being opened.
+  - A newer connection takes the socket over: one that hangs keeps nobody out.
 
 ## The factory (2026-11-03)
 

@@ -13508,7 +13508,11 @@ Off macOS, magnum works as follows:
   still runs `[herdr] urgent_push`). `magnum open` and the app raise run nothing and say what to do on your
   Mac instead. The keys that open a page on the screens (`b`, `t`) show its address in the footer as a link of your
   terminal, which a click opens (⌘-click in most terminals), and copy it to your clipboard where the terminal lets
-  programs do that; it stays until your next key. The daemons open no herdr client of a session that does not answer, and
+  programs do that; it stays until your next key. While a machine of yours is connected with `magnum opener`, it
+  opens the page itself instead: that machine runs `magnum opener` over an SSH connection it keeps open, gets each
+  page as a JSON line (`{"v":1,"id":7,"open":"https://…"}`) and answers on stdin (`{"id":7,"ok":true}`, or `"error"` with
+  why). The program at that end is yours to write: it must open only the https addresses of hosts it allows itself,
+  since what the server sends is data. The socket is `run/opener.sock` of the state folder, for your user alone. The daemons open no herdr client of a session that does not answer, and
   `reveal_on_attention` does nothing and logs nothing.
 - The memory hold counts a process whose parent is your `systemd --user` manager as orphaned, as it counts one
   whose parent is pid 1. The sweep of stray test processes stops a group under either, reads the working
