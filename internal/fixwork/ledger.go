@@ -98,6 +98,10 @@ type OpenVerdict struct {
 	// (BehindStop) or the day's cap of loops (BehindCap).
 	Behind     []string `json:"behind,omitempty"`
 	BehindHold string   `json:"behind_hold,omitempty"`
+	// Aside: rule 2's needs you is all that is open on the PR, and it waits
+	// aside of other work (asideAlone): the calls, or people's items the
+	// look raised.
+	Aside bool `json:"aside,omitempty"`
 	// NoFixer: the look would start a loop, and its start is refused until
 	// you move (Ledger.WaitNoFixer): the wait's end (Until) is only when the
 	// look asks again, and no loop comes after it by itself.
@@ -273,13 +277,17 @@ const OpenStalePolls = 4
 // (WaitNoFixer: no fixer can start on the PR), and the PR's current spell of activity
 // (Spell, the settle's).
 type Ledger struct {
-	Handed      map[string]time.Time `json:"handed,omitempty"`
+	Handed map[string]time.Time `json:"handed,omitempty"`
+	// HandedLast is when the newest loop that was handed a key began, by
+	// Handed's keys (Hand): a decision made since is new work (SortOpen).
+	HandedLast  map[string]time.Time `json:"handed_last,omitempty"`
 	Reviews     []string             `json:"reviews,omitempty"`
 	FixerHeads  []string             `json:"fixer_heads,omitempty"`
 	Cursor      int64                `json:"cursor,omitempty"`
 	Since       time.Time            `json:"since,omitzero"`
 	RaisedMsg   string               `json:"raised_msg,omitempty"`
 	Raised      []string             `json:"raised,omitempty"`
+	RaisedHead  string               `json:"raised_head,omitempty"` // the head it raised them at
 	Starts      []time.Time          `json:"starts,omitempty"`
 	Read        LedgerRead           `json:"read"`
 	Conflict    LedgerConflict       `json:"conflict"`
@@ -383,6 +391,7 @@ type Ledger struct {
 // factory's look changes its step's ledger in place (a prune, a seed, a
 // request's answer) and compares it with the one it read before it writes.
 func (l Ledger) Clone() Ledger {
+	l.HandedLast = maps.Clone(l.HandedLast)
 	l.Handed, l.Waited, l.Alerted, l.Nothing = maps.Clone(l.Handed), maps.Clone(l.Waited), maps.Clone(l.Alerted), maps.Clone(l.Nothing)
 	l.Reviews, l.FixerHeads, l.Raised, l.Starts = slices.Clone(l.Reviews), slices.Clone(l.FixerHeads), slices.Clone(l.Raised), slices.Clone(l.Starts)
 	l.Read.Cut, l.Read.Others, l.Read.Mine = slices.Clone(l.Read.Cut), slices.Clone(l.Read.Others), slices.Clone(l.Read.Mine)
@@ -434,6 +443,7 @@ type LookAsk struct {
 	Keys    []string  `json:"keys,omitempty"`
 	Why     string    `json:"why"`
 	Words   string    `json:"words,omitempty"`
+	Head    string    `json:"head,omitempty"` // the PR's head it was asked at
 	Request int64     `json:"request,omitempty"`
 	At      time.Time `json:"at"`
 	Print   string    `json:"print,omitempty"`
@@ -534,6 +544,34 @@ func lastActivity(pr store.PR) time.Time {
 	return pr.HeadChangedAt
 }
 
+// Hand records that a loop which began at began was handed the item of key,
+// seen at now: Handed keeps the first time, HandedLast the newest loop's.
+func (l *Ledger) Hand(key string, now, began time.Time) {
+	if l.Handed == nil {
+		l.Handed = map[string]time.Time{}
+	}
+	if _, ok := l.Handed[key]; !ok {
+		l.Handed[key] = now
+	}
+	if l.HandedLast == nil {
+		l.HandedLast = map[string]time.Time{}
+	}
+	if began.After(l.HandedLast[key]) {
+		l.HandedLast[key] = began
+	}
+}
+
+// decidedSince reports whether you decided it's twin after the newest loop
+// that was handed it began. A ledger of an earlier build knows the first
+// loop alone.
+func (l Ledger) decidedSince(it Item) bool {
+	last, ok := l.HandedLast[it.Key]
+	if !ok {
+		last = l.Handed[it.Key]
+	}
+	return it.TwinAt.After(last)
+}
+
 // HandedReview reports whether a loop worked on magnum's review of run.
 func (l Ledger) HandedReview(run string) bool { return slices.Contains(l.Reviews, ReviewKey(run)) }
 
@@ -555,6 +593,12 @@ func (l Ledger) RaisedHere(pr store.PR, kind string) bool {
 	return pr.State == store.PRNeedsAttention && kind == attention.KindFix && l.RaisedMsg != "" && store.Deref(pr.LastError) == l.RaisedMsg &&
 		len(l.Raised) > 0
 }
+
+// RaisedAt reports whether the raise l keeps was made at head. A raise at an
+// earlier head left magnum's row with the re-review of the push since, so
+// what still waits is raised again, and so is one of a build that kept no
+// head.
+func (l Ledger) RaisedAt(head string) bool { return l.RaisedHead == head }
 
 // leftToAuthor reports whether it, once still open, waits for the author
 // rather than a fixer where SortOpen sorts it: a loop was handed it
@@ -727,7 +771,7 @@ func (l Ledger) acceptedLeftover(it Item) bool {
 // them unanswered, and a fixer that answered one would answer for you, or
 // name it under Needs you, a loop's own attention the look never lifts.
 func acceptedWaits(items []Item, l Ledger) []Item {
-	return slices.DeleteFunc(slices.Clone(items), func(it Item) bool { return !l.acceptedLeftover(it) })
+	return slices.DeleteFunc(slices.Clone(items), func(it Item) bool { return it.Resolved || !l.acceptedLeftover(it) })
 }
 
 // SortOpen splits items by the ledger: work, never handed (and magnum's
@@ -736,7 +780,8 @@ func acceptedWaits(items []Item, l Ledger) []Item {
 // without a word, every thread a fixer resolved with no answer (no loop
 // can be handed it: the fixer's file leaves resolved threads out) and every
 // thread a fixer answered twice whose reviewer answered again (never work
-// again). A handed bot's review body or comment is seen: a receipt, a
+// again). A handed thread is work again once you decided its twin on the
+// same line after that loop. A handed bot's review body or comment is seen: a receipt, a
 // summary or a note, it drops out; so does a handed review body or comment
 // whose loop's fixer judged it to ask for nothing (Ledger.Nothing).
 func SortOpen(items []Item, l Ledger) (work, needs []Item) {
@@ -750,6 +795,8 @@ func SortOpen(items []Item, l Ledger) (work, needs []Item) {
 		case l.acceptedLeftover(it): // fix_open_needs.go: its reviewer approved since, so it waits for no one
 		case it.Kind == ItemFinding, it.Resolved:
 			needs = append(needs, it)
+		case l.decidedSince(it): // you decided its twin since a loop was handed it, if one was
+			work = append(work, it)
 		case it.Kind == ItemThread && it.FixerReplies >= 2:
 			needs = append(needs, it)
 		case handed && it.Class == ClassBot && it.Kind != ItemThread:
@@ -771,13 +818,14 @@ func (l Ledger) saidNothing(it Item) bool {
 }
 
 // waitsOf are the keys of the items of needs that a fixer's external file
-// lists (another reviewer's open thread, review body or comment: not one a
-// fixer resolved, which the file leaves out), sorted: the loop the look
-// starts beside them marks them waiting (FixState.Waits).
+// lists (another reviewer's open thread, review body or comment), sorted:
+// the loop the look starts beside them marks them waiting (FixState.Waits).
+// One a fixer resolved is among them, though the file leaves it out: it is
+// how besideRaise knows the loop.
 func waitsOf(needs []Item) []string {
 	var keys []string
 	for _, it := range needs {
-		if it.Class == ClassPerson && !it.Resolved && (it.Kind == ItemThread || it.Kind == ItemReview || it.Kind == ItemComment) {
+		if it.Class == ClassPerson && (it.Kind == ItemThread || it.Kind == ItemReview || it.Kind == ItemComment) {
 			keys = append(keys, it.Key)
 		}
 	}
@@ -801,6 +849,10 @@ type Item struct {
 	FixerReplies int    `json:"fixer_replies,omitempty"`
 	Resolved     bool   `json:"resolved,omitempty"`
 	Decision     bool   `json:"decision,omitempty"`
+	// TwinAt is when you decided another thread on the same line
+	// (ExternalItems.Twinned): the decision counts here too, so the item is
+	// work again for a loop that starts after it.
+	TwinAt time.Time `json:"twin_at,omitzero"`
 	// By is another reviewer's item's reviewer (Account form, "ghost" for
 	// none; a thread's first comment's author), and ChangesAt, for a review
 	// body that requests changes, when it got its latest word (its last

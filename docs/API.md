@@ -29718,6 +29718,10 @@ func AnswerOf(replies []agents.ThreadReply) string
 func AnsweredOf(entries []string, answered map[string]bool) []string
     AnsweredOf are the comment ids of entries that answered holds, sorted.
 
+func AskedKeys(keys []string, why string) bool
+    AskedKeys reports whether each of keys, items the look raised, is in the
+    thread of a call why asks (WithoutAsked).
+
 func AttachedTokens(body, prefix string) []string
     AttachedTokens are the tokens of the lines `![<token>](<attachment URL>)`,
     alone on their lines, whose token starts with prefix, each once, in the
@@ -31411,6 +31415,10 @@ func (x ExternalItems) AllDecisions() []ExternalThread
     the fixer left them: other reviewers' (Threads, Decision set), then magnum's
     own (Decisions).
 
+func (x ExternalItems) Decided() []ExternalThread
+    Decided are the threads of x that hold the author's decision (AllDecisions)
+    and those a decision in a twin thread counts for (TwinURL).
+
 func (x ExternalItems) HeldOpen(n NeedsYouEntry) bool
     HeldOpen reports whether x, an external file, gave its fixer the item
     of another reviewer that n names open: the thread of its comment id,
@@ -31421,6 +31429,15 @@ func (x ExternalItems) Holding(held []HeldThread) (ExternalItems, []HeldThread)
     Holding is x with held, the threads a loop holds (HeldThread), as Held,
     but for those that hold the author's decision (Decisions), which it returns
     apart (decided): the fixer builds those, so the hold on them lifts.
+
+func (x ExternalItems) Twinned() ExternalItems
+    Twinned is x with each unanswered thread that holds no decision of the
+    author's, while another on the same path and line does (AllDecisions,
+    the one decided last), marked with that decision (TwinURL) and no longer
+    waiting: two reviewers who say the same of a line get one decision.
+    The fixer judges how far it answers this thread, and asks only for what is
+    missing. A thread whose reviewer approved since (Accepted) asks nothing more
+    and stays as it is. The lists of x are copied.
 
 func (x ExternalItems) Unanswered() (threads, conversation int)
     Unanswered counts the items of x that nobody answered: threads and
@@ -31469,18 +31486,29 @@ func (r ExternalRemark) ChangesAt() time.Time
     and for one read back from a file.
 
 type ExternalThread struct {
-	CommentID   int64             `json:"comment_id"`
-	URL         string            `json:"url"`
-	Path        string            `json:"path"`
-	Line        int               `json:"line,omitempty"`
-	Outdated    bool              `json:"outdated"`
-	Answered    bool              `json:"answered"`
-	Decision    bool              `json:"decision,omitempty"`
-	DecisionURL string            `json:"decision_url,omitempty"`
-	Waits       bool              `json:"waits,omitempty"`
-	Comments    []ExternalComment `json:"comments"`
-	Omitted     int               `json:"omitted,omitempty"`
-	Called      bool              `json:"-"`
+	CommentID   int64  `json:"comment_id"`
+	URL         string `json:"url"`
+	Path        string `json:"path"`
+	Line        int    `json:"line,omitempty"`
+	Outdated    bool   `json:"outdated"`
+	Answered    bool   `json:"answered"`
+	Decision    bool   `json:"decision,omitempty"`
+	DecisionURL string `json:"decision_url,omitempty"`
+	Waits       bool   `json:"waits,omitempty"`
+	// TwinURL is the author's decision in another thread on the same line
+	// (Twinned), which counts here too, as far as it answers this one.
+	TwinURL  string            `json:"twin_decision_url,omitempty"`
+	Comments []ExternalComment `json:"comments"`
+	Omitted  int               `json:"omitted,omitempty"`
+	Called   bool              `json:"-"`
+	// TwinAt (not in the file) is when the author made the decision at
+	// TwinURL, which the look reads.
+	TwinAt time.Time `json:"-"`
+	// Side (not in the file) is the side of the diff the thread is on
+	// (github.Thread.DiffSide), "FILE" for one on the whole file: a line of
+	// the old file and one of the new file can have the same number, and a
+	// whole file's thread reads as one of line 1.
+	Side string `json:"-"`
 	// Accepted (not in the file): its reviewer approved the PR after its
 	// latest word (AcceptedBy), which the look reads.
 	Accepted bool `json:"-"`
@@ -31565,6 +31593,11 @@ type Facts struct {
 	// wait beside a loop on other work (rule 2), which the engine carries
 	// them through to its end.
 	Calls []attention.FixCall
+	// RaiseAside: the attention is the look's own raise of what loops left
+	// (Raised), with no call beside it but Calls and those you decided: the
+	// raised items wait beside a loop on other work as Calls do (rule 2; the
+	// factory's look sets it).
+	RaiseAside bool
 	// Left is what the fix loop held for you left (its calls and entries,
 	// as its record carries them), when the attention is that loop's end
 	// (the factory's look sets it; magnum's own look never does): beside a
@@ -32026,6 +32059,10 @@ type Item struct {
 	FixerReplies int    `json:"fixer_replies,omitempty"`
 	Resolved     bool   `json:"resolved,omitempty"`
 	Decision     bool   `json:"decision,omitempty"`
+	// TwinAt is when you decided another thread on the same line
+	// (ExternalItems.Twinned): the decision counts here too, so the item is
+	// work again for a loop that starts after it.
+	TwinAt time.Time `json:"twin_at,omitzero"`
 	// By is another reviewer's item's reviewer (Account form, "ghost" for
 	// none; a thread's first comment's author), and ChangesAt, for a review
 	// body that requests changes, when it got its latest word (its last
@@ -32087,12 +32124,18 @@ func SortOpen(items []Item, l Ledger) (work, needs []Item)
     SortOpen splits items by the ledger: work, never handed (and magnum's review
     no loop worked on), and needs, handed and still open (a person's, magnum's,
     a conflict, a bot's thread), every finding a fixer skipped without a word,
-    every thread a fixer resolved with no answer (no loop can be handed it:
-    the fixer's file leaves resolved threads out) and every thread a fixer
-    answered twice whose reviewer answered again (never work again). A handed
-    bot's review body or comment is seen: a receipt, a summary or a note,
+    every thread a fixer resolved with no answer (no loop can be handed it: the
+    fixer's file leaves resolved threads out) and every thread a fixer answered
+    twice whose reviewer answered again (never work again). A handed thread is
+    work again once you decided its twin on the same line after that loop. A
+    handed bot's review body or comment is seen: a receipt, a summary or a note,
     it drops out; so does a handed review body or comment whose loop's fixer
     judged it to ask for nothing (Ledger.Nothing).
+
+func WithoutAsked(items []Item, why string) []Item
+    WithoutAsked is items without those in the threads of the calls why,
+    the attention of a fix loop held for you, asks: you are asked about them in
+    the fixer's own words, so a raise of the item says less.
 
 type ItemsInput struct {
 	Read      LookRead
@@ -32191,13 +32234,17 @@ type LaterWork struct{ Description, Base bool }
     or the job was given a conflict all the same.
 
 type Ledger struct {
-	Handed      map[string]time.Time `json:"handed,omitempty"`
+	Handed map[string]time.Time `json:"handed,omitempty"`
+	// HandedLast is when the newest loop that was handed a key began, by
+	// Handed's keys (Hand): a decision made since is new work (SortOpen).
+	HandedLast  map[string]time.Time `json:"handed_last,omitempty"`
 	Reviews     []string             `json:"reviews,omitempty"`
 	FixerHeads  []string             `json:"fixer_heads,omitempty"`
 	Cursor      int64                `json:"cursor,omitempty"`
 	Since       time.Time            `json:"since,omitzero"`
 	RaisedMsg   string               `json:"raised_msg,omitempty"`
 	Raised      []string             `json:"raised,omitempty"`
+	RaisedHead  string               `json:"raised_head,omitempty"` // the head it raised them at
 	Starts      []time.Time          `json:"starts,omitempty"`
 	Read        LedgerRead           `json:"read"`
 	Conflict    LedgerConflict       `json:"conflict"`
@@ -32345,6 +32392,10 @@ func (l *Ledger) DropStaleHolds(head string, reviewed time.Time)
     the fix copy's databases made at another head: the look's step keeps only
     what holds the PR's head now.
 
+func (l *Ledger) Hand(key string, now, began time.Time)
+    Hand records that a loop which began at began was handed the item of key,
+    seen at now: Handed keeps the first time, HandedLast the newest loop's.
+
 func (l Ledger) HandedReview(run string) bool
     HandedReview reports whether a loop worked on magnum's review of run.
 
@@ -32375,6 +32426,11 @@ func (l *Ledger) NoteWaited(needs []Item, now time.Time)
     resolved, never handed, too). A reviewer stays there for the PR's life:
     an approval of theirs and a new change request can come in one read.
     A ledger that Resolves notes nothing.
+
+func (l Ledger) RaisedAt(head string) bool
+    RaisedAt reports whether the raise l keeps was made at head. A raise at an
+    earlier head left magnum's row with the re-review of the push since, so what
+    still waits is raised again, and so is one of a build that kept no head.
 
 func (l Ledger) RaisedCalls(pr store.PR, kind string) []LookCall
     RaisedCalls are l's look calls a reader shows as calls (the factory screen's
@@ -32508,6 +32564,7 @@ type LookAsk struct {
 	Keys    []string  `json:"keys,omitempty"`
 	Why     string    `json:"why"`
 	Words   string    `json:"words,omitempty"`
+	Head    string    `json:"head,omitempty"` // the PR's head it was asked at
 	Request int64     `json:"request,omitempty"`
 	At      time.Time `json:"at"`
 	Print   string    `json:"print,omitempty"`
@@ -32838,6 +32895,10 @@ type OpenVerdict struct {
 	// (BehindStop) or the day's cap of loops (BehindCap).
 	Behind     []string `json:"behind,omitempty"`
 	BehindHold string   `json:"behind_hold,omitempty"`
+	// Aside: rule 2's needs you is all that is open on the PR, and it waits
+	// aside of other work (asideAlone): the calls, or people's items the
+	// look raised.
+	Aside bool `json:"aside,omitempty"`
 	// NoFixer: the look would start a loop, and its start is refused until
 	// you move (Ledger.WaitNoFixer): the wait's end (Until) is only when the
 	// look asks again, and no loop comes after it by itself.

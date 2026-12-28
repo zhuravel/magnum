@@ -136,7 +136,8 @@ const (
 	answerNotFixed = "Not fixed: %s What stays at risk: %s"
 	worthLead      = "Worth fixing: "
 	answerFix      = worthLead + "%s"
-	answerFixLater = "Not fixed yet, but worth fixing: %s"
+	laterLead      = "Not fixed yet, but worth fixing: "
+	answerFixLater = laterLead + "%s"
 	answerChoice   = "%s\n\n%s\n\nRecommended: %s. %s Reply here with the letter, or in your own words."
 )
 
@@ -149,7 +150,7 @@ const bareCallNote = "This one is the author's choice"
 
 // seenNoteRules is the version of what a look at the threads leaves
 // (seenNotesRecord.Rules): a PR an older build found whole is read again.
-const seenNoteRules = 2
+const seenNoteRules = 3
 
 // seenNoteState is why nobody works on a PR's findings now, as the fixed
 // fields of its work at rest and its loop's record say (seenNoteStateOf).
@@ -550,10 +551,14 @@ func (e *Engine) seenNotesPR(ctx context.Context, s *seenNotesStep, pass lookPas
 
 // canPolish reports whether a finding worth a fix may become the look's work
 // on PR work w, whose loop is in state st: once a PR (rec.Polished), with
-// nothing else open (the look's verdict v is idle), on a PR you did not take
+// nothing else open (the look's verdict v is idle, or needs you only for
+// what waits aside of other work: Aside, a call its loop is held for among
+// it), on a PR you did not take
 // out or stop, whose loop ended by itself, within the day's cap of loops.
 func (e *Engine) canPolish(w registry.PRWork, v fixwork.OpenVerdict, rec seenNotesRecord, st seenNoteState) bool {
-	return rec.Polished.IsZero() && v.Verdict == fixwork.OpenIdle && w.FixOff == nil && (st == seenNoteNoLoop || st == seenNoteEnded) &&
+	aside := v.Verdict == fixwork.OpenNeedsYou && v.Aside
+	return rec.Polished.IsZero() && (v.Verdict == fixwork.OpenIdle || aside) && w.FixOff == nil &&
+		(st == seenNoteNoLoop || st == seenNoteEnded || aside && st == seenNoteDecision) &&
 		!w.Ledger.Stopped.Holds(v.Head, time.Time{}) && e.loopsLeft(w)
 }
 
@@ -599,7 +604,9 @@ func (e *Engine) seenNoteFacts(ctx context.Context, s *seenNotesStep) bool {
 	s.review, s.identity, s.print, s.shown = sum.ReviewID, id.Name, openPrint(pr), store.Deref(pr.GHUpdatedAt)
 	s.head, s.base = pr.HeadSHA, store.Deref(pr.BaseRef)
 	s.state = seenNoteStateOf(w, s.loop, e.seenNoteLoopSaw(w, s.loop, sum.RunID, pr.HeadSHA))
-	s.polish = e.canPolish(w, v, s.rec, s.state)
+	if s.polish = e.canPolish(w, v, s.rec, s.state); s.polish {
+		s.print += "|polish" // a pass made while no loop could start is no answer once one can
+	}
 	s.opts = postreview.Options{Owner: owner, Repo: name, Number: w.Number, HeadSHA: pr.HeadSHA, RunID: postreview.SeenNoteRun(sum.ReviewID),
 		Login: id.Login, FormerLogins: e.formerLogins(look.fixPR())}
 	if s.opts.Check() != nil {
@@ -650,7 +657,8 @@ func (s *seenNotesStep) noted(replies []github.ThreadComment) (some, mine bool) 
 // threadRoot is a thread's first comment with where the thread stands (was:
 // the line before the code under it changed), and the thread's one reply
 // when it is a note of the builds before (old: loopNote, bareCallNote), or the one that
-// says a fix comes (worthLead): it is edited again if none does.
+// says a fix comes (worthLead) or came to no loop yet (laterLead): it is
+// edited again when that changes.
 type threadRoot struct {
 	root      github.ThreadComment
 	path      string
@@ -691,7 +699,7 @@ func (s *seenNotesStep) unanswered(threads []github.Thread) []threadRoot {
 			continue
 		}
 		r := threadRoot{root: all[0], path: t.Path, line: t.Line, was: t.OriginalLine}
-		if len(all) == 2 && t.CommentCount <= 2 && postreview.IsSeenNote(all[1].Body) && slices.ContainsFunc([]string{loopNote, bareCallNote, worthLead}, func(p string) bool { return strings.HasPrefix(all[1].Body, p) }) &&
+		if len(all) == 2 && t.CommentCount <= 2 && postreview.IsSeenNote(all[1].Body) && slices.ContainsFunc([]string{loopNote, bareCallNote, worthLead, laterLead}, func(p string) bool { return strings.HasPrefix(all[1].Body, p) }) &&
 			github.SameAccount(github.Account(all[1].AuthorLogin, all[1].AuthorType), s.opts.Login) {
 			r.old = &all[1]
 		}

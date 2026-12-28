@@ -201,7 +201,8 @@ func (e *Engine) lookStart(ctx context.Context, s *lookStep) {
 	switch {
 	case s.ciWork(): // fix_open_ci.go: the record first, in lookQueue; its next cycles leave alone what waits for you
 		s.v = e.lookQueue(ctx, s, fixAsk{Waits: s.waits, Mode: fixwork.FixModeCI, CIChecks: fixwork.CIEntries(s.f.CI.FailedRuns)})
-	case s.f.Attention != "" && len(s.f.Calls) > 0: // the fixer's calls wait beside the loop, which leaves their threads alone and carries them to its end
+	// the fixer's calls, and what the look raised, wait beside the loop, which leaves their threads alone and carries the calls to its end
+	case s.f.Attention != "" && (len(s.f.Calls) > 0 || s.f.RaiseAside):
 		s.v = e.lookQueue(ctx, s, fixAsk{Waits: slices.Concat(s.waits, fixwork.CallKeys(s.f.Calls)), Carried: s.beside})
 	case s.f.Attention != "" && len(s.f.Left) > 0: // fix_open_left.go: what a held loop left waits beside the loop, which carries it to its end
 		s.v = e.lookQueue(ctx, s, fixAsk{Waits: s.waits, Carried: s.f.Left})
@@ -268,7 +269,7 @@ func (e *Engine) lookQueue(ctx context.Context, s *lookStep, ask fixAsk) fixwork
 	}
 	var conflict *fixwork.Conflict
 	if sum := s.f.Sum; ask.NoReview || !ci && len(ask.Polish) == 0 && sum != nil && !fixwork.ReviewWork(*sum, fixwork.P3Calls{}, s.f.Described) { // magnum's review found nothing
-		others, c, err := e.lookAlone(ctx, s, w)
+		others, c, err := e.lookAlone(ctx, s, w, ask.Waits)
 		var nothing nothingToFix
 		switch {
 		case errors.As(err, &nothing) && !nothing.unchecked:

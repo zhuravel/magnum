@@ -33,6 +33,7 @@ import (
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 	"github.com/zhuravel/magnum/internal/tui"
 )
 
@@ -483,6 +484,8 @@ type needsJSON struct {
 type needsJSONItem struct {
 	needyou.Item
 	Goto []string `json:"goto,omitempty"`
+	// Question is what the first call of a PR's fixer asks you (callAsks).
+	Question string `json:"question,omitempty"`
 }
 
 // gotoArgv is the command that shows where the item of key is acted on:
@@ -494,12 +497,13 @@ func gotoArgv(bin, key string) []string {
 }
 
 // needsJSONOf is l as `magnum needs --json` prints it.
-func needsJSONOf(l needyou.List) needsJSON {
+func needsJSONOf(l needyou.List, calls map[string]*tui.QuestionCard) needsJSON {
 	self, err := gotoSelf()
 	out := needsJSON{List: l, Items: make([]needsJSONItem, 0, len(l.Items)), Count: l.Len()}
 	out.List.Items = nil // printed as Items, each with its goto
 	for _, it := range l.Items {
 		x := needsJSONItem{Item: it}
+		x.Question, _ = callAsks(it, calls)
 		if err == nil && self != "" {
 			x.Goto = gotoArgv(self, it.Key)
 		}
@@ -524,20 +528,36 @@ func runNeeds(c *Context, asJSON bool, pos []string) int {
 	if st != nil {
 		defer st.Close()
 	}
-	l := gatherNeeds(ctx, c, st)
+	r := gatherNeedsRead(ctx, c, st)
 	if asJSON {
-		if err := writeJSON(c.Stdout, needsJSONOf(l)); err != nil {
+		if err := writeJSON(c.Stdout, needsJSONOf(r.list, r.calls)); err != nil {
 			return cmdFail(c, "needs", err)
 		}
 		return 0
 	}
-	renderNeeds(c.Stdout, l, inspNow())
+	renderNeeds(c.Stdout, r.list, r.calls, inspNow())
 	return 0
 }
 
+// needsAskMax bounds what a call asks on `magnum needs`' line under its PR.
+const needsAskMax = 300
+
+// callAsks is what the first call of item it's PR asks you, in the fixer's
+// words, scrubbed as the alert spool's are, and how many calls wait; calls
+// are the call cards by PR. "" for an item with no call.
+func callAsks(it needyou.Item, calls map[string]*tui.QuestionCard) (string, int) {
+	var n alertspool.Need
+	if pr := it.PRKey(); pr != "" && (it.Lane() != "qa" || it.Cause == needyou.CauseFix) {
+		factory.CallNeed(calls[pr], &n)
+	}
+	factory.ScrubNeed(&n)
+	return n.Question, n.Questions
+}
+
 // renderNeeds prints l, one line per item: "  7h12m  example/shop#7
-// Upgrade Alpine… · your call (fix)".
-func renderNeeds(w io.Writer, l needyou.List, now time.Time) {
+// Upgrade Alpine… · your call (fix)", and under a PR whose fixer left you
+// calls what the first one asks (callAsks).
+func renderNeeds(w io.Writer, l needyou.List, calls map[string]*tui.QuestionCard, now time.Time) {
 	var unread []string
 	if !l.Factory {
 		unread = append(unread, "the factory daemon's list not read (it does not run)")
@@ -577,6 +597,13 @@ func renderNeeds(w io.Writer, l needyou.List, now time.Time) {
 			}
 		}
 		fmt.Fprintf(w, "  %-7s %s\n", age, line)
+		if ask, count := callAsks(it, calls); ask != "" {
+			more := ""
+			if count > 1 {
+				more = fmt.Sprintf(" (and %d more)", count-1)
+			}
+			fmt.Fprintf(w, "  %-7s   asks: %s%s\n", "", textx.Clip(statusSafe(ask, 0), needsAskMax), more)
+		}
 	}
 	if len(unread) > 0 {
 		fmt.Fprintf(w, "note: %s\n", strings.Join(unread, "; "))

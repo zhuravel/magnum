@@ -120,18 +120,29 @@ func (x ExternalItems) Holding(held []HeldThread) (ExternalItems, []HeldThread) 
 // says that the fixer's call there is still open, which `magnum fix
 // --decide` answers.
 type ExternalThread struct {
-	CommentID   int64             `json:"comment_id"`
-	URL         string            `json:"url"`
-	Path        string            `json:"path"`
-	Line        int               `json:"line,omitempty"`
-	Outdated    bool              `json:"outdated"`
-	Answered    bool              `json:"answered"`
-	Decision    bool              `json:"decision,omitempty"`
-	DecisionURL string            `json:"decision_url,omitempty"`
-	Waits       bool              `json:"waits,omitempty"`
-	Comments    []ExternalComment `json:"comments"`
-	Omitted     int               `json:"omitted,omitempty"`
-	Called      bool              `json:"-"`
+	CommentID   int64  `json:"comment_id"`
+	URL         string `json:"url"`
+	Path        string `json:"path"`
+	Line        int    `json:"line,omitempty"`
+	Outdated    bool   `json:"outdated"`
+	Answered    bool   `json:"answered"`
+	Decision    bool   `json:"decision,omitempty"`
+	DecisionURL string `json:"decision_url,omitempty"`
+	Waits       bool   `json:"waits,omitempty"`
+	// TwinURL is the author's decision in another thread on the same line
+	// (Twinned), which counts here too, as far as it answers this one.
+	TwinURL  string            `json:"twin_decision_url,omitempty"`
+	Comments []ExternalComment `json:"comments"`
+	Omitted  int               `json:"omitted,omitempty"`
+	Called   bool              `json:"-"`
+	// TwinAt (not in the file) is when the author made the decision at
+	// TwinURL, which the look reads.
+	TwinAt time.Time `json:"-"`
+	// Side (not in the file) is the side of the diff the thread is on
+	// (github.Thread.DiffSide), "FILE" for one on the whole file: a line of
+	// the old file and one of the new file can have the same number, and a
+	// whole file's thread reads as one of line 1.
+	Side string `json:"-"`
 	// Accepted (not in the file): its reviewer approved the PR after its
 	// latest word (AcceptedBy), which the look reads.
 	Accepted bool `json:"-"`
@@ -232,6 +243,62 @@ func (x ExternalItems) Waiting(keys []string) ExternalItems {
 		}
 	}
 	return x
+}
+
+// Twinned is x with each unanswered thread that holds no decision of the
+// author's, while another on the same path and line does (AllDecisions, the
+// one decided last), marked with that decision (TwinURL) and no longer
+// waiting: two
+// reviewers who say the same of a line get one decision. The fixer judges
+// how far it answers this thread, and asks only for what is missing. A
+// thread whose reviewer approved since (Accepted) asks nothing more and
+// stays as it is. The lists of x are copied.
+func (x ExternalItems) Twinned() ExternalItems {
+	decided := x.AllDecisions()
+	x.Threads = slices.Clone(x.Threads)
+	for i, t := range x.Threads {
+		if t.Decision || t.Answered || t.Accepted || t.Line <= 0 {
+			continue
+		}
+		for _, d := range decided {
+			if at := decisionAt(d); d.sameLine(t) && d.DecisionURL != "" && (x.Threads[i].TwinURL == "" || at.After(x.Threads[i].TwinAt)) {
+				x.Threads[i].TwinURL, x.Threads[i].TwinAt, x.Threads[i].Waits = d.DecisionURL, at, false
+			}
+		}
+	}
+	return x
+}
+
+// sameLine reports whether t and o are on one line of one file: on the same
+// side of the diff, and both on a line of today's diff or both outdated,
+// since an outdated thread keeps the number its line had.
+func (t ExternalThread) sameLine(o ExternalThread) bool {
+	return t.Path == o.Path && t.Line == o.Line && t.Side == o.Side && t.Outdated == o.Outdated
+}
+
+// Decided are the threads of x that hold the author's decision
+// (AllDecisions) and those a decision in a twin thread counts for
+// (TwinURL).
+func (x ExternalItems) Decided() []ExternalThread {
+	out := slices.Clone(x.AllDecisions())
+	for _, t := range x.Threads {
+		if t.TwinURL != "" && !t.Decision {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// decisionAt is when the comment of thread t that is the author's decision
+// (DecisionURL) was made; zero when t does not list it.
+func decisionAt(t ExternalThread) time.Time {
+	for _, c := range t.Comments {
+		if c.URL == t.DecisionURL {
+			at, _ := time.Parse(time.RFC3339, c.CreatedAt)
+			return at
+		}
+	}
+	return time.Time{}
 }
 
 // AllDecisions are the threads of x that hold the author's decision on a call
@@ -556,7 +623,7 @@ func AcceptedBy(decisions map[string]github.Review, by string, at time.Time, cs 
 // named by name; not answered, and with no decision.
 func threadOf(t github.Thread, all, cs []github.ThreadComment, name func(login, typ string) string) ExternalThread {
 	root := cs[0]
-	et := ExternalThread{CommentID: root.ID, URL: root.URL, Path: t.Path, Line: cmp.Or(t.Line, t.OriginalLine), Outdated: t.Outdated,
+	et := ExternalThread{CommentID: root.ID, URL: root.URL, Path: t.Path, Line: cmp.Or(t.Line, t.OriginalLine), Outdated: t.Outdated, Side: sideOf(t),
 		Comments: []ExternalComment{}, Omitted: max(t.CommentCount-len(all), 0)}
 	for _, c := range cs {
 		ec := ExternalComment{ID: c.ID, URL: c.URL, Author: name(c.AuthorLogin, c.AuthorType), CreatedAt: RFC3339(c.CreatedAt), Fix: postreview.IsFixReply(c.Body),
@@ -565,6 +632,14 @@ func threadOf(t github.Thread, all, cs []github.ThreadComment, name func(login, 
 		et.Comments = append(et.Comments, ec)
 	}
 	return et
+}
+
+// sideOf is t's ExternalThread.Side.
+func sideOf(t github.Thread) string {
+	if t.SubjectType == "FILE" {
+		return t.SubjectType
+	}
+	return t.DiffSide
 }
 
 // editedAt is the file's edited_at of a remark made at made and last

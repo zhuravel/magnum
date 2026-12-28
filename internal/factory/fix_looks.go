@@ -173,7 +173,7 @@ func (e *Engine) decisionsLeft(ctx context.Context, w registry.PRWork, t fixerTu
 	if !ok {
 		return entries, nil
 	}
-	decided := x.AllDecisions()
+	decided := x.Decided() // a decision in a twin thread is to be built, or asked again, in both
 	if len(decided) == 0 {
 		return entries, nil
 	}

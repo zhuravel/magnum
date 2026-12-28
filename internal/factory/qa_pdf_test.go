@@ -718,11 +718,17 @@ func TestPrintPDFEndsTheWholeProcessGroupAtItsCap(t *testing.T) {
 	}
 	html, pdf := filepath.Join(dir, "report.html"), filepath.Join(dir, "report.pdf")
 	writeTestFile(t, html, "<html></html>")
-	err := pdfPrinter{Bin: bin, Env: []string{"PATH=/usr/bin:/bin"}, Run: runChrome, Cap: 1500 * time.Millisecond}.printFile(t.Context(), html, pdf)
-	if err == nil || !strings.Contains(err.Error(), "did not finish") {
-		t.Fatalf("a Chrome that never ends: %v, want it ended at the cap", err)
+	var b []byte
+	var err error
+	for _, limit := range []time.Duration{1500 * time.Millisecond, 15 * time.Second} { // a busy machine can take longer to start the script
+		err = pdfPrinter{Bin: bin, Env: []string{"PATH=/usr/bin:/bin"}, Run: runChrome, Cap: limit}.printFile(t.Context(), html, pdf)
+		if err == nil || !strings.Contains(err.Error(), "did not finish") {
+			t.Fatalf("a Chrome that never ends: %v, want it ended at the cap", err)
+		}
+		if b, err = os.ReadFile(pidfile); err == nil && len(b) > 0 {
+			break
+		}
 	}
-	b, err := os.ReadFile(pidfile)
 	if err != nil {
 		t.Fatalf("the helper never started: %v", err)
 	}

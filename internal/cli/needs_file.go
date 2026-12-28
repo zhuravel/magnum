@@ -50,11 +50,13 @@ func reviewNeed(cfg *config.Config, it needyou.Item, rows []tui.PRBoardRow, call
 	return n
 }
 
-// ownCalls are the call cards of your own PRs on home's data d, by PR.
+// ownCalls are the call cards of your own PRs on home's data d, by PR: a
+// PR's own row's, or its task's row's while that card asks the PR's calls
+// (QuestionCard.Calls), not the task's own questions.
 func ownCalls(d tui.FactoryData) *map[string]*tui.QuestionCard {
 	out := map[string]*tui.QuestionCard{}
 	for _, r := range d.Rows {
-		if card := d.Cards[r.ID].Question; r.ID < 0 && r.PR != nil && card != nil {
+		if card := d.Cards[r.ID].Question; r.PR != nil && card != nil && (r.ID < 0 || card.Calls != nil) {
 			out[strings.ToLower(r.PR.Ref)] = card
 		}
 	}

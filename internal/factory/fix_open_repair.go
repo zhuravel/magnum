@@ -93,6 +93,7 @@ func (e *Engine) lookRepair(ctx context.Context, s *lookStep) {
 		}
 		for _, k := range keys {
 			delete(l.Handed, k)
+			delete(l.HandedLast, k)
 		}
 		n += len(keys)
 		causes[cause] += len(keys)

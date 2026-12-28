@@ -96,6 +96,56 @@ func besideLoop(st *FixState, calls []attention.FixCall) bool {
 	})
 }
 
+// besideRaise reports whether st is a loop the look started beside its own
+// raise of keys: its Waits mark each of them, or its call, but those that
+// are its work (work: a thread whose twin you decided since).
+func besideRaise(st *FixState, keys []string, work []Item) bool {
+	if st == nil || len(keys) == 0 {
+		return false
+	}
+	roots := CallRoots(st.Waits)
+	return !slices.ContainsFunc(keys, func(k string) bool {
+		root, ok := threadRootOf(k)
+		if slices.ContainsFunc(work, func(it Item) bool { return it.Key == k }) {
+			return false
+		}
+		return !slices.Contains(st.Waits, k) && (!ok || !roots[root])
+	})
+}
+
+// threadRootOf is the first comment of the thread k, an item's key, names
+// ("thread:<root>@<latest>", or a skipped finding's "rthread:<root>"); ok
+// is false for any other key.
+func threadRootOf(k string) (int64, bool) {
+	if root, ok := SkippedRoot(k); ok {
+		return root, true
+	}
+	rest, ok := strings.CutPrefix(k, "thread:")
+	root, _, at := strings.Cut(rest, "@")
+	id, err := strconv.ParseInt(root, 10, 64)
+	return id, ok && at && err == nil
+}
+
+// WithoutAsked is items without those in the threads of the calls why, the
+// attention of a fix loop held for you, asks: you are asked about them in
+// the fixer's own words, so a raise of the item says less.
+func WithoutAsked(items []Item, why string) []Item {
+	return withoutCalls(items, attention.Explain(attention.KindFix, why, "").NeedsYou)
+}
+
+// AskedKeys reports whether each of keys, items the look raised, is in the
+// thread of a call why asks (WithoutAsked).
+func AskedKeys(keys []string, why string) bool {
+	calls := attention.Explain(attention.KindFix, why, "").NeedsYou
+	return len(keys) > 0 && !slices.ContainsFunc(keys, func(k string) bool { return !askedIn(k, calls) })
+}
+
+// askedIn reports whether k, an item's key, is in the thread of one of calls.
+func askedIn(k string, calls []attention.FixCall) bool {
+	root, ok := threadRootOf(k)
+	return ok && slices.ContainsFunc(calls, func(c attention.FixCall) bool { return c.Thread == strconv.FormatInt(root, 10) })
+}
+
 // withoutCalls is items without those in the threads of calls, by the id
 // of the thread's first comment, whoever started them: they wait for you
 // beside the loop.
@@ -103,9 +153,7 @@ func withoutCalls(items []Item, calls []attention.FixCall) []Item {
 	if len(calls) == 0 {
 		return items
 	}
-	return slices.DeleteFunc(slices.Clone(items), func(it Item) bool {
-		return slices.ContainsFunc(calls, func(c attention.FixCall) bool { return strings.HasPrefix(it.Key, "thread:"+c.Thread+"@") })
-	})
+	return slices.DeleteFunc(slices.Clone(items), func(it Item) bool { return askedIn(it.Key, calls) })
 }
 
 // callsWaitWords name the calls that wait for you beside a loop, by link:

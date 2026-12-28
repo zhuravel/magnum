@@ -169,6 +169,7 @@ func (e *Engine) readExternal(ctx context.Context, w registry.PRWork, pr FixPR, 
 func (e *Engine) writeExternal(ctx context.Context, w registry.PRWork, run *fixRun, l fixLoop, read externalRead, dir string) (path,
 	unread string, decided []fixwork.HeldThread) {
 	x := read.items.Waiting(factoryLedger(w.Ledger).WaitKeys(l.Waits)) // a pushback key of an earlier build's loop marks nothing
+	x = x.Twinned()                                                    // your decision in a twin thread counts for both
 	x, decided = x.Holding(l.Holds)                                    // fix_reversal.go: the threads the loop holds, but those you decided
 	x.Fixer = e.fixerPostsAs(w, x.Author)
 	path = filepath.Join(dir, fixwork.ExternalFile)

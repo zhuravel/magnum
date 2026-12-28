@@ -40,6 +40,9 @@ func (e *Engine) lookRead(ctx context.Context, s *lookStep, reads *int) {
 		e.openConflictCheck(ctx, s) // fix_open_base.go
 	}
 	f.Whole, f.Failed = openWhole(l.Read, s.fp, pr.HeadSHA)
+	if f.Fix != nil && f.Raised && f.Attention == attention.KindFix { // a loop at work beside the look's raise needs no new read to say so
+		f.RaiseAside = !endsElse(s)
+	}
 	if !f.Whole {
 		return
 	}
@@ -62,14 +65,24 @@ func (e *Engine) lookRead(ctx context.Context, s *lookStep, reads *int) {
 	f.Items = append(f.Items, e.polishItems(w, f.Sum, pr.HeadSHA, mine)...) // verdicts.go: optional findings judged worth a fix
 	if f.Attention == attention.KindFix && !f.Failed && len(f.Cut) == 0 {   // your decisions answer the fixer's calls
 		msg, decided := s.attn, func(root int64) bool { return fixwork.DecisionOf(f.Items, root) } // magnum's row's, or one a loop's end kept
-		f.Decided = fixwork.CallsDecided(msg, decided)
+		if f.Raised {                                                                              // the look's own raise: its items wait aside, and so do the calls of the loop held for you that it names
+			msg = heldWhy(s)
+			f.RaiseAside = msg == "" && !endsElse(s)
+		} else {
+			f.Decided = fixwork.CallsDecided(msg, decided)
+		}
 		// the calls you did not decide wait beside a loop on other work, which carries them to its end
 		if calls, ok := fixwork.CallsBeside(msg, decided); ok && !f.Decided {
-			if carry, ok := besideCarry(s.c.look.Repo, pr, msg, calls); ok {
+			carry, carried := heldCarry(s.c.in.loop, s.c.look.Repo, pr, calls)
+			if !carried {
+				carry, carried = besideCarry(s.c.look.Repo, pr, msg, calls)
+			}
+			if carried {
 				f.Calls, s.beside = calls, carry
 			}
+			f.RaiseAside = f.Raised && (carried || len(calls) == 0)
 		}
-		if !f.Decided && len(f.Calls) == 0 { // fix_open_left.go: what a held loop left waits beside a person's review work
+		if !f.Raised && !f.Decided && len(f.Calls) == 0 { // fix_open_left.go: what a held loop left waits beside a person's review work
 			f.Left = loopLeft(s.c.in, msg)
 		}
 	}
@@ -151,6 +164,7 @@ func openPrune(l *fixwork.Ledger, items []fixwork.Item) {
 	}
 	gone := func(k string, at time.Time) bool { return !open[k] && l.Read.At.After(at) }
 	maps.DeleteFunc(l.Handed, gone)
+	maps.DeleteFunc(l.HandedLast, func(k string, _ time.Time) bool { return l.Handed[k].IsZero() })
 	maps.DeleteFunc(l.Nothing, gone)
 	if a := l.Asked; a == nil || !a.Lift {
 		l.Raised = slices.DeleteFunc(l.Raised, func(k string) bool { return !open[k] })
@@ -195,6 +209,33 @@ func lookOptional(calls []fixwork.OptionalCall, mine []fixwork.MagnumThread, sum
 		open, threads[c.Thread] = append(open, c), true
 	}
 	return open, threads
+}
+
+// heldCarry is what a loop beside calls carries of them when they are the
+// calls of l, the fix loop held for you: that loop's own entries of them,
+// with the fixer's words and the details of its options (fixwork.CarryOn),
+// so the loop's end asks them as they were asked. ok is false when they do
+// not make exactly these calls again.
+func heldCarry(l fixLoop, repo store.Repo, pr store.PR, calls []attention.FixCall) ([]fixwork.FixCarry, bool) {
+	if l.Attention == nil || len(calls) == 0 {
+		return nil, false
+	}
+	asked := map[string]bool{}
+	for _, c := range calls {
+		asked[c.Thread] = true
+	}
+	var carry []fixwork.FixCarry
+	for _, g := range fixwork.CarryOn(l.Carried, l.Report, l.NeedsYou, l.answeredSet(), l.Details) {
+		needs := slices.DeleteFunc(slices.Clone(g.NeedsYou), func(entry string) bool {
+			n, ok := fixwork.ReadNeedsYouEntry(entry)
+			return !ok || !asked[n.ID]
+		})
+		if len(needs) > 0 {
+			carry = append(carry, g.Kept(needs, g.AnsweredSet()))
+		}
+	}
+	again, left := fixwork.LoopCalls(carry, nil, nil, "", pr.URL, fmt.Sprintf("%s#%d", repo.FullName(), pr.Number))
+	return carry, len(left) == 0 && slices.Equal(again, calls)
 }
 
 // besideCarry is what a loop beside calls carries of them (the engine's

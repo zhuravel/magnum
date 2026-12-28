@@ -54,7 +54,7 @@ func newNeedsHarness(t *testing.T, rules ...execx.Rule) *needsHarness {
 // needsJSONText is l as `magnum needs --json` prints it.
 func needsJSONText(t *testing.T, l needyou.List) []byte {
 	t.Helper()
-	b, err := json.Marshal(needsJSONOf(l))
+	b, err := json.Marshal(needsJSONOf(l, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

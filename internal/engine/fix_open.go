@@ -393,6 +393,7 @@ func openPrune(l *openLedger, items []openItem) {
 		open[it.Key] = true
 	}
 	maps.DeleteFunc(l.Handed, func(k string, at time.Time) bool { return !open[k] && l.Read.At.After(at) })
+	maps.DeleteFunc(l.HandedLast, func(k string, _ time.Time) bool { return l.Handed[k].IsZero() })
 	l.Raised = slices.DeleteFunc(l.Raised, func(k string) bool { return !open[k] })
 }
 
@@ -728,14 +729,8 @@ func (e *Engine) openLoopsEnded(ctx context.Context, repo store.Repo, pr store.P
 		return
 	}
 	now := e.now()
-	hand := func(key string) {
-		if l.Handed == nil {
-			l.Handed = map[string]time.Time{}
-		}
-		if _, ok := l.Handed[key]; !ok {
-			l.Handed[key] = now
-		}
-	}
+	var began time.Time // of the loop read last
+	hand := func(key string) { l.Hand(key, now, began) }
 	cursor, loops := l.Cursor, 0
 	for _, ev := range evs { // oldest first (EventsBySubject's order), so the bounded lists keep the newest
 		if ev.ID <= l.Cursor {
@@ -759,6 +754,7 @@ func (e *Engine) openLoopsEnded(ctx context.Context, repo store.Repo, pr store.P
 				continue
 			}
 			loops++
+			began = ev.At
 			if d.ReviewRun != "" {
 				hand(reviewKey(d.ReviewRun))
 				if !slices.Contains(l.Reviews, reviewKey(d.ReviewRun)) {

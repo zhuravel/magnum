@@ -472,11 +472,11 @@ func (e *Engine) queuedWords(ctx context.Context, w registry.PRWork) string {
 
 // lookFixState is the loop at work on in's PR as rule 3 reads it
 // (fixwork.FixState): its phase (reviewing, else fixing), cycle, cap and
-// head, when it started and who asked, a CI fix's first cycle with its
+// head, when it started, who asked and what it leaves alone, a CI fix's first cycle with its
 // checks, and the push its settle confirms while GitHub does not answer.
 func lookFixState(in lookInput) *fixwork.FixState {
 	w := in.w
-	st := &fixwork.FixState{Phase: fixwork.FixPhaseFixing, Cycle: w.Cycle, Cap: w.Cap, Head: w.Head, StartedAt: in.loop.StartedAt, By: in.loop.By}
+	st := &fixwork.FixState{Phase: fixwork.FixPhaseFixing, Cycle: w.Cycle, Cap: w.Cap, Head: w.Head, StartedAt: in.loop.StartedAt, By: in.loop.By, Waits: in.loop.Waits}
 	if w.Phase == registry.PRWorkReviewing {
 		st.Phase = fixwork.FixPhaseReviewing
 	}
@@ -517,14 +517,8 @@ func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 		return
 	}
 	now := s.f.Now
-	hand := func(key string) {
-		if l.Handed == nil {
-			l.Handed = map[string]time.Time{}
-		}
-		if _, ok := l.Handed[key]; !ok {
-			l.Handed[key] = now
-		}
-	}
+	var began time.Time // of the cycle read last
+	hand := func(key string) { l.Hand(key, now, began) }
 	cursor, loops := l.Cycles, 0
 	for _, c := range rec.Cycles { // oldest first, so the bounded lists keep the newest
 		if c.Seq <= l.Cycles {
@@ -538,6 +532,7 @@ func (e *Engine) lookLoopsEnded(s *lookStep, first bool) {
 			continue
 		}
 		loops++
+		began = c.At
 		if c.Review != "" {
 			hand(fixwork.ReviewKey(c.Review))
 			if !slices.Contains(l.Reviews, fixwork.ReviewKey(c.Review)) {

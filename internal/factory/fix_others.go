@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -203,8 +204,10 @@ func (e *Engine) askNothing(ctx context.Context, nothing foundNothing) (cleanAsk
 // the look, else of a read of its own as the poll identity (the engine's
 // prepareFix read again when the look did not); else the conflict of the
 // look's last check of the base (never a fetch: a look's start adds none to
-// the tick), which a check that failed leaves unknown; else why not.
-func (e *Engine) lookAlone(ctx context.Context, s *lookStep, w registry.PRWork) (others bool, conflict *fixwork.Conflict, err error) {
+// the tick), which a check that failed leaves unknown; else why not. waits
+// are the loop's (fixAsk.Waits): beside items that all wait for you, the
+// conflict is the loop's work, not them (allWait).
+func (e *Engine) lookAlone(ctx context.Context, s *lookStep, w registry.PRWork, waits []string) (others bool, conflict *fixwork.Conflict, err error) {
 	read := s.read
 	if read == nil {
 		r := e.readExternal(ctx, w, s.c.look.fixPR(), s.c.in.loop)
@@ -214,6 +217,9 @@ func (e *Engine) lookAlone(ctx context.Context, s *lookStep, w registry.PRWork) 
 	a := alone{on: textx.ShortSHA(pr.HeadSHA), unreviewed: true}
 	if s.f.Sum != nil {
 		a = alone{on: textx.ShortSHA(s.f.Sum.SHA)}
+	}
+	if cf := openFixConflict(s.l.Conflict, pr.HeadSHA); cf.SHA != "" && allWait(*read, s.l, waits, e.quietRules()) {
+		return false, &cf, nil
 	}
 	n, c, err := othersOrMerge(prLabel(PRRef{Repo: w.Repo, Number: w.Number}), a, *read,
 		func() (*fixwork.Conflict, error) {
@@ -226,6 +232,22 @@ func (e *Engine) lookAlone(ctx context.Context, s *lookStep, w registry.PRWork) 
 			return nil, nil
 		})
 	return n > 0, c, err
+}
+
+// allWait reports whether read, one that worked, shows no unanswered item
+// and no decision of yours but those that wait for you (waits, as a loop's
+// file marks them: writeExternal), the quiet bots' comments (quiet) and the
+// bots' that an earlier loop was handed (l), which are no one's work.
+func allWait(read externalRead, l fixwork.Ledger, waits []string, quiet fixwork.QuietRules) bool {
+	if read.err != nil || len(read.items.Decisions) > 0 {
+		return false
+	}
+	x := read.items.Waiting(l.WaitKeys(waits)).Twinned()
+	return !slices.ContainsFunc(x.Threads, func(t fixwork.ExternalThread) bool { return !t.Answered && !t.Waits }) &&
+		!slices.ContainsFunc(x.Conversation, func(r fixwork.ExternalRemark) bool {
+			_, handed := l.Handed[fixwork.RemarkKey(r)]
+			return !r.Answered && !r.Waits && !quiet.Login(r.Author) && !read.look.Quiet[r.ID] && (!handed || !strings.HasSuffix(r.Author, "[bot]"))
+		})
 }
 
 // othersAlone checks a turn's read of the other reviewers' items for a loop

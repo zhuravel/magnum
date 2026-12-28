@@ -406,7 +406,7 @@ func TestAClickRunsTheItemsGotoCommandAsMagnumNeedsGivesIt(t *testing.T) {
 	qa.Key, qa.Daemon = "example/talkable#12363 QA on void", needyou.DaemonFactory
 	h.items = []needyou.Item{qa}
 	h.loop(t).pass(t.Context())
-	argv := needsJSONOf(needyou.List{Items: h.items}).Items[0].Goto
+	argv := needsJSONOf(needyou.List{Items: h.items}, nil).Items[0].Goto
 	if len(argv) == 0 {
 		t.Fatal("magnum needs --json gives the item no goto")
 	}

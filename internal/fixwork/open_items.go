@@ -219,12 +219,12 @@ func OthersItemsOf(read LookRead, quiet QuietRules) []Item {
 		}
 		return ClassPerson
 	}
-	for _, t := range read.Items.Threads {
+	for _, t := range read.Items.Twinned().Threads {
 		if t.Answered || len(t.Comments) == 0 {
 			continue
 		}
 		it := Item{Key: ThreadKey(t.CommentID, t.Comments[len(t.Comments)-1].ID), Class: classOf(t.Comments[0].Author), Kind: ItemThread, URL: t.URL,
-			Decision: t.Decision, By: t.Comments[0].Author, Accepted: t.Accepted}
+			Decision: t.Decision, TwinAt: t.TwinAt, By: t.Comments[0].Author, Accepted: t.Accepted}
 		for _, c := range t.Comments {
 			if c.Fix {
 				it.FixerReplies++

@@ -127,7 +127,7 @@ func (e *Engine) lookAnswer(ctx context.Context, s *lookStep) {
 func (e *Engine) lookRaised(ctx context.Context, s *lookStep) {
 	a, w, now := s.l.Asked, s.c.in.w, e.now().UTC()
 	s.l.Asked, s.raised = nil, true
-	s.l.Raised, s.l.RaisedMsg = a.Keys, fixwork.AttentionMessage(a.Why)
+	s.l.Raised, s.l.RaisedMsg, s.l.RaisedHead = a.Keys, fixwork.AttentionMessage(a.Why), a.Head
 	e.event(ctx, w.TaskID, "fix.open_needs_you", registry.PhaseInfo, workKey(w)+": "+s.l.RaisedMsg)
 	maps.DeleteFunc(s.l.Alerted, func(_ string, at time.Time) bool { return now.Sub(at) >= fixwork.LookAlertWindow })
 	id := fixwork.LookKeysID(a.Keys)
@@ -146,7 +146,7 @@ func (e *Engine) lookRaised(ctx context.Context, s *lookStep) {
 func (e *Engine) lookLifted(ctx context.Context, s *lookStep) {
 	a, w := s.l.Asked, s.c.in.w
 	s.l.Asked = nil
-	s.l.Raised, s.l.RaisedMsg = nil, ""
+	s.l.Raised, s.l.RaisedMsg, s.l.RaisedHead = nil, "", ""
 	e.event(ctx, w.TaskID, "fix.open_answered", registry.PhaseInfo, workKey(w)+": "+a.Words)
 }
 
@@ -210,7 +210,7 @@ func (e *Engine) lookRestore(ctx context.Context, s *lookStep, why, words string
 // keeps a in the ledger (s.l.Asked), dated now with the PR's fingerprint.
 func (e *Engine) lookSend(ctx context.Context, s *lookStep, a *fixwork.LookAsk, p fixwork.AttentionPayload) {
 	w, pr, prev := s.c.in.w, s.f.PR, s.l.Asked
-	a.At, a.Print = e.now().UTC(), askPrint(pr)
+	a.At, a.Print, a.Head = e.now().UTC(), askPrint(pr), pr.HeadSHA
 	p.At = a.At
 	lift, keys := a.Lift, a.Keys
 	if prev != nil && prev.Lift == lift && slices.Equal(prev.Keys, keys) {
@@ -272,7 +272,13 @@ func (e *Engine) lookLift(ctx context.Context, s *lookStep) {
 			open[it.Key] = true
 		}
 	}
-	if slices.ContainsFunc(l.Raised, func(k string) bool { return open[k] }) {
+	why := heldWhy(s)
+	stillOpen := slices.DeleteFunc(slices.Clone(l.Raised), func(k string) bool { return !open[k] })
+	switch {
+	case fixwork.AskedKeys(stillOpen, why): // the held loop's call asks each of them, in its fixer's words
+		e.lookRestore(ctx, s, why, "the fix loop's calls ask what the fixer left")
+		return
+	case len(stillOpen) > 0:
 		return
 	}
 	var approvers []string
@@ -281,7 +287,7 @@ func (e *Engine) lookLift(ctx context.Context, s *lookStep) {
 			approvers = append(approvers, by)
 		}
 	}
-	if why := heldWhy(s); why != "" { // the held loop's own attention goes back up in place of the raise
+	if why != "" { // the held loop's own attention goes back up in place of the raise
 		e.lookRestore(ctx, s, why, liftWords(len(l.Raised), approvers, "the fix loop's calls still need you, as its end asked them"))
 		return
 	}
@@ -312,11 +318,12 @@ func liftWords(n int, approvers []string, then string) string {
 // read shows them (freshWhy); "" when it does not stand, or names no call
 // left. The look's raise names those calls after its items (lookRaise), so
 // it hides no call the loop waits on, and its lift puts that attention back
-// (lookRestore).
+// (lookRestore). A queued fix's decision at its start (s.again) reads the
+// loop it is queued over: its own phase is the queue's (lookStands).
 func heldWhy(s *lookStep) string {
 	w, l := s.c.in.w, s.c.in.loop
 	a := l.Attention
-	if w.Phase != registry.PRWorkHeld || a == nil || !a.Lifted.IsZero() || a.Refused != "" || !l.leftToYou() {
+	if w.Phase != registry.PRWorkHeld && !s.again || a == nil || !a.Lifted.IsZero() || a.Refused != "" || !l.leftToYou() {
 		return ""
 	}
 	f := s.f
@@ -325,6 +332,20 @@ func heldWhy(s *lookStep) string {
 		return ""
 	}
 	return why
+}
+
+// endsElse reports whether the step's PR's loop ended with an attention of
+// its own that asks more than calls (a failure, the cap) and that stands: until
+// magnum's row takes it, the row shows the look's raise, and the look
+// starts no loop over that end.
+func endsElse(s *lookStep) bool {
+	l := s.c.in.loop
+	a := l.Attention
+	if a == nil || !a.Lifted.IsZero() || !l.leftToYou() {
+		return false
+	}
+	_, calls := attention.FixDecisionCalls(a.Why)
+	return !calls
 }
 
 // freshWhy is why, the attention a fix loop held for you raised at its end,
@@ -387,11 +408,15 @@ func (e *Engine) lookRaise(ctx context.Context, s *lookStep) bool {
 		e.lookLate(ctx, s)
 		return false
 	}
-	keys, pr := openKeys(s.needs), s.f.PR
+	needs, pr := s.needs, s.f.PR
+	if a := s.c.in.loop.Attention; a != nil && a.Answered.IsZero() { // the held loop's calls are on their way to magnum's row
+		needs = fixwork.WithoutAsked(needs, heldWhy(s))
+	}
+	keys := openKeys(needs)
 	switch {
 	case !e.cfg.Factory.Fixes(): // the key off raises nothing new: the verdict lists the leftovers
 		return false
-	case pr.State != store.PRReviewed, len(keys) == 0, slices.Equal(keys, s.l.Raised):
+	case pr.State != store.PRReviewed, len(keys) == 0, slices.Equal(keys, s.l.Raised) && s.l.RaisedAt(pr.HeadSHA):
 		return false
 	}
 	if a := s.l.Asked; a != nil && !a.Lift && slices.Equal(a.Keys, keys) {
@@ -403,7 +428,7 @@ func (e *Engine) lookRaise(ctx context.Context, s *lookStep) bool {
 		}
 	}
 	// the calls of the loop held for you stay in sight beside the items, as many as magnum keeps, the rest counted
-	why := attention.LookRaiseBeside(len(keys), openLinks(s.needs), heldWhy(s), fixwork.AttentionKept)
+	why := attention.LookRaiseBeside(len(keys), openLinks(needs), heldWhy(s), fixwork.AttentionKept)
 	e.lookAsk(ctx, s, false, keys, why, "")
 	return false
 }

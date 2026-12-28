@@ -125,9 +125,10 @@ type externalRead struct {
 
 // decided reports whether the read shows the author's decision in the
 // thread whose first comment is thread (externalThread.Decision), another
-// reviewer's or magnum's own.
+// reviewer's or magnum's own, or in its twin on the same line
+// (fixwork.ExternalItems.Twinned).
 func (r *externalRead) decided(thread int64) bool {
-	return slices.ContainsFunc(r.items.AllDecisions(), func(t externalThread) bool { return t.CommentID == thread })
+	return slices.ContainsFunc(r.items.Twinned().Decided(), func(t externalThread) bool { return t.CommentID == thread })
 }
 
 // externalReadOf is the read of in at head: the file's content
@@ -320,8 +321,8 @@ func (e *Engine) writeExternal(ctx context.Context, job *fixJob, dir string) (pa
 		read, err = e.readExternal(ctx, job)
 	}
 	x, outside := read.items, read.outside
-	x = x.Waiting(job.state.Waits)
-	x.Fixer = x.Author // a gh fixer posts as the author
+	x = x.Waiting(job.state.Waits).Twinned() // your decision in a twin thread counts for both
+	x.Fixer = x.Author                       // a gh fixer posts as the author
 	if logins := e.cfg.FixerLogins(&job.watch); len(logins) > 0 {
 		x.Fixer = logins[0]
 	}

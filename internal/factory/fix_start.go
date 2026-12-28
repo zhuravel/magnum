@@ -336,7 +336,9 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 
 // dropStart drops PR work w's queued fix at its start, for why (the PR
 // moved off the head it was asked at, or the look's work no longer stands:
-// fixStartable): its work back to idle, its lease released and worked_at
+// fixStartable): its work back to idle, or held when autofix's fix was
+// queued beside what an earlier loop left to you and that still stands
+// (restAfterDrop), its lease released and worked_at
 // left unset, with fix.dropped and an alert, as the engine drops its held
 // fix with a toast: you were told it would start. autofix's own fix (the
 // look's, or autofix = "own"'s) is dropped with no alert, as the engine's
@@ -344,9 +346,10 @@ func (e *Engine) fixStartable(ctx context.Context, w registry.PRWork, ref PRRef)
 // the next look decides on the PR.
 func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 	autofix := e.autofixQueued(w)
+	to := e.restAfterDrop(w)  // read before the ask goes
 	e.dropAsk(w)              // fix_open_start.go
 	e.dropRecreate(ctx, w.ID) // fix_recreate.go: your ask to recreate the copy's databases goes with the fix that carried it
-	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, registry.PRWorkIdle, nil); err != nil {
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkFixing}, to, nil); err != nil {
 		e.log.Warn("fix lane: drop a queued fix whose head moved", "work", w.ID, "err", err)
 	}
 	e.releaseLease(ctx, w)
@@ -361,6 +364,17 @@ func (e *Engine) dropStart(ctx context.Context, w registry.PRWork, why string) {
 	if !autofix {
 		e.alert(ctx, w.TaskID, workKey(w)+": fix dropped: "+why)
 	}
+}
+
+// restAfterDrop is the phase PR work w takes when its queued fix is dropped
+// before its loop began: held when autofix queued it beside what the last
+// loop left to you and that still stands, else idle. Idle, the question of
+// that loop would be asked no more.
+func (e *Engine) restAfterDrop(w registry.PRWork) string {
+	if l, ok, err := e.readLoop(w); e.autofixQueued(w) && err == nil && ok && l.leftToYou() && l.Attention.Lifted.IsZero() {
+		return registry.PRWorkHeld
+	}
+	return registry.PRWorkIdle
 }
 
 // queuedWait is what a queued fix waits for now, before its start, in a
@@ -449,7 +463,8 @@ func (e *Engine) refuseStart(ctx context.Context, w registry.PRWork, why string,
 	e.fixRefused(ctx, w, why)
 }
 
-// dropQueued moves PR work w's queued fix back to idle, saying why
+// dropQueued moves PR work w's queued fix back to idle, or to held as
+// dropStart does (restAfterDrop), saying why
 // (fix.refused), and drops your ask to recreate the fix copy's databases
 // with it (fix_recreate.go).
 func (e *Engine) dropQueued(ctx context.Context, w registry.PRWork, why string) {
@@ -458,7 +473,7 @@ func (e *Engine) dropQueued(ctx context.Context, w registry.PRWork, why string) 
 		e.cycleNotStarted(ctx, w, why)
 		return
 	}
-	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, registry.PRWorkIdle, nil); err != nil {
+	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{registry.PRWorkQueued}, e.restAfterDrop(w), nil); err != nil {
 		e.log.Warn("fix lane: drop a queued fix", "work", w.ID, "err", err)
 	}
 	e.dropParent(w)        // fix_parent.go: a merge asked goes with it

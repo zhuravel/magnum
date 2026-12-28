@@ -14,6 +14,8 @@ package fixwork
 //     then decide without their threads, and a loop's start on that work,
 //     what holds it (the day's cap of loops among them) or a loop that runs
 //     beside the calls stands, naming them; or unless the attention is the
+//     look's own raise of people's items (RaiseAside), which wait beside
+//     other work the same way; or unless the attention is the
 //     end of a fix loop held for you and a person's review work no loop was
 //     handed is open, while nothing that loop left (Left: a local review's
 //     finding, the description magnum's review does not ask for) is handed
@@ -180,6 +182,11 @@ type Facts struct {
 	// wait beside a loop on other work (rule 2), which the engine carries
 	// them through to its end.
 	Calls []attention.FixCall
+	// RaiseAside: the attention is the look's own raise of what loops left
+	// (Raised), with no call beside it but Calls and those you decided: the
+	// raised items wait beside a loop on other work as Calls do (rule 2; the
+	// factory's look sets it).
+	RaiseAside bool
 	// Left is what the fix loop held for you left (its calls and entries,
 	// as its record carries them), when the attention is that loop's end
 	// (the factory's look sets it; magnum's own look never does): beside a
@@ -272,7 +279,7 @@ func DecideOpen(f Facts) (OpenVerdict, []Item, []Item) {
 		}
 		work, needs := openWorkOf(f)
 		v.Open, v.Needs = len(work)+len(needs), openNeeds(needs)
-		v.Verdict, v.Why = OpenNeedsYou, AttentionWhy(f.Attention)
+		v.Verdict, v.Why, v.Aside = OpenNeedsYou, AttentionWhy(f.Attention), asideAlone(f, v)
 		holdBehind(&v, work, BehindAttention) // a person's review work waits behind the attention
 		return v, nil, needs
 	}
@@ -326,7 +333,9 @@ const (
 
 // decideBeside is rule 2's verdict on a PR whose attention is the fixer's
 // calls alone, each in another reviewer's thread, that wait for you
-// (f.Calls, beside.go): the rules after it decide without them (their
+// (f.Calls, beside.go), or the look's own raise of what loops left
+// (f.RaiseAside: its items are needs, which rule 9 starts beside while they
+// are a person's): the rules after it decide without them (their
 // threads are neither work nor needs: withoutCalls), and their verdict
 // stands when it is on a loop's start on work or what holds it (the day's
 // cap of loops among them: the work and the calls need you then), or on a
@@ -335,17 +344,20 @@ const (
 // (no work, a CI fix, what rule 8 raises, a stalemate, magnum's replies),
 // which leaves rule 2's. v is DecideOpen's verdict so far.
 func decideBeside(f Facts, v OpenVerdict) (OpenVerdict, []Item, []Item, bool) {
-	if len(f.Calls) == 0 {
+	if len(f.Calls) == 0 && !f.RaiseAside {
 		return v, nil, nil, false
 	}
-	g := f
-	g.Attention, g.Items = "", withoutCalls(f.Items, f.Calls)
+	g := withoutAttention(f)
 	bv, work, needs, on := decideOn(g, v)
+	open, _ := openWorkOf(g)
 	switch {
 	case on == onWork:
-	case on == onLoop && besideLoop(f.Fix, f.Calls):
+	case on == onLoop && besideLoop(f.Fix, f.Calls) && (!f.RaiseAside || besideRaise(f.Fix, f.Ledger.Raised, open)):
 	default:
 		return v, nil, nil, false
+	}
+	if len(f.Calls) == 0 {
+		return bv, work, needs, true
 	}
 	bv.Open += len(f.Calls)
 	for _, c := range f.Calls {
@@ -353,6 +365,33 @@ func decideBeside(f Facts, v OpenVerdict) (OpenVerdict, []Item, []Item, bool) {
 	}
 	bv.Why += "; " + callsWaitWords(f.Calls)
 	return bv, work, needs, true
+}
+
+// withoutAttention is f as the rules after rule 2 read it beside what waits
+// for you: no attention, and no item of the calls' threads.
+func withoutAttention(f Facts) Facts {
+	f.Attention, f.Items = "", withoutCalls(f.Items, f.Calls)
+	return f
+}
+
+// asideAlone reports whether what waits for you aside (the calls, the items
+// the look raised) is all that is open on f's PR: without it the PR would
+// be idle (rule 12). An optional finding judged worth a fix may then become
+// work, as on an idle PR (the factory's canPolish).
+func asideAlone(f Facts, v OpenVerdict) bool {
+	if len(f.Calls) == 0 && !f.RaiseAside {
+		return false
+	}
+	g := withoutAttention(f)
+	_, needs := openWorkOf(g)
+	if !personsAlone(needs) {
+		return false
+	}
+	g.Items = slices.DeleteFunc(slices.Clone(g.Items), func(it Item) bool {
+		return slices.ContainsFunc(needs, func(n Item) bool { return n.Key == it.Key })
+	})
+	rest, _, _, _ := decideOn(g, v)
+	return rest.Verdict == OpenIdle
 }
 
 // decideOn is DecideOpen's verdict by the rules after rule 2, v as
@@ -756,7 +795,7 @@ func MagnumDue(f Facts) (why string, late bool, until time.Time) {
 	}
 	pr := f.PR
 	due, running := slices.Contains(store.DueStates, pr.State), slices.Contains(store.InFlightStates, pr.State)
-	if f.Decided || len(f.Calls) > 0 || len(f.Left) > 0 { // needs attention for the fixer's calls alone, which you decided or which wait beside work, or for what a held loop left: no round is due (rule 2)
+	if f.Decided || len(f.Calls) > 0 || f.RaiseAside || len(f.Left) > 0 { // needs attention for the fixer's calls alone, which you decided or which wait beside work, or for what a held loop left: no round is due (rule 2)
 		due = false
 	}
 	if store.Deref(pr.ReviewedSHA) == pr.HeadSHA && !due && !running {

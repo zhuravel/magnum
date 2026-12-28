@@ -91,7 +91,7 @@ func conflictKey(head string) string { return "conflict:" + head[:min(12, len(he
 // first comment is root (Item.Decision).
 func DecisionOf(items []Item, root int64) bool {
 	prefix := fmt.Sprintf("thread:%d@", root)
-	return slices.ContainsFunc(items, func(it Item) bool { return it.Decision && strings.HasPrefix(it.Key, prefix) })
+	return slices.ContainsFunc(items, func(it Item) bool { return (it.Decision || !it.TwinAt.IsZero()) && strings.HasPrefix(it.Key, prefix) })
 }
 
 // ReviewWork reports whether sum, magnum's review, leaves the fixer work of

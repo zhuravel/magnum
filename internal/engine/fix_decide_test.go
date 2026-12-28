@@ -29,6 +29,22 @@ const decideCall = "decide another reviewer's finding on lib/sandbox.rb:185: the
 // noReplies is a report's "## Replied" line of a fixer that replied nowhere.
 const noReplies = "0 threads (0 fixed, 0 already fixed, 0 not a bug, 0 won't fix)"
 
+// Your decision in one reviewer's thread lets a loop start over the call in
+// another's on the same line, as the look counted it.
+func TestTheStartCountsADecisionInATwinThread(t *testing.T) {
+	th := externalThread{CommentID: 2, Path: "lib/a.rb", Line: 9}
+	decided := th
+	decided.CommentID, decided.Decision, decided.DecisionURL = 1, true, "https://example.test/d"
+	other := th
+	other.CommentID, other.Line = 3, 10
+	r := &externalRead{items: externalItems{Threads: []externalThread{decided, th, other}}}
+	for id, want := range map[int64]bool{1: true, 2: true, 3: false} {
+		if got := r.decided(id); got != want {
+			t.Errorf("thread %d decided = %v, want %v", id, got, want)
+		}
+	}
+}
+
 // authorSays is th with a comment of the PR author's own (no marker), body,
 // at at: a reply the operator typed on GitHub.
 func authorSays(th github.Thread, id int64, body string, at time.Time) github.Thread {

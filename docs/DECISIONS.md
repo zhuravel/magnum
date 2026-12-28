@@ -51283,6 +51283,48 @@ skill versions); people add theirs to the sections before it, at the end of the 
   not read for it, since free text decides nothing here. A 5xx stays a bug whatever the page names, and so does an
   `error_page` the walker itself reports. The local QA keeps its rule: its verdict has no rows.
 
+### One open question holds no other work of a PR (2026-12-28)
+
+An own PR stood still for three days. A reviewer's question waited for the operator, although they had decided the
+same question of another reviewer on the same line. A conflict with the base and two findings that the verdict
+model had called worth a fix stayed open behind it, and the ask said only "decide 1 finding".
+
+The look had raised its own attention over the call of the loop held for the operator. Rule 2 lets other work start
+beside calls alone, and the raise's words come before the call's, so the raise held everything.
+
+- **The raise waits aside, as calls do** (`Facts.RaiseAside`). Its items are a person's to answer, and the loop's
+  file marks them `waits`. The calls that the raise names are carried to the loop's end in the held loop's own words.
+  A loop that ended with a failure or at the cap is not started again beside the raise.
+- **A call asks better than a raise.** The raise says that an item is left; the call says what the fixer asks. The
+  look raises no item that a held loop's call asks while that loop's attention is on its way to Magnum, and it puts
+  the loop's attention back once each item it raised is asked by a call.
+- **A raise belongs to its head** (`Ledger.RaisedHead`, the head the look was asked at). A loop beside it pushes, and the re-review takes the PR out
+  of needs attention, so what is still open at the new head is raised again. At one head a set is raised once.
+- **The conflict is the work when all else waits.** The start took the waiting thread as the item to answer, and
+  not the conflict (`allWait`). A quiet bot's comment is no work there.
+- **A finding worth a fix starts its loop beside a question** when the question is all that is open
+  (`OpenVerdict.Aside`). Any other wait holds it as before.
+- **One decision counts for both threads of a line.** Two reviewers who name the same file and line get one decision
+  (`Twinned`, `twin_decision_url`; both daemons, `Decided`). The line is the same one: on the same side of the diff,
+  and both current or both outdated, since an outdated thread keeps an old number. Of several decisions the newest
+  counts. It makes the item work again when it came after the newest loop with the item began (`HandedLast`), so one
+  decision starts one loop. The fixer judges how far it answers the second thread, asks only for what is missing, and
+  asks the whole question when the two threads ask different things.
+- **A dropped start changes nothing.** A fix that the look queued beside a held loop and dropped before it began
+  leaves the PR held for that loop's call, not idle (`restAfterDrop`): idle, the call was asked no more.
+- **The ask says who asks and what.** The fix skill has the fixer write the reviewer's question in plain words, what
+  the code cannot tell, and which answer is enough. `magnum needs` prints it under the PR (`question` in `--json`).
+- Accepted: a call in Magnum's own thread still holds the start, since its fixer would get the finding again.
+- Accepted: red required CI alone starts no fix beside a question.
+- Accepted: calls whose text is longer than the 500 characters that a PR's row keeps still hold the rest, as before.
+- Accepted: a decision in a thread that its reviewer resolves before the next read counts for no twin. The question is
+  then asked once more.
+- Accepted: two threads on one line can be about different things. The fixer reads both, so a wrong link costs one
+  turn, not a wrong answer.
+- Rejected: a time limit that takes the recommended answer. The operator misses waits, and does not want them
+  decided by time.
+- Tests: `fix_open_aside_test.go` (factory), `aside_test.go` (fixwork), `needs_ask_test.go` (cli).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
