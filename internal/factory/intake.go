@@ -899,14 +899,14 @@ func (e *Engine) noteOverlap(_ context.Context, t registry.Task) {
 // plain question askWhichLinear asks. Otherwise it is which Jira issue it
 // is: the issueOptions best title matches of a search on the prompt's first
 // words, and "no issue". The best match (the most of the prompt's search
-// words, in their own forms, in its title) is recommended; with no match,
-// or a search that failed, "no issue" is. The question is revision 1 of the
+// words, in their own forms, in its title) is recommended, an open issue
+// before a finished one; with no open match, or a search that failed,
+// "no issue" is. The question is revision 1 of the
 // task's questions; the gate's first batch keeps it. The search runs off
 // the loop, within searchBound: the start answers first, and the question
 // is stored whatever a drain does once the search returned (it is the
 // prompt's first question: nothing asks it again). Without Jira, or in a
-// repository whose trackers are all not Jira's (jiraRepo) and not Linear's,
-// nothing is asked: the task starts from your words.
+// repository that is not Jira's (jiraRepo) and not Linear's, nothing is asked: the task starts from your words.
 func (e *Engine) askWhichIssue(ctx context.Context, t registry.Task, prompt string) {
 	if tracker, ok := e.linearTracker(t.Repo); ok {
 		e.askWhichLinear(ctx, t, prompt, tracker)
@@ -957,7 +957,15 @@ func (e *Engine) storeWhichIssue(ctx context.Context, t registry.Task, prompt st
 	for _, tk := range hits {
 		ms = append(ms, match{tk, sharedWords(words, tk.Summary)})
 	}
-	slices.SortStableFunc(ms, func(a, b match) int { return len(b.shared) - len(a.shared) })
+	slices.SortStableFunc(ms, func(a, b match) int {
+		if a.tk.Done != b.tk.Done { // an open issue first: a finished one is rarely the work of a new task
+			if a.tk.Done {
+				return 1
+			}
+			return -1
+		}
+		return len(b.shared) - len(a.shared)
+	})
 	ms = ms[:min(len(ms), issueOptions)]
 	q := whichIssueQuestion(prompt,
 		"You started this task from your words. A Jira issue gives its agents the ticket and its PR the key.",
@@ -970,6 +978,8 @@ func (e *Engine) storeWhichIssue(ctx context.Context, t registry.Task, prompt st
 	switch {
 	case err != nil:
 		q.Why = "the search of Jira failed (" + err.Error() + "); name the issue in your answer if there is one"
+	case len(ms) > 0 && ms[0].tk.Done:
+		q.Why = "the issues that the search found are finished"
 	case len(ms) > 0 && len(ms[0].shared) > 0:
 		q.Recommended = 0
 		q.Why = fmt.Sprintf("its title shares %s with your words", quoteAll(ms[0].shared))

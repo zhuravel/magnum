@@ -71,7 +71,7 @@ func TestBudgetPaceWarnsOnceWhenSoftCapComesBeforeTheReset(t *testing.T) {
 	if !ok {
 		t.Fatal("test setup: 80% is not reached before the reset")
 	}
-	if got := paceToasts(h); len(got) != 1 || got[0] != "magnum: Codex budget at 50%" {
+	if got := paceToasts(h); len(got) != 1 || got[0] != "Magnum: Codex budget at 50%" {
 		t.Fatalf("toasts = %v", got)
 	}
 	body := paceBody(h)

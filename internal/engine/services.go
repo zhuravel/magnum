@@ -143,8 +143,8 @@ func (e *Engine) sayServiceDown(ctx context.Context, r ServiceRecord, now time.T
 	line := r.Line(now)
 	e.event(ctx, "warn", "service:"+r.Service.String(), "daemon.service_down", line,
 		map[string]any{"service": r.Service.String(), "since": r.Period.Since})
-	e.urgent(fmt.Sprintf("service:%s:%d", r.Service, r.Period.Since.Unix()), "magnum: "+r.Service.Kind+" is down, it needs you",
-		line+". magnum checks it every minute and goes on by itself once it answers.", serviceToastWindow)
+	e.urgent(fmt.Sprintf("service:%s:%d", r.Service, r.Period.Since.Unix()), "Magnum: "+r.Service.Kind+" is down, it needs you",
+		line+". Magnum checks it every minute and goes on by itself once it answers.", serviceToastWindow)
 	e.spool(alertspool.Record{Kind: alertspool.ServiceDown, Tool: alertspool.ToolOf(r.Service.Kind)}) // alerts.go
 }
 
@@ -154,7 +154,7 @@ func (e *Engine) sayServiceUp(ctx context.Context, r ServiceRecord, now time.Tim
 	line := services.LiftLine(r.Service, r.Period.Since, r.Period.Answered, now)
 	e.event(ctx, "info", "service:"+r.Service.String(), "daemon.service_up", line,
 		map[string]any{"service": r.Service.String(), "since": r.Period.Since})
-	e.info(notify.Item{Key: fmt.Sprintf("service-up:%s:%d", r.Service, r.Period.Since.Unix()), Title: "magnum: " + line, Line: line})
+	e.info(notify.Item{Key: fmt.Sprintf("service-up:%s:%d", r.Service, r.Period.Since.Unix()), Title: "Magnum: " + line, Line: line})
 }
 
 // serviceHold is why a pool's work waits for a service of the machine its

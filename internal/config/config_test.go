@@ -131,6 +131,7 @@ slot_name = "review{n}"
 slot_path = "~/Projects/talkable.review{n}"
 min = 1
 max = 3
+setup = ["bin/worktree-setup"]
 databases = ["app_development__{slug}", "app_test__{slug}"]
   [pool.env]
   WT_BRANCH = "{slot}"

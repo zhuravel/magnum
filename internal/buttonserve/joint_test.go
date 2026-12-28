@@ -263,7 +263,7 @@ func TestJointAnAnswerInMagnumWinsOverAStaleButton(t *testing.T) {
 	j.slack.Deliver("e1", stale)
 	slacktest.Eventually(t, "the click's outcome", func() bool { return strings.Contains(j.bridgeLog.String(), "outcome=used") })
 	j.answered(id, "Never", "", 1)
-	j.closed(ts, "nswered in magnum")
+	j.closed(ts, "nswered in Magnum")
 	j.told("“Never”")
 	if shown := j.slack.Shown(ts); strings.Contains(shown, "chose") || strings.Contains(shown, "Never") {
 		t.Errorf("the message says that the click counted, or tells the answer: %s", shown)

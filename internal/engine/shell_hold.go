@@ -189,7 +189,7 @@ func (e *Engine) clearShells(ctx context.Context, pr store.PR, slot store.Slot, 
 		label := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
 		e.event(ctx, "warn", prSubject(repo, pr.Number), eventShellHold, h.Reason+": nothing switches its checkout until it is free",
 			map[string]any{"slot": slot.Name, "role": held.Role, "pane": held.Pane, "foreign": held.Foreign, "origin": origin})
-		e.urgent(key, "magnum: "+label+" waits for a shell pane", h.Reason, shellHoldToastWindow)
+		e.urgent(key, "Magnum: "+label+" waits for a shell pane", h.Reason, shellHoldToastWindow)
 	}
 	attention := origin == holdRound && h.Origin == holdRound && now.Sub(h.Since) >= shellHoldAttention
 	return &shellHoldError{reason: h.Reason, retryAt: h.Next, attention: attention, key: key, err: err}

@@ -273,7 +273,7 @@ func (e *Engine) alarmOverdue(ctx context.Context, pr store.PR, o Overdue, now t
 	e.event(ctx, "warn", prSubject(repo, pr.Number), "pr.round_overdue", sentence,
 		map[string]any{"since": o.Since, "kind": o.Kind, "why": o.Why})
 	label := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
-	e.urgent(fmt.Sprintf("round-overdue:%d:%d", pr.ID, o.Since.Unix()), "magnum: "+label+": "+o.Kind+" overdue",
+	e.urgent(fmt.Sprintf("round-overdue:%d:%d", pr.ID, o.Since.Unix()), "Magnum: "+label+": "+o.Kind+" overdue",
 		sentence+"\n"+pr.URL, overdueToastWindow)
 	e.spool(alertspool.Record{Kind: alertspool.RoundOverdue, PR: new(pr.Number), Count: new(min(int(now.Sub(o.Since)/time.Hour), 10000))})
 }

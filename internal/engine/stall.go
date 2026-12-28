@@ -60,8 +60,8 @@ func (e *Engine) loopStalled(age time.Duration) {
 	vols := e.d.Stall.Named()
 	msg := stall.Stalled("review", age, vols)
 	e.log.Warn(msg, "age", age.Round(time.Second), "volumes", vols)
-	e.toastAside("", "magnum: review daemon stalled", msg, func(ctx context.Context) error {
-		_, err := e.d.Notifier.ToastMustAct(ctx, "", "magnum: review daemon stalled", msg, 0)
+	e.toastAside("", "Magnum: review daemon stalled", msg, func(ctx context.Context) error {
+		_, err := e.d.Notifier.ToastMustAct(ctx, "", "Magnum: review daemon stalled", msg, 0)
 		return err
 	})
 	e.stallOnPhone()                                           // phone.go

@@ -157,7 +157,9 @@ type Ticket struct {
 	// Summary, Status, Type and Priority are the issue's, on one line each
 	// ("" when it has none); Labels its labels.
 	Summary, Status, Type, Priority string
-	Labels                          []string
+	// Done: Search found it in a status of Jira's category "done", whatever the status's name. Ticket leaves it false.
+	Done   bool
+	Labels []string
 	// ParentKey and ParentSummary are its parent's (an epic's), when it has one.
 	ParentKey, ParentSummary string
 	// Description is the issue's description, cut at MaxDescription;

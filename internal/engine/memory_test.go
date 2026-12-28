@@ -526,7 +526,7 @@ func TestTheCriticalMemoryToastCountsTheLiveAgents(t *testing.T) {
 	memoryCheck(h)
 	var body string
 	for _, toast := range h.nh.all() {
-		if title, b, ok := strings.Cut(toast, " | "); ok && title == "magnum: memory pressure critical" {
+		if title, b, ok := strings.Cut(toast, " | "); ok && title == "Magnum: memory pressure critical" {
 			body = b
 		}
 	}

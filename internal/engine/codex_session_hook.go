@@ -129,7 +129,7 @@ func (e *Engine) checkCodexSessionIDs(ctx context.Context, now time.Time) {
 		e.setKV(ctx, KVCodexSessionIDsMissing, store.FormatTime(since))
 		e.event(ctx, "warn", "tool:"+agents.KindCodex, EventCodexSessionIDsMissing, msg,
 			map[string]any{"sessions": ids, "roles": roles, "since": store.FormatTime(since)})
-		e.urgent("codex-session-ids:"+store.FormatTime(since), "magnum: Codex sessions get no session id", msg, codexHookToastWindow)
+		e.urgent("codex-session-ids:"+store.FormatTime(since), "Magnum: Codex sessions get no session id", msg, codexHookToastWindow)
 	}
 }
 
@@ -181,5 +181,5 @@ func (e *Engine) checkCodexHooksFile(ctx context.Context, home string, roles []s
 		hooksName, mtime.Local().Format("15:04"), agents.JoinCodexHookProblems(problems))
 	e.event(ctx, "warn", "tool:"+agents.KindCodex, EventCodexHooksChanged, msg,
 		map[string]any{"checks": checks, "roles": roles, "changed": store.FormatTime(mtime)})
-	e.urgent("codex-hooks:"+store.FormatTime(mtime), "magnum: herdr's Codex session hook may not run", msg, codexHookToastWindow)
+	e.urgent("codex-hooks:"+store.FormatTime(mtime), "Magnum: herdr's Codex session hook may not run", msg, codexHookToastWindow)
 }

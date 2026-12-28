@@ -519,8 +519,8 @@ func TestAWorkflowChangingPRReviewedCleanNeedsYouWithTheGatesReason(t *testing.T
 		t.Fatalf("needs you = %v: want #2 with the gates' reason and #3 as approved", got)
 	}
 	for _, want := range []string{
-		"magnum: talkable#2 needs your approval | https://github.com/talkable/talkable/pull/2\nmagnum found nothing to fix in b1; approve by hand: " + why + ".",
-		"magnum: talkable#3 needs your approval | https://github.com/talkable/talkable/pull/3\nmagnum approved c1;",
+		"Magnum: talkable#2 needs your approval | https://github.com/talkable/talkable/pull/2\nmagnum found nothing to fix in b1; approve by hand: " + why + ".",
+		"Magnum: talkable#3 needs your approval | https://github.com/talkable/talkable/pull/3\nmagnum approved c1;",
 	} {
 		if len(toastsWith(h, want)) != 1 {
 			t.Errorf("toasts lack %q: %q", want, h.nh.shown())

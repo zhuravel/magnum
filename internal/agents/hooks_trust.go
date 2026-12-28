@@ -36,7 +36,7 @@ func KVHooksTrustUnsaved(kind string) string { return "kind." + kind + ".hooks_t
 // Hook trust toast: its title and body, and the notifier key it is sent
 // under (with the hooks.json fingerprint).
 const (
-	hooksTrustTitle = "magnum: Codex did not save the hook trust"
+	hooksTrustTitle = "Magnum: Codex did not save the hook trust"
 	hooksTrustBody  = "Every new Codex session will ask again. Run `codex` once in a terminal and choose Trust all."
 	hooksTrustToast = "agents.hooks_trust_unsaved:"
 )

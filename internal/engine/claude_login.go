@@ -149,7 +149,7 @@ func (e *Engine) claudeLoginChanged(ctx context.Context, login usage.Login, sinc
 	}
 	e.event(ctx, "info", "tool:"+agents.KindClaude, "claude.login_changed", msg,
 		map[string]any{"sessions": len(stale), "first_read": !had, "lifted": lifted, "since": store.FormatTime(since)})
-	e.info(notify.Item{Key: "claude-login:" + store.FormatTime(since), Title: "magnum: Claude login changed", Body: what + ".",
+	e.info(notify.Item{Key: "claude-login:" + store.FormatTime(since), Title: "Magnum: Claude login changed", Body: what + ".",
 		Line: "Claude login changed: " + what})
 }
 

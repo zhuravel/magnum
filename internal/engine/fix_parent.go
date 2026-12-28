@@ -493,9 +493,9 @@ func (e *Engine) endParentMerged(ctx context.Context, job *fixJob) {
 	data := job.eventData()
 	data["merged_base"], data["merged_sha"], data["head"] = m.Base, m.SHA, job.head
 	e.event(ctx, "info", job.subject(), "fix.ended", "the merge of the parent ends: "+why, data)
-	title := fmt.Sprintf("magnum: merged the parent of %s#%d", job.repo.Name, job.pr.Number)
+	title := fmt.Sprintf("Magnum: merged the parent of %s#%d", job.repo.Name, job.pr.Number)
 	e.info(notify.Item{Key: fmt.Sprintf("parent-merged:%d:%s", job.pr.ID, job.head), Title: title, Body: job.pr.URL + "\n" + why,
-		Line: strings.TrimPrefix(title, "magnum: ") + ": " + why + " " + job.pr.URL, Kind: kindFixEnded})
+		Line: strings.TrimPrefix(title, "Magnum: ") + ": " + why + " " + job.pr.URL, Kind: kindFixEnded})
 }
 
 // parentRefused ends the loop of a merge of the parent the daemon would not
@@ -568,9 +568,9 @@ func (e *Engine) parentPushed(ctx context.Context, job *fixJob, head, needs stri
 	}
 	why := fmt.Sprintf("%s merged the parent and pushed it: the head is %s", job.role.Name, textx.ShortSHA(head))
 	e.event(ctx, "info", job.subject(), "fix.ended", "the merge of the parent ends: "+why, data)
-	title := fmt.Sprintf("magnum: merged the parent of %s#%d", job.repo.Name, job.pr.Number)
+	title := fmt.Sprintf("Magnum: merged the parent of %s#%d", job.repo.Name, job.pr.Number)
 	e.info(notify.Item{Key: fmt.Sprintf("parent-merged:%d:%s", job.pr.ID, head), Title: title, Body: job.pr.URL + "\n" + why,
-		Line: strings.TrimPrefix(title, "magnum: ") + ": " + why + " " + job.pr.URL, Kind: kindFixEnded})
+		Line: strings.TrimPrefix(title, "Magnum: ") + ": " + why + " " + job.pr.URL, Kind: kindFixEnded})
 }
 
 // requestMerge handles a merge of pr's parent (FixPayload.Mode

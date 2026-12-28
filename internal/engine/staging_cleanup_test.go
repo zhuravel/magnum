@@ -62,7 +62,7 @@ func TestTheStepLoopTendsTheStaleResolutionsAfterEachStep(t *testing.T) {
 // A cleanup's events go into the registry once each, on the repository's
 // subject, as staging.cleanup; its record is no deploy of PR #2's (the
 // cards' deploy lines) but a cleanup the repository's list shows. Its end
-// after the push is news that needs no action ("magnum removed a stale
+// after the push is news that needs no action ("Magnum removed a stale
 // staging resolution on staging-void: <paths> (<sha7>); CI passed"); a CI
 // that failed on it, a cleanup that waits for your word and a report that
 // needs you are urgent.
@@ -100,7 +100,7 @@ func TestACleanupsNewsGoesIntoTheRegistryWithItsToast(t *testing.T) {
 		t.Fatalf("the cleanup's record %+v", recs)
 	}
 	h.flush()
-	want := "magnum removed a stale staging resolution on staging-void: app/models/credit.rb (c1c1c1c); CI passed"
+	want := "Magnum removed a stale staging resolution on staging-void: app/models/credit.rb (c1c1c1c); CI passed"
 	if got := toastsWith(h, want); len(got) != 1 {
 		t.Errorf("toasts %q, want one %q", h.nh.shown(), want)
 	}
@@ -118,12 +118,12 @@ func TestACleanupsNewsGoesIntoTheRegistryWithItsToast(t *testing.T) {
 	h.e.stagingEvent(report, staging.StepPlan, staging.PhaseFail, reported)
 	h.e.toastWG.Wait()
 	for _, tc := range []struct{ title, body string }{
-		{"magnum: CI failed after a staging cleanup on staging-void",
-			"magnum removed a stale staging resolution on staging-void: app/models/credit.rb (c1c1c1c); CI failed"},
-		{"magnum: a staging cleanup on staging-void waits for your word",
-			"magnum would remove a stale staging resolution on staging-void: app/models/credit.rb; `magnum staging --show void-2-20261118t120000-c3c3` " +
+		{"Magnum: CI failed after a staging cleanup on staging-void",
+			"Magnum removed a stale staging resolution on staging-void: app/models/credit.rb (c1c1c1c); CI failed"},
+		{"Magnum: a staging cleanup on staging-void waits for your word",
+			"Magnum would remove a stale staging resolution on staging-void: app/models/credit.rb; `magnum staging --show void-2-20261118t120000-c3c3` " +
 				"shows the lines, `magnum staging --clean void-2-20261118t120000-c3c3` pushes it"},
-		{"magnum: a stale staging resolution on staging-void needs you", "the stale resolution of 5e5e5e5: " + reported},
+		{"Magnum: a stale staging resolution on staging-void needs you", "the stale resolution of 5e5e5e5: " + reported},
 	} {
 		if got := toastsWith(h, tc.title+" | "+tc.body); len(got) != 1 {
 			t.Errorf("urgent toasts %q, want one %q with %q", h.nh.shown(), tc.title, tc.body)

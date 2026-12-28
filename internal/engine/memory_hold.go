@@ -65,7 +65,7 @@ const (
 	// memoryHoldLargest is how many process groups its notice names.
 	memoryHoldLargest = 5
 	// memoryHoldTitle is its toast's title.
-	memoryHoldTitle = "magnum: new reviews held for memory"
+	memoryHoldTitle = "Magnum: new reviews held for memory"
 )
 
 // MemoryHold is a hold of new automatic review rounds on lasting memory

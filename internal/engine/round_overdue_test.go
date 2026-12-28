@@ -97,7 +97,7 @@ func TestARoundDueButHeldByABusyAgentAlarmsOnceAfterTwoHoursAndEndsWhenTheRoundS
 	h.tick() // two hours
 	want := "re-review due 2h ago and not started: an agent of the PR is working or blocked"
 	got := toastsWith(h, "overdue")
-	if len(got) != 1 || !strings.HasPrefix(got[0], "magnum: "+repo.Name+"#2: re-review overdue | "+want) {
+	if len(got) != 1 || !strings.HasPrefix(got[0], "Magnum: "+repo.Name+"#2: re-review overdue | "+want) {
 		t.Fatalf("toasts = %q, want one alarm saying %q", h.nh.shown(), want)
 	}
 	if evs := h.events("pr.round_overdue"); len(evs) != 1 || evs[0].Level != "warn" || evs[0].Message != want {

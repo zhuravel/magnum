@@ -161,8 +161,8 @@ func TestAGoOnInMagnumWinsAndEndsTheMessage(t *testing.T) {
 	r.serve()
 	w := r.post(r.waits(id))
 	r.retryInMagnum(id)
-	r.wants("the click", r.take(takeOf(w.Offers[0], "e1", "")), buttonwire.StateUsed, "Already went on in magnum at ")
-	if e := r.ended(id); !strings.HasPrefix(e.Words, "Went on in magnum at ") || !strings.HasSuffix(e.Words, ": you let it go on.") {
+	r.wants("the click", r.take(takeOf(w.Offers[0], "e1", "")), buttonwire.StateUsed, "Already went on in Magnum at ")
+	if e := r.ended(id); !strings.HasPrefix(e.Words, "Went on in Magnum at ") || !strings.HasSuffix(e.Words, ": you let it go on.") {
 		t.Errorf("the end is %+v", e)
 	}
 	if n := len(r.requests()); n != 1 {
@@ -187,7 +187,7 @@ func TestALaterWaitAtTheSameStageIsANewMessageAndTheOldButtonDoesNothing(t *test
 				r.ended(id)
 				r.waitAgain(id, planGone)
 			}
-			r.wants("the old button", r.take(takeOf(old.Offers[0], "e1", "")), buttonwire.StateUsed, "Already went on in magnum", "changed nothing")
+			r.wants("the old button", r.take(takeOf(old.Offers[0], "e1", "")), buttonwire.StateUsed, "Already went on in Magnum", "changed nothing")
 			w := r.waits(id)
 			if w.Revision <= old.Revision || w.Offers[0].ID == old.Offers[0].ID || !looks && w.Reminded <= old.Reminded {
 				t.Errorf("the later wait is %+v, want a new revision with new buttons, in a new message", w)
@@ -267,7 +267,7 @@ func TestOnlyTheStagesOfTheFactorysRuleGetACard(t *testing.T) {
 	}
 }
 
-// The task moved on, in magnum, to a wait that no button may end: the message is over all the same.
+// The task moved on, in Magnum, to a wait that no button may end: the message is over all the same.
 func TestAGoOnEndsWhenTheTaskWaitsWhereNoButtonMay(t *testing.T) {
 	r := newRig(t)
 	id := r.waitsAt("PR-1", "coding")
@@ -280,7 +280,7 @@ func TestAGoOnEndsWhenTheTaskWaitsWhereNoButtonMay(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if e := r.ended(id); !strings.HasPrefix(e.Words, "Went on in magnum at ") {
+	if e := r.ended(id); !strings.HasPrefix(e.Words, "Went on in Magnum at ") {
 		t.Errorf("the end is %+v", e)
 	}
 	if l := r.list(); len(l.Waits) != 0 {
@@ -297,7 +297,7 @@ func TestAStoppedTaskEndsItsGoOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.wants("a click after the end", r.take(takeOf(w.Offers[0], "e1", "")), buttonwire.StateStale, "The task is stopped at ", "Nothing was done")
-	if e := r.ended(id); !strings.Contains(e.Words, "The task is stopped in magnum at ") {
+	if e := r.ended(id); !strings.Contains(e.Words, "The task is stopped in Magnum at ") {
 		t.Errorf("the end is %+v", e)
 	}
 }
@@ -376,7 +376,7 @@ func TestNoGoOnIsOfferedWhileAnAnswerIsOnItsWay(t *testing.T) {
 	}
 	r.server.looking.Unlock()
 	r.server.look(t.Context())
-	if l := r.list(); len(l.Waits) != 0 || len(l.Ended) != 1 || !strings.HasPrefix(l.Ended[0].Words, "Answered in magnum at ") {
+	if l := r.list(); len(l.Waits) != 0 || len(l.Ended) != 1 || !strings.HasPrefix(l.Ended[0].Words, "Answered in Magnum at ") {
 		t.Errorf("the list is %+v, want the end of the question and no go-on", l)
 	}
 }

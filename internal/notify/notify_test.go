@@ -329,7 +329,7 @@ func TestOsascriptEscaping(t *testing.T) {
 		{"backslash", `C:\x`, `back\slash`, `display notification "back\\slash" with title "C:\\x"`},
 		{"newlines normalised, tabs flattened", "t", "line1\nline2\r\n\tx\rend", `display notification "line1\nline2\n x\nend" with title "t"`},
 		{"title stays one line", "a\nb", "body", `display notification "body" with title "a b"`},
-		{"empty title gets a default", "", "body", `display notification "body" with title "magnum"`},
+		{"empty title gets a default", "", "body", `display notification "body" with title "Magnum"`},
 		{"empty body", "T", "", `display notification "" with title "T"`},
 		{"control chars dropped", "t\x1b[31m", "b\x00\x07", `display notification "b" with title "t[31m"`},
 		{"injection stays a literal", `x`, `" & (do shell script "touch /tmp/pwn") & "`,
@@ -567,5 +567,20 @@ func TestToastForgetErrorKeepsDeliveryError(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(log.lines, "\n"), "db locked") {
 		t.Errorf("release failure not logged: %v", log.lines)
+	}
+}
+
+// A notification names the product Magnum, though it shares its words with logs and screens; a command keeps its name.
+func TestANotificationNamesTheProductMagnum(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"magnum's review of a1b2c3d is late: magnum has not reviewed it": "Magnum's review of a1b2c3d is late: Magnum has not reviewed it",
+		"it waits; magnum tries again":                                   "it waits; Magnum tries again",
+		"run `magnum status`, magnum unpin or magnum-slack":              "run `magnum status`, magnum unpin or magnum-slack",
+		"see github.com/example/magnum/pull/7 and ~/magnum's":            "see github.com/example/magnum/pull/7 and ~/magnum's",
+	} {
+		if got := cleanText(in, true, 0); got != want {
+			t.Errorf("%q is shown as %q, want %q", in, got, want)
+		}
 	}
 }

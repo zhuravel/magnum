@@ -185,7 +185,7 @@ func TestOnLinuxThePSILevelsDriveTheMemoryHold(t *testing.T) {
 	sample("slice-critical")
 	critical := 0
 	for _, toast := range h.nh.all() {
-		if strings.HasPrefix(toast, "magnum: memory pressure critical | ") {
+		if strings.HasPrefix(toast, "Magnum: memory pressure critical | ") {
 			critical++
 		}
 	}

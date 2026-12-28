@@ -58,7 +58,7 @@ func TestAnOrdinaryQuestionOffersItsTextOptionsTheRecommendedFirst(t *testing.T)
 		t.Errorf("styles %q %q, want the recommended one alone in green", a.Choices[0].Style, a.Choices[1].Style)
 	}
 	if o := a.Options; len(o) != 3 || o[0].Label != "Option a" || !o[1].OnlyInMagnum || o[0].OnlyInMagnum || !o[2].Recommended || a.Kind != "question" {
-		t.Errorf("kind %q, options %+v, want all three as asked, the drop only in magnum, the last recommended", a.Kind, o)
+		t.Errorf("kind %q, options %+v, want all three as asked, the drop only in Magnum, the last recommended", a.Kind, o)
 	}
 }
 
@@ -68,7 +68,7 @@ func TestAnyOtherKindIsShownWithoutAButton(t *testing.T) {
 	for _, kind := range []string{"", registry.QuestionStop, registry.QuestionFault, registry.QuestionReproduction, registry.QuestionFinding,
 		registry.QuestionIntake, registry.QuestionAsked, registry.QuestionPushHold, "some later kind"} {
 		a, ok := Of([]registry.Question{question(0, kind, registry.OptionText, registry.OptionText)}, 2, nil)
-		if !ok || len(a.Choices) != 0 || a.Kind != "decision" || !a.Options[0].OnlyInMagnum || !a.Options[1].OnlyInMagnum || !strings.Contains(a.Context, "in magnum") {
+		if !ok || len(a.Choices) != 0 || a.Kind != "decision" || !a.Options[0].OnlyInMagnum || !a.Options[1].OnlyInMagnum || !strings.Contains(a.Context, "in Magnum") {
 			t.Errorf("%q: %v %+v, want it shown with no choice", kind, ok, a)
 		}
 		valid(t, a)
@@ -155,7 +155,7 @@ func TestLongAndOddTextsKeepToTheProtocol(t *testing.T) {
 		t.Error("a control character is left")
 	}
 	q.Context, q.Text = "one  line\nof /Users/alice/x", "pass\u200bword=hunter2hunter2 or not?"
-	if a, _ = Of([]registry.Question{q}, 2, nil); strings.Contains(a.Question, "hunter2") || a.Context != "one line\nof (a path)\nOptions not shown here: 5. Look in magnum." {
+	if a, _ = Of([]registry.Question{q}, 2, nil); strings.Contains(a.Question, "hunter2") || a.Context != "one line\nof (a path)\nOptions not shown here: 5. Look in Magnum." {
 		t.Errorf("question %q, context %q; want the secret masked and the left out options counted", a.Question, a.Context)
 	}
 }
@@ -293,7 +293,7 @@ func TestAPausedAgentCLIOffersFiveAccountsAndSaysWhatItLeavesOut(t *testing.T) {
 	if a.Act != ActSwitchAccount || a.Expect != "{}" || a.Question != "Claude is paused: its account “work” hit a usage limit." || !a.Asked.Equal(since) {
 		t.Errorf("the card is %+v", a)
 	}
-	want := "Paused since Dec 28 09:00, until Dec 30 09:00.\nOne press switches at once, for all that uses this account on the machine of magnum.\n" +
+	want := "Paused since Dec 28 09:00, until Dec 30 09:00.\nOne press switches at once, for all that uses this account on the machine of Magnum.\n" +
 		"1 account used up.\n2 accounts with room not known.\n2 accounts more: use clauth."
 	if a.Context != want {
 		t.Errorf("the context is %q, want %q", a.Context, want)

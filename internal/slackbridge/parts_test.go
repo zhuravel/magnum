@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -536,12 +537,32 @@ func TestServeHearsOfAtMostWhatTheProtocolAllows(t *testing.T) {
 	}
 }
 
-func TestARecommendedOptionThatIsOnlyInMagnumSaysBoth(t *testing.T) {
+// Slack runs the lines of one plain text together, so each option is a block of its own.
+func TestEachOptionIsABlockOfItsOwnAndOnlyInMagnumIsSaidOnce(t *testing.T) {
 	t.Parallel()
-	w := aWait()
-	w.Options = []buttonwire.Option{{Label: "Drop the task", Recommended: true, OnlyInMagnum: true}}
-	if _, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1"); !strings.Contains(jsonOf(blocks), "Drop the task (recommended) (only in magnum)") {
-		t.Errorf("%s", jsonOf(blocks))
+	texts := func(w buttonwire.Wait) (out []string) {
+		_, blocks := render(&record{Wait: w, Phase: phaseOpen}, "n1")
+		for _, b := range blocks {
+			if b["type"] == "section" {
+				out = append(out, str(b, "text", "text"))
+			}
+		}
+		return out[2:] // after the title and the question
+	}
+	some := aWait()
+	some.Options[2].Recommended = true
+	if got, want := texts(some), []string{"1. Keep it: both stay (recommended)", "2. Rename it", "3. Drop the task (recommended) (only in Magnum)"}; !slices.Equal(got, want) {
+		t.Errorf("one option only in Magnum: %q, want %q", got, want)
+	}
+	all := aWait()
+	all.Options = []buttonwire.Option{{Label: "EX-1 the export", Recommended: true, OnlyInMagnum: true}, {Label: "EX-2 the import", OnlyInMagnum: true}}
+	all.Offers = all.Offers[3:]
+	if got, want := texts(all), []string{"1. EX-1 the export (recommended)", "2. EX-2 the import", "Answer this one in Magnum."}; !slices.Equal(got, want) {
+		t.Errorf("all options only in Magnum: %q, want %q", got, want)
+	}
+	all.Offers = aWait().Offers[2:]
+	if got, want := texts(all), []string{"1. EX-1 the export (recommended)", "2. EX-2 the import", "These options are only in Magnum."}; !slices.Equal(got, want) {
+		t.Errorf("all options only in Magnum, with the form: %q, want %q", got, want)
 	}
 }
 
@@ -590,7 +611,7 @@ func TestSayHelloPostsOnceAndGivesTheChannelsID(t *testing.T) {
 		}
 	}
 	posts := s.Made("chat.postMessage")
-	if len(posts) != 3 || posts[0]["channel"] != "#magnum-page" || posts[0]["text"] != "magnum is connected." {
+	if len(posts) != 3 || posts[0]["channel"] != "#magnum-page" || posts[0]["text"] != "Magnum is connected." {
 		t.Errorf("%v", posts)
 	}
 	for _, ch := range []string{"", "#", "Magnum", "a b", "<!channel>", "U0EXAMPLE", "##x", strings.Repeat("a", 81), "#" + channel} {
@@ -840,8 +861,8 @@ It waits at the stage “coding”. “Go on” runs that stage again.
 		checkBlock(t, b, ids)
 	}
 	click := &take{Take: buttonwire.Take{User: user, At: time.Unix(1700000100, 0)}, Group: buttonwire.GroupOption, Label: "Go on"}
-	r.settle(click, buttonwire.Result{State: buttonwire.StateDone, Words: "magnum let the task go on."}, false, time.Now())
-	if _, blocks = render(r, "n1"); !strings.HasSuffix(cardText(blocks), "chose, <!date^1700000100^{date_short_pretty} {time}|2023-11-14 22:15 UTC>:\n“Go on”\nmagnum let the task go on.") {
+	r.settle(click, buttonwire.Result{State: buttonwire.StateDone, Words: "Magnum let the task go on."}, false, time.Now())
+	if _, blocks = render(r, "n1"); !strings.HasSuffix(cardText(blocks), "chose, <!date^1700000100^{date_short_pretty} {time}|2023-11-14 22:15 UTC>:\n“Go on”\nMagnum let the task go on.") {
 		t.Errorf("after the click the card is\n%s", cardText(blocks))
 	}
 }
@@ -870,8 +891,8 @@ It is at commit 0123456. “Review again” starts an ordinary review of that co
 		checkBlock(t, b, ids)
 	}
 	click := &take{Take: buttonwire.Take{User: user, At: time.Unix(1700000100, 0)}, Group: buttonwire.GroupOption, Label: "Review again"}
-	r.settle(click, buttonwire.Result{State: buttonwire.StateDone, Words: "magnum put a review of commit 0123456 in line."}, false, time.Now())
-	if _, blocks = render(r, "n1"); !strings.HasSuffix(cardText(blocks), ":\n“Review again”\nmagnum put a review of commit 0123456 in line.") {
+	r.settle(click, buttonwire.Result{State: buttonwire.StateDone, Words: "Magnum put a review of commit 0123456 in line."}, false, time.Now())
+	if _, blocks = render(r, "n1"); !strings.HasSuffix(cardText(blocks), ":\n“Review again”\nMagnum put a review of commit 0123456 in line.") {
 		t.Errorf("after the click the card is\n%s", cardText(blocks))
 	}
 }

@@ -49,9 +49,9 @@ func TestThePhoneGetsAnAttentionsFixedWords(t *testing.T) {
 	storetest.Parallel(t)
 	const screen = "waits at: Rotate the signing keys? alice"
 	for outcome, want := range map[string][]string{
-		pipeline.OutcomeBlocked: {"magnum: talkable#2 needs attention | needs you: its judge is blocked"},
-		pipeline.OutcomeIdentityLeak: {"magnum: IDENTITY LEAK on talkable#2 | a review went out under the wrong login; its watch is paused",
-			"magnum: talkable#2 needs attention | needs you: a review went out under the wrong login"},
+		pipeline.OutcomeBlocked: {"Magnum: talkable#2 needs attention | needs you: its judge is blocked"},
+		pipeline.OutcomeIdentityLeak: {"Magnum: IDENTITY LEAK on talkable#2 | a review went out under the wrong login; its watch is paused",
+			"Magnum: talkable#2 needs attention | needs you: a review went out under the wrong login"},
 	} {
 		t.Run(outcome, func(t *testing.T) {
 			h := newHarness(t)

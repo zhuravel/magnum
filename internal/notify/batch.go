@@ -18,11 +18,11 @@ const (
 	DefaultBatchWindow  = 60 * time.Second
 	DefaultBatchDedupe  = 10 * time.Minute
 	DefaultBatchLines   = 5
-	DefaultSummaryTitle = "magnum: %d reviews posted"
+	DefaultSummaryTitle = "Magnum: %d reviews posted"
 )
 
 // Kind names what an item announces, in the singular and the plural, for the
-// summary title of a mixed batch ("magnum: 3 reviews posted, 14 new
+// summary title of a mixed batch ("Magnum: 3 reviews posted, 14 new
 // repositories").
 type Kind struct{ One, Many string }
 
@@ -76,7 +76,7 @@ type pendingItem struct {
 // Batcher coalesces bursts of informational events into one toast: the engine
 // Adds an Item per event and calls FlushDue every tick (and Flush on
 // shutdown). One pending item flushes as its own toast; several flush as a
-// single summary ("magnum: 3 reviews posted, 14 new repositories" with one
+// single summary ("Magnum: 3 reviews posted, 14 new repositories" with one
 // line per item). Safe for concurrent use.
 type Batcher struct {
 	// Notifier delivers the toasts; required.
@@ -325,7 +325,7 @@ func (b *Batcher) compose(batch []pendingItem) (title, body string) {
 }
 
 // summaryTitle is SummaryTitle with the item count, or, when SummaryTitle is
-// unset and some item has a Kind, "magnum: " and the count per kind in the
+// unset and some item has a Kind, "Magnum: " and the count per kind in the
 // order the kinds first arrived.
 func (b *Batcher) summaryTitle(batch []pendingItem) string {
 	kinded := slices.ContainsFunc(batch, func(p pendingItem) bool { return p.Kind != Kind{} })

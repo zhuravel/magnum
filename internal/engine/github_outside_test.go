@@ -266,11 +266,11 @@ func TestAWindowsOutsideSpendIsToldOnceAtAFifthOfItsLimit(t *testing.T) {
 	if ev := h.events("github.outside_spend"); len(ev) != 0 {
 		t.Fatalf("github.outside_spend below a fifth of the limit: %+v", ev)
 	}
-	h.wantToasts("outside magnum", 0)
+	h.wantToasts("outside Magnum", 0)
 
 	h.answered("zhuravel", 1, 1061, reset) // 1,050 outside
 	h.tick()
-	const want = "GitHub budget of zhuravel: 1,050 points of this window went to calls outside magnum (another tool on this login, or the agents' own gh)"
+	const want = "GitHub budget of zhuravel: 1,050 points of this window went to calls outside Magnum (another tool on this login, or the agents' own gh)"
 	ev := h.events("github.outside_spend")
 	if len(ev) != 1 || ev[0].Level != "warn" || !strings.Contains(ev[0].Message, want) {
 		t.Fatalf("github.outside_spend events = %+v, want one warning saying %q", ev, want)
@@ -278,8 +278,8 @@ func TestAWindowsOutsideSpendIsToldOnceAtAFifthOfItsLimit(t *testing.T) {
 	if s := h.eventSubjects("github.outside_spend"); len(s) != 1 || s[0] != "github:zhuravel" {
 		t.Errorf("subjects = %q, want the identity", s)
 	}
-	h.wantToasts("GitHub budget of zhuravel: 1,050 points outside magnum", 1)
-	if got := toastsWith(h, "points outside magnum |"); len(got) != 1 || !strings.Contains(got[0], " | "+want+". GitHub counts 1,061 of the window's 5,000 points used") {
+	h.wantToasts("GitHub budget of zhuravel: 1,050 points outside Magnum", 1)
+	if got := toastsWith(h, "points outside Magnum |"); len(got) != 1 || !strings.Contains(got[0], " | "+want+". GitHub counts 1,061 of the window's 5,000 points used") {
 		t.Errorf("toasts = %q, want the body to say %q", got, want)
 	}
 	if c, ok := h.costRecord("zhuravel"); !ok || len(c.Windows) != 1 || !c.Windows[0].Told {
@@ -294,7 +294,7 @@ func TestAWindowsOutsideSpendIsToldOnceAtAFifthOfItsLimit(t *testing.T) {
 	if n := len(h.events("github.outside_spend")); n != 1 {
 		t.Errorf("github.outside_spend events after more spend and a restart = %d, want 1", n)
 	}
-	h.wantToasts("outside magnum", 1)
+	h.wantToasts("outside Magnum", 1)
 
 	h.advance(51 * time.Minute) // the next window
 	h.answered("zhuravel", 2, 1500, h.clock.Now().Add(time.Hour))
@@ -302,7 +302,7 @@ func TestAWindowsOutsideSpendIsToldOnceAtAFifthOfItsLimit(t *testing.T) {
 	if n := len(h.events("github.outside_spend")); n != 2 {
 		t.Errorf("github.outside_spend events = %d, want a second for the next window", n)
 	}
-	h.wantToasts("outside magnum", 2)
+	h.wantToasts("outside Magnum", 2)
 }
 
 // A fifth is of the window's own limit (an App's installation has more than

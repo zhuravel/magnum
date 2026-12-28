@@ -300,7 +300,7 @@ func (e *Engine) settleReport(ctx context.Context, job *fixJob, rep FixReport, p
 		if unread != "" {
 			body, line = body+"\n"+unread, line+"; "+unread
 		}
-		e.info(notify.Item{Key: "fix-replied:" + job.run.ID, Title: "magnum: " + what, Body: body, Line: line + " " + job.pr.URL, Kind: kindFixEnded})
+		e.info(notify.Item{Key: "fix-replied:" + job.run.ID, Title: "Magnum: " + what, Body: body, Line: line + " " + job.pr.URL, Kind: kindFixEnded})
 	}
 }
 
@@ -323,9 +323,9 @@ func (e *Engine) endCIFix(ctx context.Context, job *fixJob, cannot bool, data ma
 	why := "the CI fix found " + fixwork.CICannotWords(cmp.Or(job.ciWhy, "unfixed"))
 	switch {
 	case job.ciOutcome == ciOutcomeMerged && job.ciWhy != "":
-		why += ", on magnum's merge of the parent " + textx.ShortSHA(job.head)
+		why += ", on Magnum's merge of the parent " + textx.ShortSHA(job.head)
 	case job.ciOutcome == ciOutcomeMerged:
-		why = "magnum merged the parent, and CI runs on the merge " + textx.ShortSHA(job.head)
+		why = "Magnum merged the parent, and CI runs on the merge " + textx.ShortSHA(job.head)
 	}
 	data["ci_outcome"], data["ci_class"] = job.ciOutcome, job.ciWhy
 	e.event(ctx, "info", job.subject(), "fix.ended", "the CI fix ends: "+why, data)
@@ -335,7 +335,7 @@ func (e *Engine) endCIFix(ctx context.Context, job *fixJob, cannot bool, data ma
 		return
 	}
 	what := fmt.Sprintf("PR #%d: %s", job.pr.Number, why)
-	e.info(notify.Item{Key: "fix-ci:" + job.run.ID, Title: "magnum: " + what, Body: job.pr.URL + "\nthe report: " + deref(job.run.ReportPath),
+	e.info(notify.Item{Key: "fix-ci:" + job.run.ID, Title: "Magnum: " + what, Body: job.pr.URL + "\nthe report: " + deref(job.run.ReportPath),
 		Line: what + " " + job.pr.URL, Kind: kindFixEnded})
 }
 
@@ -771,7 +771,7 @@ func fixAttentionKey(job *fixJob) string {
 // a PR waiting for a round.
 func (e *Engine) fixCallToast(ctx context.Context, job *fixJob, msg string) {
 	label := fmt.Sprintf("%s#%d", job.repo.Name, job.pr.Number)
-	e.mustAct(ctx, phonePR(job.repo.FullName(), job.pr, attention.KindFix), fixAttentionKey(job), "magnum: "+label+" needs attention",
+	e.mustAct(ctx, phonePR(job.repo.FullName(), job.pr, attention.KindFix), fixAttentionKey(job), "Magnum: "+label+" needs attention",
 		attentionToast(attention.Explain(attention.KindFix, msg, label)), fixAttentionWindow)
 }
 
@@ -963,7 +963,7 @@ func (e *Engine) abortFixLoop(ctx context.Context, id int64, repo store.Repo, pr
 // toastFixStopped is the info toast of a fix loop a stop ended (st: its
 // row), with what the stop did.
 func (e *Engine) toastFixStopped(repo store.Repo, pr store.PR, st FixState, what string) {
-	title := fmt.Sprintf("magnum: fix stopped: %s#%d", repo.Name, pr.Number)
+	title := fmt.Sprintf("Magnum: fix stopped: %s#%d", repo.Name, pr.Number)
 	e.info(notify.Item{Key: fmt.Sprintf("fix-stopped:%d:%s:%d", pr.ID, store.FormatTime(st.StartedAt), st.Cycle), Title: title,
-		Body: pr.URL + "\n" + what, Line: strings.TrimPrefix(title, "magnum: ") + " " + pr.URL, Kind: kindFixEnded})
+		Body: pr.URL + "\n" + what, Line: strings.TrimPrefix(title, "Magnum: ") + " " + pr.URL, Kind: kindFixEnded})
 }

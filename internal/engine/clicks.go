@@ -80,7 +80,7 @@ func notFromSlack(req store.Request) error {
 	// Those two check their own, and a payload that does not parse is its
 	// handler's to refuse.
 	if req.Kind != ReqReview && req.Kind != ReqSwitchAccount && json.Unmarshal(req.Payload, &p) == nil && p.Surface != "" {
-		return fmt.Errorf("a %s request is not taken from Slack: do it in magnum", req.Kind)
+		return fmt.Errorf("a %s request is not taken from Slack: do it in Magnum", req.Kind)
 	}
 	return nil
 }
@@ -100,7 +100,7 @@ func (e *Engine) mayClick(ctx context.Context, c Click) error {
 	b := e.cfg.Buttons
 	switch {
 	case !b.Enabled:
-		return errors.New("buttons in Slack are off ([buttons] enabled): do it in magnum")
+		return errors.New("buttons in Slack are off ([buttons] enabled): do it in Magnum")
 	case b.SlackTeam == "" || b.SlackUser == "" || c.By.Team != b.SlackTeam || c.By.User != b.SlackUser:
 		return errors.New("only the Slack user of [buttons] may click")
 	}
@@ -109,7 +109,7 @@ func (e *Engine) mayClick(ctx context.Context, c Click) error {
 
 // clickUnread answers a click when magnum could not read or write what it
 // needs: the error, which may name a path, goes to the log alone.
-const clickUnread = "magnum could not read the PR's state, so nothing was done: its log says why"
+const clickUnread = "Magnum could not read the PR's state, so nothing was done: its log says why"
 
 // clickFailed logs err, which kept a click from its act, and is what the
 // click is told.
@@ -127,7 +127,7 @@ func (e *Engine) clickRefused(ctx context.Context, err error, c Click) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, store.ErrClickExpired):
-		return fmt.Errorf("the click waited longer than %s for magnum: nothing was done", humanDuration(clickTTL))
+		return fmt.Errorf("the click waited longer than %s for Magnum: nothing was done", humanDuration(clickTTL))
 	case errors.Is(err, store.ErrReceiptUsed):
 		return errors.New("this click did something else before: nothing was done")
 	}

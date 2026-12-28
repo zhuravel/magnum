@@ -226,4 +226,6 @@ config dirs in `~/.local/state/magnum`. `MAGNUM_HOME=<checkout>` keeps everythin
   is the last line of defence, not the first.
 - Screens: every action key asks y/N, only `y` confirms, frames are cached by fingerprint, mouse
   events never start an action without the same confirmation.
+- In a text that a person reads (GitHub, Slack, a notification, a spoken nudge, the docs) the product is Magnum;
+  lower-case `magnum` is only a command, a binary, a unit or an account. Logs, events and the CLI keep the command's name.
 - Tests name the behaviour they protect; when you fix a bug, write the failing test first.

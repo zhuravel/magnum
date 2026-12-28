@@ -20,7 +20,7 @@ const (
 	parkedKey  = "example/shop#7"
 	parkedHead = "0123456789abcdef0123456789abcdef01234567"
 	newerHead  = "fedcba9876543210fedcba9876543210fedcba98"
-	inLine     = "magnum put the review in line."
+	inLine     = "Magnum put the review in line."
 )
 
 // parks has a PR of example/shop need your attention of kind now, and gives its id.
@@ -190,8 +190,8 @@ func TestAReviewInMagnumWinsAndEndsTheMessage(t *testing.T) {
 	if pr := r.pr(id); !pr.Forced {
 		t.Fatalf("`magnum review` left the PR %s, not forced: %+v", pr.State, r.reviewRequests())
 	}
-	r.wants("the click", r.take(takeOf(w.Offers[0], "e1", "")), buttonwire.StateUsed, "Already sent for review in magnum.", "changed nothing")
-	if e := r.endedPR(parkedKey); e.Words != "Sent for review in magnum." {
+	r.wants("the click", r.take(takeOf(w.Offers[0], "e1", "")), buttonwire.StateUsed, "Already sent for review in Magnum.", "changed nothing")
+	if e := r.endedPR(parkedKey); e.Words != "Sent for review in Magnum." {
 		t.Errorf("the end is %+v", e)
 	}
 	if n := len(r.reviewRequests()); n != 1 {
@@ -217,7 +217,7 @@ func TestALaterAttentionIsANewMessageAndTheOldButtonDoesNothing(t *testing.T) {
 			r.server.looking.Unlock()
 			state, words := buttonwire.StateStale, "needs your attention again"
 			if looks {
-				if e := r.endedPR(parkedKey); e.Words != "Sent for review in magnum." {
+				if e := r.endedPR(parkedKey); e.Words != "Sent for review in Magnum." {
 					t.Errorf("the end is %+v", e)
 				}
 				r.parkAgain(id, attention.KindNoReview)

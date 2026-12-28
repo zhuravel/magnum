@@ -248,8 +248,8 @@ func (e *Engine) pollRepo(ctx context.Context, w config.Watch, gh GitHub, rr git
 	}
 	if isNew && ownerSynced {
 		e.event(ctx, "info", "repo:"+full, "repo.new", "new watched repository "+full, nil)
-		e.info(notify.Item{Key: "repo.new:" + full, Title: "magnum: new repo " + full,
-			Body: "magnum now watches " + full + "; its open PRs are a baseline.", Line: full,
+		e.info(notify.Item{Key: "repo.new:" + full, Title: "Magnum: new repo " + full,
+			Body: "Magnum now watches " + full + "; its open PRs are a baseline.", Line: full,
 			Kind: notify.KindNewRepo, Window: newRepoWindow})
 	}
 
@@ -1307,7 +1307,7 @@ func (e *Engine) mergedUnreviewed(ctx context.Context, repo store.Repo, pr store
 	if e.ownPR(pr) {
 		return
 	}
-	e.urgent(fmt.Sprintf("merged-unreviewed:%d", pr.ID), "magnum: "+label+" merged unreviewed",
-		fmt.Sprintf("%s merged before magnum reviewed its last push: merged head %s, %s", label, textx.ShortSHA(pr.HeadSHA), last),
+	e.urgent(fmt.Sprintf("merged-unreviewed:%d", pr.ID), "Magnum: "+label+" merged unreviewed",
+		fmt.Sprintf("%s merged before Magnum reviewed its last push: merged head %s, %s", label, textx.ShortSHA(pr.HeadSHA), last),
 		mergedUnreviewedWindow)
 }

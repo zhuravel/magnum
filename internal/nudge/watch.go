@@ -120,7 +120,7 @@ func (a Alarm) push(now time.Time) Push {
 	}
 	since := needyou.Clock(a.Since, now)
 	if a.Kind == needyou.AlertReviewStopped || a.Kind == needyou.AlertFactoryStopped {
-		return Push{Title: "magnum: " + name + " stopped", Message: name + " does not run; its last sign of work was at " + since}
+		return Push{Title: "Magnum: " + name + " stopped", Message: name + " does not run; its last sign of work was at " + since}
 	}
-	return Push{Title: "magnum: " + name + " stands still", Message: name + " runs but has not worked since " + since}
+	return Push{Title: "Magnum: " + name + " stands still", Message: name + " runs but has not worked since " + since}
 }

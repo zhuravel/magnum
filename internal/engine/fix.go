@@ -1096,9 +1096,9 @@ func (e *Engine) endFixUnclaimed(ctx context.Context, job *fixJob, why string, n
 		data["no_slot"], data["started_at"], data["head"] = true, job.state.StartedAt, job.head // the look takes back its start (openLoopsEnded)
 	}
 	e.event(ctx, "info", job.subject(), "fix.ended", "the fix loop ends: "+why, data)
-	title := fmt.Sprintf("magnum: fix not started: %s#%d", job.repo.Name, job.pr.Number)
+	title := fmt.Sprintf("Magnum: fix not started: %s#%d", job.repo.Name, job.pr.Number)
 	e.info(notify.Item{Key: fmt.Sprintf("fix-unclaimed:%d:%s:%d", job.pr.ID, store.FormatTime(job.state.StartedAt), job.state.Cycle), Title: title,
-		Body: job.pr.URL + "\n" + why, Line: strings.TrimPrefix(title, "magnum: ") + ": " + why + " " + job.pr.URL, Kind: kindFixEnded})
+		Body: job.pr.URL + "\n" + why, Line: strings.TrimPrefix(title, "Magnum: ") + ": " + why + " " + job.pr.URL, Kind: kindFixEnded})
 }
 
 // putFixSlotBack stops a fixer whose run failed, timed out or panicked and

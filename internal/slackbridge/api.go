@@ -227,7 +227,7 @@ func SayHello(ctx context.Context, base string, bot Token, channel string) (Gree
 	if !channelName.MatchString(channel) && !channelID.MatchString(channel) {
 		return Greeting{}, ErrChannelName
 	}
-	body := block{"channel": channel, "text": "magnum is connected.", "unfurl_links": false, "unfurl_media": false}
+	body := block{"channel": channel, "text": "Magnum is connected.", "unfurl_links": false, "unfurl_media": false}
 	ans, err := api{base, newHTTPClient(15 * time.Second)}.call(ctx, methodPost, bot, body)
 	if err != nil {
 		if !neverPosted(err) {

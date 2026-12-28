@@ -24,7 +24,7 @@ func TestUrgentToastDoesNotBlockAndShutdownCancelsIt(t *testing.T) {
 
 	returned := make(chan struct{})
 	go func() {
-		h.e.urgent("attention:test", "magnum: x needs attention", "body", time.Hour)
+		h.e.urgent("attention:test", "Magnum: x needs attention", "body", time.Hour)
 		close(returned)
 	}()
 	select {
@@ -46,7 +46,7 @@ func TestUrgentToastDoesNotBlockAndShutdownCancelsIt(t *testing.T) {
 	}
 
 	h.nh.decline = ""
-	h.e.urgent("late", "magnum: late", "body", time.Hour)
+	h.e.urgent("late", "Magnum: late", "body", time.Hour)
 	h.e.toastWG.Wait()
 	if got := h.nh.titles("late"); len(got) != 0 {
 		t.Fatalf("a toast after shutdown was shown: %v", got)
@@ -65,7 +65,7 @@ func TestNeedsAttentionToastIsUrgent(t *testing.T) {
 		}
 	})
 	h.nh.decline = "rate_limited"
-	h.e.urgent("attention:1:failed", "magnum: talkable#2 needs attention", "failed: boom", attentionWindow)
+	h.e.urgent("attention:1:failed", "Magnum: talkable#2 needs attention", "failed: boom", attentionWindow)
 	h.settle()
 	if got := h.nh.titles("needs attention"); len(got) != 1 {
 		t.Fatalf("urgent toast through a rate limit = %v", got)
@@ -73,7 +73,7 @@ func TestNeedsAttentionToastIsUrgent(t *testing.T) {
 }
 
 // TestNewRepositoriesAreAnnouncedInOneSummary: repositories that appear
-// together are one toast ("magnum: 3 new repositories"), sent once the
+// together are one toast ("Magnum: 3 new repositories"), sent once the
 // batch window passed, not one toast each.
 func TestNewRepositoriesAreAnnouncedInOneSummary(t *testing.T) {
 	h := newHarness(t)
@@ -90,7 +90,7 @@ func TestNewRepositoriesAreAnnouncedInOneSummary(t *testing.T) {
 	h.advance(notify.DefaultBatchWindow + time.Second)
 	h.tick()
 	got := h.nh.titles("new repo")
-	if len(got) != 1 || got[0] != "magnum: 3 new repositories" {
+	if len(got) != 1 || got[0] != "Magnum: 3 new repositories" {
 		t.Fatalf("new repository toasts = %v", got)
 	}
 	h.advance(notify.DefaultBatchWindow + time.Second)

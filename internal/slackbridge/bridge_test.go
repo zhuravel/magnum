@@ -57,8 +57,8 @@ func TestAWaitIsPostedOnceAndARestartPostsNoSecond(t *testing.T) {
 	if _, el := r.slack.Element(ts, "Keep it"); el["style"] != "primary" {
 		t.Errorf("the recommended option is not green: %s", jsonOf(el))
 	}
-	if s := jsonOf(body); !strings.Contains(s, "Drop the task (only in magnum)") || !strings.Contains(s, "Keep it: both stay (recommended)") || strings.Contains(jsonOf(body["blocks"].([]any)[len(body["blocks"].([]any))-1]), "Drop") {
-		t.Errorf("the option that stays in magnum: %s", s)
+	if s := jsonOf(body); !strings.Contains(s, "Drop the task (only in Magnum)") || !strings.Contains(s, "Keep it: both stay (recommended)") || strings.Contains(jsonOf(body["blocks"].([]any)[len(body["blocks"].([]any))-1]), "Drop") {
+		t.Errorf("the option that stays in Magnum: %s", s)
 	}
 }
 
@@ -209,7 +209,7 @@ func TestTheAnswerThatStandsIsToldToTheClickerAlone(t *testing.T) {
 	r := newRig(t, aWait())
 	r.serve.take = func(buttonwire.Take) buttonwire.Result {
 		r.serve.set(func() {
-			r.serve.list = buttonwire.List{Ended: []buttonwire.Ended{{Key: "factory/7", Revision: 3, Words: "Answered in magnum."}}}
+			r.serve.list = buttonwire.List{Ended: []buttonwire.Ended{{Key: "factory/7", Revision: 3, Words: "Answered in Magnum."}}}
 		})
 		return buttonwire.Result{State: buttonwire.StateUsed, Words: "Already answered: “ask alice first”."}
 	}
@@ -220,7 +220,7 @@ func TestTheAnswerThatStandsIsToldToTheClickerAlone(t *testing.T) {
 	if n := r.slack.Made("chat.postEphemeral")[0]; n["user"] != user || !strings.Contains(str(n, "text"), "ask alice first") {
 		t.Errorf("the note: %v", n)
 	}
-	r.slack.Shows(ts, "Answered in magnum.")
+	r.slack.Shows(ts, "Answered in Magnum.")
 	if s := jsonOf(r.slack.Made("chat.update")); strings.Contains(s, "alice") {
 		t.Errorf("the channel read the answer: %s", s)
 	}
@@ -281,7 +281,7 @@ func TestAClickWhileServeIsAwayReachesItAfterARestartOfBoth(t *testing.T) {
 	if d := time.Since(start); d > time.Second {
 		t.Errorf("acknowledged after %s", d)
 	}
-	r.slack.Shows(ts, "magnum does not answer yet")
+	r.slack.Shows(ts, "Magnum does not answer yet")
 	if s := r.slack.Shown(ts); strings.Contains(s, `"button"`) || strings.Contains(s, "> chose") {
 		t.Errorf("the card while the click waits: %s", s)
 	}
@@ -743,13 +743,13 @@ func TestAnOldButtonOpensNoFormOfTheNextQuestion(t *testing.T) {
 func TestARefusedFormThatComesAgainGetsTheSameAnswer(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, aWait())
-	r.serve.take = answers(buttonwire.StateRefused, "Give this one in magnum.")
+	r.serve.take = answers(buttonwire.StateRefused, "Give this one in Magnum.")
 	r.run()
 	ts := r.slack.Message(0)
 	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts})
 	for range 2 {
 		a := r.slack.Deliver("env-1", submission(ts, offerID("own"), "yes"))
-		if str(a, "payload", "errors", "answer") != "Give this one in magnum." {
+		if str(a, "payload", "errors", "answer") != "Give this one in Magnum." {
 			t.Errorf("the form: %v", a)
 		}
 	}
@@ -797,12 +797,12 @@ func TestTheButtonsComeBackWhenTheLastOfTwoAnswersIsRefusedInItsForm(t *testing.
 func TestARefusedFormKeepsTheTextOpenWithTheReason(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, aWait())
-	r.serve.take = answers(buttonwire.StateRefused, "Give this one in magnum.")
+	r.serve.take = answers(buttonwire.StateRefused, "Give this one in Magnum.")
 	r.run()
 	ts := r.slack.Message(0)
 	r.serve.told(buttonwire.Posted{Key: "factory/7", Revision: 3, Channel: channel, TS: ts}) // a form comes long after its message
 	a := r.slack.Deliver("env-1", submission(ts, offerID("own"), "ask: alice"))
-	if str(a, "payload", "response_action") != "errors" || str(a, "payload", "errors", "answer") != "Give this one in magnum." {
+	if str(a, "payload", "response_action") != "errors" || str(a, "payload", "errors", "answer") != "Give this one in Magnum." {
 		t.Errorf("a refused form: %v", a)
 	}
 	r.serve.stop()
@@ -859,9 +859,9 @@ func TestOnlyANamedEndClosesAMessage(t *testing.T) {
 	r.serve.set(func() { r.serve.list = buttonwire.List{} })
 	never(t, "a wait that a read left out was closed", func() bool { return len(r.slack.Made("chat.update")) > 0 })
 	r.serve.set(func() {
-		r.serve.list = buttonwire.List{Ended: []buttonwire.Ended{{Key: "factory/7", Revision: 3, Words: "Ended in magnum at 14:05."}}}
+		r.serve.list = buttonwire.List{Ended: []buttonwire.Ended{{Key: "factory/7", Revision: 3, Words: "Ended in Magnum at 14:05."}}}
 	})
-	r.slack.Shows(ts, "Ended in magnum at 14:05.")
+	r.slack.Shows(ts, "Ended in Magnum at 14:05.")
 	if strings.Contains(r.slack.Shown(ts), `"button"`) {
 		t.Error("an ended wait keeps its buttons")
 	}
@@ -1296,9 +1296,9 @@ func TestAMessageThatCannotBeEditedAnyMoreGetsOneSuccessor(t *testing.T) {
 	second := r.slack.Message(1)
 	r.slack.Shows(second, "And the index?")
 	r.serve.set(func() {
-		r.serve.list = buttonwire.List{Ended: []buttonwire.Ended{{Key: "factory/7", Revision: 4, Words: "Answered in magnum."}}}
+		r.serve.list = buttonwire.List{Ended: []buttonwire.Ended{{Key: "factory/7", Revision: 4, Words: "Answered in Magnum."}}}
 	})
-	r.slack.Shows(second, "Answered in magnum.")
+	r.slack.Shows(second, "Answered in Magnum.")
 	never(t, "a third message, or one more edit of the first", func() bool {
 		return len(r.slack.Made("chat.postMessage")) != 2 || len(r.slack.Made("chat.update")) != 2
 	})

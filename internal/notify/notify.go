@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -55,7 +56,7 @@ const (
 	MaxTitleRunes = 80
 	MaxBodyRunes  = 400
 
-	defaultTitle     = "magnum"
+	defaultTitle     = "Magnum"
 	osascriptTimeout = 10 * time.Second
 	releaseTimeout   = 5 * time.Second
 	osascriptPath    = "/usr/bin/osascript"   // absolute: never resolved through $PATH
@@ -561,12 +562,17 @@ func (n *Notifier) logAt(level slog.Level, format string, args ...any) {
 	}
 }
 
+// product finds the product's name where a sentence follows it, which no command does ("magnum unpin", "magnum status").
+var product = regexp.MustCompile(`(^|[^\w./` + "`" + `-])magnum('s?\b|’s\b| (?:is|has|had|does|did|was|will|can|cannot|could|would|may|must|then|now|` +
+	`gave|holds|keeps|leaves|looks|makes|merged|pushed|pushes|reads|removed|removes|restarts|reviewed|reviews|sees|starts|stops|takes|tries|waits|works)\b)`)
+
 // cleanText makes s safe to show: secrets redacted, CRLF/CR normalised to LF,
 // tabs to spaces, other control characters (ESC included) dropped, surrounding
 // space trimmed. Without multiline every newline becomes a space. max > 0
-// clips to that many runes with a trailing ellipsis.
+// clips to that many runes with a trailing ellipsis. The product is Magnum in
+// it (product), whatever the log or the screen that shares the words says.
 func cleanText(s string, multiline bool, max int) string {
-	s = execx.Redact(s)
+	s = product.ReplaceAllString(execx.Redact(s), "${1}Magnum$2")
 	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
 	var b strings.Builder
 	b.Grow(len(s))

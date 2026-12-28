@@ -706,8 +706,8 @@ func (e *Engine) autoPosted(ctx context.Context, repo store.Repo, pr store.PR, a
 	e.event(ctx, "info", prSubject(repo, pr.Number), "review.auto_approved", fmt.Sprintf("approved %s as %s (review %d)%s: %s%s",
 		textx.ShortSHA(a.HeadSHA), a.Login, reviewID, how, url, note), data)
 	label := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
-	e.info(notify.Item{Key: fmt.Sprintf("auto-approved:%d", a.ID), Title: "magnum: approved as you: " + label,
-		Body: fmt.Sprintf("%s\nmagnum's review of %s found nothing to fix (`magnum unapprove %s` withdraws it).", pr.URL,
+	e.info(notify.Item{Key: fmt.Sprintf("auto-approved:%d", a.ID), Title: "Magnum: approved as you: " + label,
+		Body: fmt.Sprintf("%s\nMagnum's review of %s found nothing to fix (`magnum unapprove %s` withdraws it).", pr.URL,
 			textx.ShortSHA(a.HeadSHA), label),
 		Line: "approved as you: " + label + " " + pr.URL, Kind: kindAutoApproved, Window: autoToastWindow})
 }
@@ -1187,7 +1187,7 @@ func (e *Engine) withdrawAutoApproval(ctx context.Context, repo store.Repo, pr s
 	}
 	if by == store.AutoEndedMagnum {
 		label := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
-		e.info(notify.Item{Key: fmt.Sprintf("auto-withdrawn:%d", a.ID), Title: "magnum: withdrew your approval: " + label,
+		e.info(notify.Item{Key: fmt.Sprintf("auto-withdrawn:%d", a.ID), Title: "Magnum: withdrew your approval: " + label,
 			Body: pr.URL + "\n" + note, Line: "withdrew your approval: " + label + " " + pr.URL, Kind: kindAutoWithdrawn, Window: autoToastWindow})
 	}
 	return nil
@@ -1260,8 +1260,8 @@ func (e *Engine) withdrawFailed(ctx context.Context, repo store.Repo, pr store.P
 	e.event(ctx, "warn", subject, "review.auto_approval_withdraw_failed", fmt.Sprintf("could not withdraw approval %d by %s: %v; gave up after %d "+
 		"attempts: it may still stand, dismiss it on GitHub", a.ReviewID, a.Login, err, attempt), data)
 	label := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
-	e.urgent(fmt.Sprintf("auto-withdraw-failed:%d", a.ID), "magnum: could not withdraw your approval of "+label,
-		fmt.Sprintf("%s\n%v. magnum gave up after %d attempts: dismiss it on GitHub.", pr.URL, err, attempt), autoToastWindow)
+	e.urgent(fmt.Sprintf("auto-withdraw-failed:%d", a.ID), "Magnum: could not withdraw your approval of "+label,
+		fmt.Sprintf("%s\n%v. Magnum gave up after %d attempts: dismiss it on GitHub.", pr.URL, err, attempt), autoToastWindow)
 	return err
 }
 

@@ -733,10 +733,10 @@ func (w *setupWatch) tell(ctx context.Context, r *SharedSetup) (changed bool) {
 			e.event(ctx, "warn", subject, kind, msg, data)
 		}
 		if i == 0 && !f.Again && r.Open() {
-			title := "magnum: one setup failure in " + textx.Count(len(r.Slots), "slot", "slots") + " of " + repoShort(r.Pool)
+			title := "Magnum: one setup failure in " + textx.Count(len(r.Slots), "slot", "slots") + " of " + repoShort(r.Pool)
 			e.mustAct(ctx, phoneSetup(r), "shared_setup:"+r.Pool+":"+f.Signature, title,
 				textx.Clip(f.Cause, sharedToastRunes)+". Fix it once for the pool (its tools, its config, its base branch), not slot by slot: "+
-					"magnum tries one slot at a time, and the others and their PRs go on once one passes.", sharedSetupQuiet)
+					"Magnum tries one slot at a time, and the others and their PRs go on once one passes.", sharedSetupQuiet)
 		}
 		f.Told, changed = true, true
 	}

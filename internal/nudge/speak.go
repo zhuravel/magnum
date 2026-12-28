@@ -113,7 +113,7 @@ func spokenName(name string) string {
 // What names item it aloud: a task by its id ("task eleven"), a PR by its
 // repository's name (repoName, names renaming it) and its number
 // ("talkable twelve three sixty-three"), the factory's own blocker as "the
-// factory", a pause of the review daemon as "magnum"; "something" for an
+// factory", a pause of the review daemon as "Magnum"; "something" for an
 // item none of those fit.
 func What(it needyou.Item, names map[string]string) string {
 	switch {
@@ -124,7 +124,7 @@ func What(it needyou.Item, names map[string]string) string {
 	case it.Kind == needyou.KindFactory:
 		return "the factory"
 	case it.Kind == needyou.KindPause:
-		return "magnum"
+		return "Magnum"
 	case it.Task > 0:
 		return "task " + SpellNumber(int(it.Task))
 	}
@@ -132,7 +132,7 @@ func What(it needyou.Item, names map[string]string) string {
 }
 
 // Written names item it as a notification shows it: "talkable #12363",
-// "task 11", "the factory", "magnum" (a pause).
+// "task 11", "the factory", "Magnum" (a pause).
 func Written(it needyou.Item, names map[string]string) string {
 	switch {
 	case it.Kind == needyou.KindTask && it.Task > 0:
@@ -142,7 +142,7 @@ func Written(it needyou.Item, names map[string]string) string {
 	case it.Kind == needyou.KindFactory:
 		return "the factory"
 	case it.Kind == needyou.KindPause:
-		return "magnum"
+		return "Magnum"
 	case it.Task > 0:
 		return fmt.Sprintf("task %d", it.Task)
 	}

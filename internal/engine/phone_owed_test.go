@@ -277,10 +277,10 @@ func TestTheDaemonTellsOfAllStuckPRsInOneMessage(t *testing.T) {
 	h.phoneAt(pushed, time.Hour, 5)
 	h.phoneAt(pushed, time.Hour, 5)
 	got := pushed()
-	if want := "magnum: 2 need you | talkable#2 needs you: its judge is blocked; talkable#3 needs you: an agent of its last round is stuck; "; !strings.HasPrefix(got[1], want) {
+	if want := "Magnum: 2 need you | talkable#2 needs you: its judge is blocked; talkable#3 needs you: an agent of its last round is stuck; "; !strings.HasPrefix(got[1], want) {
 		t.Errorf("the first: %q, want %q", got[1], want)
 	}
-	if want := "magnum: 3 need you | talkable#4 needs you: "; !strings.HasPrefix(got[2], want) {
+	if want := "Magnum: 3 need you | talkable#4 needs you: "; !strings.HasPrefix(got[2], want) {
 		t.Errorf("the new one: %q, want %q", got[2], want)
 	}
 }

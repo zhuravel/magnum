@@ -456,7 +456,7 @@ func (e *Engine) movePanes(ctx context.Context, from, to terminal.Endpoint) bool
 		fmt.Sprintf("magnum's panes moved from %s to %s (%s; %d sessions forgot their %s ids and resume by their conversations); %s",
 			from.Where(), bound.WhereBound(), how, n, backendWord(from), next),
 		map[string]any{"from": from.Name, "to": to.Name, "prs": len(prs), "sessions": n, "scope": bound.Scope, "instance": bound.Instance})
-	e.urgent("panes-moved:"+to.Name, "magnum: its review panes moved to "+to.Where(), body, time.Hour)
+	e.urgent("panes-moved:"+to.Name, "Magnum: its review panes moved to "+to.Where(), body, time.Hour)
 	return true
 }
 
@@ -669,7 +669,7 @@ func (e *Engine) panesMoveWaits(ctx context.Context, from, to terminal.Endpoint,
 		e.setKV(ctx, KVHerdrPanesMove, string(raw))
 	}
 	if now.Sub(mv.Since) >= panesMoveToastAfter {
-		e.urgent("panes-move-waits:"+to.Name, "magnum: its panes wait to move to "+to.Where(),
+		e.urgent("panes-move-waits:"+to.Name, "Magnum: its panes wait to move to "+to.Where(),
 			fmt.Sprintf("Since %s%s: %s. No round starts until they move.", mv.Since.Local().Format("15:04"), on, reason),
 			panesMoveToastSpan)
 	}

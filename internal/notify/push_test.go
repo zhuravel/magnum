@@ -122,10 +122,10 @@ func TestAnUrgentPushWithNoBodySendsTheTitle(t *testing.T) {
 	r := pushFake(prog, nil)
 	n := &Notifier{Runner: r, Enabled: true, UrgentPush: prog}
 
-	if sent, err := n.ToastUrgent(context.Background(), "", "magnum: IDENTITY LEAK", "", 0); err != nil || !sent {
+	if sent, err := n.ToastUrgent(context.Background(), "", "Magnum: IDENTITY LEAK", "", 0); err != nil || !sent {
 		t.Fatalf("ToastUrgent = %v, %v", sent, err)
 	}
-	assertPush(t, r, prog, "magnum: IDENTITY LEAK", "magnum: IDENTITY LEAK")
+	assertPush(t, r, prog, "Magnum: IDENTITY LEAK", "Magnum: IDENTITY LEAK")
 }
 
 // A push that fails, or whose program is not there, is logged and changes

@@ -176,8 +176,8 @@ func (e *Engine) pauseInfra(ctx context.Context, cause string, err error, probeD
 		e.setKV(ctx, kvInfraProbeDir, probeDir)
 	}
 	e.event(ctx, "warn", "", "infra.paused", fmt.Sprintf("dispatch paused (%s); probing from %s: %s", cause, until.Local().Format("15:04"), detail), nil)
-	e.urgent("infra", "magnum: reviews paused ("+cause+")",
-		detail+"\nNo PR is charged; magnum probes `git ls-remote` and resumes by itself (magnum status).", infraToastWindow)
+	e.urgent("infra", "Magnum: reviews paused ("+cause+")",
+		detail+"\nNo PR is charged; Magnum probes `git ls-remote` and resumes by itself (magnum status).", infraToastWindow)
 	e.spool(alertspool.Record{Kind: alertspool.InfraPaused, Until: until}) // alerts.go
 	return until
 }

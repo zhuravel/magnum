@@ -323,6 +323,6 @@ func machineToast(key string, g MachineGroup, now time.Time) notify.Item {
 		body += ": " + msg
 	}
 	body += MachineOthers(g.Others) + "; `magnum status` lists the machine's failures."
-	return notify.Item{Key: key, Title: "magnum: " + what + " (" + name + ")", Body: body,
+	return notify.Item{Key: key, Title: "Magnum: " + what + " (" + name + ")", Body: body,
 		Line: name + ": " + what + " (" + rounds + ")", Kind: kindMachine, Window: MachineWindow}
 }

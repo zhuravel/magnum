@@ -55,11 +55,11 @@ func OfferReviewAgain(f ReviewAgainFacts) (ReviewExpect, string) {
 	case otherAct(f.Attention) != "":
 		why = otherAct(f.Attention)
 	case f.Since.IsZero() || f.Head == "":
-		why = "magnum does not know since when the PR needs your attention"
+		why = "Magnum does not know since when the PR needs your attention"
 	case !f.Watched:
-		why = "magnum does not watch the PR's repository"
+		why = "Magnum does not watch the PR's repository"
 	case f.CodexHeld:
-		why = "Codex flagged the PR: magnum does not review it again"
+		why = "Codex flagged the PR: Magnum does not review it again"
 	case f.HeldReview:
 		why = otherAct(attention.KindReviewHeld)
 	case f.Fixing:
@@ -87,13 +87,13 @@ func otherAct(kind string) string {
 	case attention.KindFix:
 		return "the fix of its findings needs your decision"
 	case attention.KindShellHold:
-		return "a command keeps its slot busy: magnum reviews the PR once that ends"
+		return "a command keeps its slot busy: Magnum reviews the PR once that ends"
 	case attention.KindReviewHeld:
 		return "a held review waits for you to edit or post it"
 	case attention.KindAgentBusy:
-		return "an agent of the PR is still busy: magnum reviews the PR once it is idle"
+		return "an agent of the PR is still busy: Magnum reviews the PR once it is idle"
 	}
-	return "magnum does not know why the PR needs your attention"
+	return "Magnum does not know why the PR needs your attention"
 }
 
 // ReviewAgainFactsOf reads the facts of the PR prID from the registry.
@@ -233,10 +233,10 @@ func (e *Engine) clickHeld(ctx context.Context, repo store.Repo, pr store.PR) (s
 		return "", err
 	}
 	if e.userPause(ctx) != "" {
-		return "magnum is paused: resume it first", nil
+		return "Magnum is paused: resume it first", nil
 	}
 	if v, _ := e.getKV(ctx, store.KVWatchPaused(repo.WatchOwner)); v != "" {
-		return "the reviews of the PR's repository are paused: resume them in magnum first", nil
+		return "the reviews of the PR's repository are paused: resume them in Magnum first", nil
 	}
 	// The roles of the forced round, as dispatch picks them: a forced round is
 	// no delta check, completion or local check.
@@ -247,16 +247,16 @@ func (e *Engine) clickHeld(ctx context.Context, repo store.Repo, pr store.PR) (s
 		return "", err
 	}
 	if kind, _ := e.kindPause(ctx, agentKinds(toRun)); kind != "" {
-		return "magnum paused " + kind + ", which reviews the PR: wait for the end of the pause, or resume it in magnum", nil
+		return "Magnum paused " + kind + ", which reviews the PR: wait for the end of the pause, or resume it in Magnum", nil
 	}
 	if s, ok := e.snoozeOf(ctx, pr.ID, e.now()); ok {
 		return "the PR is snoozed until " + waitClock(s.Until, e.now()), nil
 	}
 	if isPinned(pr, slot, has) {
-		return "the PR is pinned: unpin it in magnum first", nil
+		return "the PR is pinned: unpin it in Magnum first", nil
 	}
 	if e.mem.hold.on.Load() != nil { // also one that lets a round start: dispatch counts no forced round against it
-		return "the machine is short of memory, so magnum takes no review from Slack now: try again later", nil
+		return "the machine is short of memory, so Magnum takes no review from Slack now: try again later", nil
 	}
 	return "", nil
 }
@@ -275,7 +275,7 @@ func (e *Engine) clickFlagged(ctx context.Context, pr store.PR) (string, error) 
 	case held.unread:
 		return "", errors.New(held.Sentence(fmt.Sprintf("PR %d", pr.ID)))
 	}
-	return "Codex flagged the PR: magnum does not review it again", nil
+	return "Codex flagged the PR: Magnum does not review it again", nil
 }
 
 // clickBusy is clickHeld for other work on the PR.
@@ -288,9 +288,9 @@ func (e *Engine) clickBusy(ctx context.Context, repo store.Repo, pr store.PR) (s
 	}
 	switch {
 	case e.whiteboardHolds(pr.ID):
-		return "magnum writes a whiteboard of the PR: try again when it is done", nil
+		return "Magnum writes a whiteboard of the PR: try again when it is done", nil
 	case slices.Contains(store.InFlightStates, pr.State) || e.reserved(pr.ID):
-		return "magnum works on the PR already", nil
+		return "Magnum works on the PR already", nil
 	}
 	return "", nil
 }

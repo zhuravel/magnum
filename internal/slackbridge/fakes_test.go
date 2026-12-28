@@ -298,7 +298,7 @@ func (r *rig) healthIs(s HealthState) {
 	eventually(r.t, "health "+string(s), func() bool { return r.health().State == s })
 }
 
-// aWait is a question with two answers, one of them only in magnum, a form and a reminder.
+// aWait is a question with two answers, one of them only in Magnum, a form and a reminder.
 func aWait() buttonwire.Wait {
 	return buttonwire.Wait{
 		Key: "factory/7", Revision: 3, AskedRevision: 12, Title: "EX-7 the export", Link: "https://example.com/EX-7", Kind: "a question", Question: "Keep the old column?",

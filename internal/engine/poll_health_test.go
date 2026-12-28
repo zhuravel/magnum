@@ -75,7 +75,7 @@ func TestAWatchWhosePollsFailIsRecordedAndToastedOncePerStreak(t *testing.T) {
 	}
 	poll(e502) // the batch comes due
 	got := failing()
-	if len(got) != 1 || got[0] != "magnum: talkable polls failing 15m (HTTP 502)" {
+	if len(got) != 1 || got[0] != "Magnum: talkable polls failing 15m (HTTP 502)" {
 		t.Fatalf("toasts at 15 minutes = %q", got)
 	}
 	body := strings.Join(toastsWith(h, "polls failing"), "\n")
@@ -105,7 +105,7 @@ func TestAWatchWhosePollsFailIsRecordedAndToastedOncePerStreak(t *testing.T) {
 	if p := watch("talkable"); !p.FailingSince.Equal(ok.Add(time.Minute)) || p.Error != "HTTP 504" || !p.LastOK.Equal(ok) {
 		t.Fatalf("the new streak: %+v", p)
 	}
-	if got := failing(); len(got) != 2 || got[1] != "magnum: talkable polls failing 15m (HTTP 504)" {
+	if got := failing(); len(got) != 2 || got[1] != "Magnum: talkable polls failing 15m (HTTP 504)" {
 		t.Fatalf("toasts after the second streak = %q", got)
 	}
 }
@@ -202,7 +202,7 @@ func TestPollsFailingToastNeedsTenFailedPolls(t *testing.T) {
 	for range 7 + 2 { // the tenth failure, and the batch comes due
 		poll(30 * time.Second)
 	}
-	if got := h.nh.titles("polls failing"); len(got) != 1 || !strings.HasPrefix(got[0], "magnum: talkable polls failing 38m (HTTP 502)") {
+	if got := h.nh.titles("polls failing"); len(got) != 1 || !strings.HasPrefix(got[0], "Magnum: talkable polls failing 38m (HTTP 502)") {
 		t.Fatalf("toasts after 10 failed polls = %q", got)
 	}
 }

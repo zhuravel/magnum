@@ -38,7 +38,7 @@ func TestAClosedPinnedPRSaysItsSlotIsKept(t *testing.T) {
 	if len(closed) != 1 || !strings.HasSuffix(closed[0], "; slot kept: pinned (magnum unpin)") || strings.Contains(closed[0], "released") {
 		t.Fatalf("pr.closed events = %q, want one saying the slot is kept: pinned (magnum unpin)", closed)
 	}
-	want := "magnum: talkable#2 closed | its slot review1 stays pinned (magnum unpin)"
+	want := "Magnum: talkable#2 closed | its slot review1 stays pinned (magnum unpin)"
 	if got := h.pinnedToasts(); len(got) != 1 || got[0] != want {
 		t.Fatalf("toasts = %q, want %q", got, want)
 	}

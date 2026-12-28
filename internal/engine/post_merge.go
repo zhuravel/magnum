@@ -167,5 +167,5 @@ func (e *Engine) postMergeFailed(ctx context.Context, job *roundJob, pr store.PR
 	e.event(ctx, "warn", prSubject(job.repo, pr.Number), "pr.post_merge_failed",
 		fmt.Sprintf("post-merge review not posted (%s: %s); closed again, slot released after %s", why, msg, e.cfg.Daemon.CloseGrace.Duration),
 		map[string]any{"stage": reason.Stage, "cause": reason.Cause, "why": why})
-	e.urgent(fmt.Sprintf("post-merge:%d:%s", pr.ID, why), "magnum: "+label+" post-merge review failed", reason.Summary, attentionWindow)
+	e.urgent(fmt.Sprintf("post-merge:%d:%s", pr.ID, why), "Magnum: "+label+" post-merge review failed", reason.Summary, attentionWindow)
 }

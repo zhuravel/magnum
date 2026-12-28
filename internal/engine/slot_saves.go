@@ -51,7 +51,7 @@ func (e *Engine) toastSaveFailed(_ context.Context, f slots.SaveFailure) {
 	}
 	e.info(notify.Item{
 		Key:   fmt.Sprintf("slot-save-failed:%s:%s:%d", f.Slot, f.Kind, f.Since.Unix()),
-		Title: "magnum: " + line,
+		Title: "Magnum: " + line,
 		Body:  f.Sentence() + ". `magnum doctor` names it until it works.",
 		Line:  line, Kind: kindSaveFailing, Window: saveFailedWindow,
 	})

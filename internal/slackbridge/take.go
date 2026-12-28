@@ -33,12 +33,12 @@ type take struct {
 
 const (
 	wordsNotKept = "magnum-slack cannot write its state. Nothing was done."
-	wordsFull    = "Too many clicks wait for magnum. Nothing was done."
-	wordsWaits   = "magnum does not answer yet. It gets this as soon as it does, for 30 minutes."
-	wordsGaveUp  = "magnum did not answer for 30 minutes. Nothing was done."
+	wordsFull    = "Too many clicks wait for Magnum. Nothing was done."
+	wordsWaits   = "Magnum does not answer yet. It gets this as soon as it does, for 30 minutes."
+	wordsGaveUp  = "Magnum did not answer for 30 minutes. Nothing was done."
 	wordsNewer   = "Asked again in a newer message."
 	// wordsGaveUpMaybe: serve may have taken the click and not said so.
-	wordsGaveUpMaybe = "magnum did not answer for 30 minutes. Nothing was done, or its result is not known. Look in magnum."
+	wordsGaveUpMaybe = "Magnum did not answer for 30 minutes. Nothing was done, or its result is not known. Look in Magnum."
 )
 
 // answers: the take ends the question, if serve takes it.
@@ -135,7 +135,7 @@ func (b *Bridge) unanswered(t *take, err error, first bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if first {
-		b.o.Log.Warn("a click got no answer from magnum; it is asked again", "envelope", t.Take.Envelope, "error", err)
+		b.o.Log.Warn("a click got no answer; it is asked again", "envelope", t.Take.Envelope, "error", err)
 	}
 	changed := false
 	if t.Receipt == "" {

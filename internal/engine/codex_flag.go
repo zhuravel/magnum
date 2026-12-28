@@ -525,7 +525,7 @@ func (e *Engine) sayFlagged(ctx context.Context, repo store.Repo, pr store.PR, f
 	}
 	label := fmt.Sprintf("%s#%d", repo.FullName(), pr.Number)
 	e.event(ctx, "error", subject, "pr.codex_flagged", msg+"; flagged: never reviewed again", data)
-	e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("magnum: %s#%d: %s", repo.Name, pr.Number, f.Short()),
+	e.urgent(fmt.Sprintf("codex-flag:%d", pr.ID), fmt.Sprintf("Magnum: %s#%d: %s", repo.Name, pr.Number, f.Short()),
 		msg+". Review it by hand; `magnum codex-flag clear "+label+"` lifts the flag ("+f.Who()+" may block an account it flags).", attentionWindow)
 }
 

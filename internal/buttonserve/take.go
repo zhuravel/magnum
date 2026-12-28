@@ -17,17 +17,17 @@ const (
 	requestLife = 30 * time.Minute
 	requestOver = requestLife + time.Minute
 
-	wordsRuns    = "magnum has your click and works on it."
-	wordsDone    = "magnum has taken the answer."
-	wordsWentOn  = "magnum let the task go on."
-	wordsUnknown = "magnum does not know this button any more. Nothing was done."
-	wordsExpired = "This button is too old. Nothing was done. Look in magnum."
+	wordsRuns    = "Magnum has your click and works on it."
+	wordsDone    = "Magnum has taken the answer."
+	wordsWentOn  = "Magnum let the task go on."
+	wordsUnknown = "Magnum does not know this button any more. Nothing was done."
+	wordsExpired = "This button is too old. Nothing was done. Look in Magnum."
 	wordsNotYou  = "Only the Slack user of [buttons] may press this. Nothing was done."
 	wordsNotHere = "This button belongs to another message. Nothing was done."
-	wordsDecides = "Nothing was done: this question decides more than an answer now. Answer in magnum."
-	wordsNoRead  = "Nothing was done: magnum's registry cannot be read now. Press again later, or do it in magnum."
+	wordsDecides = "Nothing was done: this question decides more than an answer now. Answer in Magnum."
+	wordsNoRead  = "Nothing was done: Magnum's registry cannot be read now. Press again later, or do it in Magnum."
 	wordsNewer   = "A newer message shows this. Nothing was done: use its buttons."
-	wordsNoSend  = "Nothing was done: this could not be handed to %s. Press again later, or do it in magnum."
+	wordsNoSend  = "Nothing was done: this could not be handed to %s. Press again later, or do it in Magnum."
 	wordsTooLate = "Nothing was done: %s did not run in time to take it. Choose again."
 	wordsStopped = "Nothing was done yet: %s does not run. It takes this click if it starts by %s. After that the buttons come back."
 )
@@ -81,7 +81,7 @@ func (s *Server) result(ctx context.Context, receipt string) buttonwire.Result {
 		s.o.Log.Error("a click was not read", "err", err)
 		return buttonwire.Result{State: buttonwire.StateRunning, Words: wordsRuns, Receipt: receipt}
 	case !ok:
-		return buttonwire.Result{State: buttonwire.StateUnknown, Words: "magnum does not know this click. Look in magnum."}
+		return buttonwire.Result{State: buttonwire.StateUnknown, Words: "Magnum does not know this click. Look in Magnum."}
 	}
 	return c.result()
 }

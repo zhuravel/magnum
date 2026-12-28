@@ -28,7 +28,7 @@ import (
 )
 
 // ApprovalDismissMessage is the reason a dismissed approval shows on GitHub.
-const ApprovalDismissMessage = "magnum: new commits since this approval; a re-review follows"
+const ApprovalDismissMessage = "Magnum: new commits since this approval; a re-review follows"
 
 // reviewDismissed is what last_review_event records once magnum dismissed
 // the review (GitHub's state for it).
@@ -155,7 +155,7 @@ func (e *Engine) dismissApproval(ctx context.Context, repo store.Repo, pr store.
 	subject := prSubject(repo, pr.Number)
 	message, follows := ApprovalDismissMessage, "a re-review follows"
 	if why != "" {
-		message, follows = "magnum: new commits since this approval; "+why, why
+		message, follows = "Magnum: new commits since this approval; "+why, why
 		data["reason"] = why
 	}
 	err := gh.DismissReview(ctx, repo.Owner, repo.Name, pr.Number, reviewID, message)

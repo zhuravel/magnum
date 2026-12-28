@@ -99,9 +99,9 @@ func TestAnAlarmIsAMessageOfItsOwnUntilTheDaemonWorks(t *testing.T) {
 	pass := func(d time.Duration, a []Alarm) string {
 		return push(s, st, Pass{Now: base.Add(d), Items: []needyou.Item{attn(7, "failed", base)}, Alarms: a})
 	}
-	want := []string{"magnum needs you | shop#7 needs you: its review kept failing",
-		"magnum: the review daemon stopped | the review daemon does not run; its last sign of work was at 09:00",
-		"magnum: the factory daemon stands still | the factory daemon runs but has not worked since 09:00"}
+	want := []string{"Magnum needs you | shop#7 needs you: its review kept failing",
+		"Magnum: the review daemon stopped | the review daemon does not run; its last sign of work was at 09:00",
+		"Magnum: the factory daemon stands still | the factory daemon runs but has not worked since 09:00"}
 	if got := strings.Split(pass(0, alarms), "\n"); !slices.Equal(got, want) {
 		t.Errorf("pushed %q\nwant   %q", got, want)
 	}

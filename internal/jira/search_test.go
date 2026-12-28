@@ -22,7 +22,7 @@ const searchJSON = `{
       "assignee": {"displayName": "Alice Example", "emailAddress": "alice@example.com"}}},
     {"id": "10002", "key": "PR-12342", "fields": {
       "summary": "Digest email layout",
-      "status": {"name": "Done"}, "issuetype": {"name": "Story"}}},
+      "status": {"name": "Released", "statusCategory": {"key": "done"}}, "issuetype": {"name": "Story"}}},
     {"id": "10003", "key": "not a key", "fields": {"summary": "dropped"}}
   ],
   "isLast": true
@@ -41,7 +41,7 @@ func TestSearchReadsIssuesByTheWordsOfTheirTitle(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].Key != "PR-12341" || got[0].Summary != "Weekly digest shows last week's numbers" ||
 		got[0].Status != "To Do" || got[0].Type != "Bug" || got[0].Priority != "High" || got[0].URL != testSite+"/browse/PR-12341" ||
-		got[1].Key != "PR-12342" || got[1].Type != "Story" {
+		got[1].Key != "PR-12342" || got[1].Type != "Story" || got[0].Done || !got[1].Done {
 		t.Fatalf("Search = %+v", got)
 	}
 	calls := fake.CallsWithPrefix("curl")

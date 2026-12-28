@@ -20,7 +20,7 @@ import (
 const accountsEvery = time.Minute
 
 const (
-	wordsSwitches      = "magnum began the switch and looks whether it worked."
+	wordsSwitches      = "Magnum began the switch and looks whether it worked."
 	wordsSwitchStopped = "The switch began, and %s does not run now. When it starts, it looks whether the switch worked."
 )
 
@@ -150,7 +150,7 @@ func (d accountDesk) sent(ctx context.Context, c click) (*request, error) {
 		return nil, err
 	}
 	result := store.Deref(q.Result)
-	return &request{stored: q.State == store.RequestDone, done: says(result, "magnum switched the account."), failed: q.State == store.RequestFailed, result: result,
+	return &request{stored: q.State == store.RequestDone, done: says(result, "Magnum switched the account."), failed: q.State == store.RequestFailed, result: result,
 		created: q.CreatedAt, expired: q.HandledAt != nil && q.HandledAt.Sub(q.CreatedAt) > requestLife && !engine.SwitchBegan(result),
 		began: last.Receipt == c.receipt || engine.SwitchBegan(result)}, nil
 }

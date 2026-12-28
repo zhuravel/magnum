@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/fsx"
 	"github.com/zhuravel/magnum/internal/store"
 )
@@ -225,6 +226,7 @@ func TestSchemaVersionRefusesASchemaThePRCommitsAsASymlinkOrPastItsCap(t *testin
 
 func TestTheSlugMarkerIsReadOnlyFromARegularFileOfItsCheckout(t *testing.T) {
 	t.Parallel()
+	withDatabases := config.Pool{Databases: []string{"app__{slug}"}}
 	for _, kind := range refusedKinds {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
@@ -233,7 +235,7 @@ func TestTheSlugMarkerIsReadOnlyFromARegularFileOfItsCheckout(t *testing.T) {
 			var slug, perPR string
 			soon(t, "the marker's readers", func() {
 				slug, err = ReadMarker(dir)
-				verr = verifyMarker(dir, "review1")
+				verr = verifyMarker(dir, "review1", withDatabases)
 				perPR = perPRDBSlug(store.Slot{Path: dir}, PerPRPlan{Slug: PRSlug(5), Setup: []Hook{{Type: HookSetup, Command: "bin/setup"}}})
 			})
 			if slug != "" || !refused(err) {
@@ -255,7 +257,7 @@ func TestTheSlugMarkerIsReadOnlyFromARegularFileOfItsCheckout(t *testing.T) {
 	if slug, err := ReadMarker(dir); slug != "review1" || err != nil {
 		t.Errorf("ReadMarker = %q, %v", slug, err)
 	}
-	if err := verifyMarker(dir, "review1"); err != nil {
+	if err := verifyMarker(dir, "review1", withDatabases); err != nil {
 		t.Errorf("verifyMarker: %v", err)
 	}
 }

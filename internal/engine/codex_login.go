@@ -130,7 +130,7 @@ func (e *Engine) codexLoginChanged(ctx context.Context, login usage.Login, since
 	}
 	e.event(ctx, "info", "tool:"+agents.KindCodex, "codex.login_changed", msg,
 		map[string]any{"sessions": len(stale), "first_read": !had, "lifted": lifted, "since": store.FormatTime(since)})
-	e.info(notify.Item{Key: "codex-login:" + store.FormatTime(since), Title: "magnum: Codex login changed", Body: what + ".",
+	e.info(notify.Item{Key: "codex-login:" + store.FormatTime(since), Title: "Magnum: Codex login changed", Body: what + ".",
 		Line: "Codex login changed: " + what})
 }
 

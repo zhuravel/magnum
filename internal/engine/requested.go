@@ -231,10 +231,10 @@ func (e *Engine) toastUnservedRequest(repo store.Repo, pr store.PR, req Request,
 	if !strings.HasPrefix(asked, "review ") {
 		asked = "review " + asked
 	}
-	title := "magnum: " + label + ": " + asked + " (" + why + ")"
+	title := "Magnum: " + label + ": " + asked + " (" + why + ")"
 	e.info(notify.Item{Key: fmt.Sprintf("%s:%d:%d", key, pr.ID, req.At.Unix()), Title: title,
 		Body: pr.URL + "\n" + sentence + "; `magnum review " + label + "` runs one",
-		Line: strings.TrimPrefix(title, "magnum: ") + " " + pr.URL, Kind: kind, Window: manualRequestWindow})
+		Line: strings.TrimPrefix(title, "Magnum: ") + " " + pr.URL, Kind: kind, Window: manualRequestWindow})
 }
 
 // declineRequest records a person's review request that onRequest does not

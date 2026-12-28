@@ -332,7 +332,7 @@ func (e *Engine) checkBudget(ctx context.Context) {
 			e.setToolPause(ctx, kind, BudgetPauseReason, detail, until)
 			if !ours {
 				e.event(ctx, "warn", "tool:"+kind, "tool.paused", fmt.Sprintf("%s paused (%s) until %s: %s", kind, BudgetPauseReason, until.Local().Format("15:04"), detail), nil)
-				e.urgent(budgetToastKey, fmt.Sprintf("magnum: Codex budget at %.0f%%", snap.Used()), e.hardCapToast(until), budgetToastWindow)
+				e.urgent(budgetToastKey, fmt.Sprintf("Magnum: Codex budget at %.0f%%", snap.Used()), e.hardCapToast(until), budgetToastWindow)
 				used, hard := spoolPct(snap.Used()), spoolPct(e.cfg.Usage.CodexHard) // alerts.go: the pause, and the cap it crossed
 				e.spoolPause(alertspool.KindPaused, kind, BudgetPauseReason, until, used, hard)
 				e.spoolPause(alertspool.CodexBudget, kind, string(alertspool.ReasonHard), until, used, hard)
@@ -402,7 +402,7 @@ func (e *Engine) notePace(ctx context.Context, snap usage.Snapshot, now time.Tim
 		return
 	}
 	span := time.Duration(w.WindowMinutes) * time.Minute
-	e.info(notify.Item{Key: "usage:codex-pace:" + window, Title: fmt.Sprintf("magnum: Codex budget at %.0f%%", snap.Used()),
+	e.info(notify.Item{Key: "usage:codex-pace:" + window, Title: fmt.Sprintf("Magnum: Codex budget at %.0f%%", snap.Used()),
 		Body: detail, Window: span})
 	switch first, err := e.st.ShouldSend(ctx, "usage:codex-pace-event:"+window, span); {
 	case err != nil:

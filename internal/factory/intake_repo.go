@@ -254,13 +254,19 @@ func trackerName(t config.Tracker) string {
 }
 
 // jiraRepo reports whether repo's tasks may be Jira's: it has a Jira tracker,
-// or no tracker at all (the [jira] site alone tells its links). A free prompt
-// of a repository whose trackers are all not Jira's asks no question which
-// Jira issue it is; one of a Linear-tracked repository asks which Linear
-// issue it is (linearTracker, askWhichIssue).
+// or no tracker at all while no other factory repository has a Jira one (the
+// [jira] site alone tells its links then; else that Jira is the other's, whose
+// issues are nothing to offer here). A free prompt of a repository that is not
+// Jira's asks no question which Jira issue it is; one of a Linear-tracked
+// repository asks which Linear issue it is (linearTracker, askWhichIssue).
 func (e *Engine) jiraRepo(repo string) bool {
-	ts := e.cfg.TrackersFor(repo)
-	return len(ts) == 0 || slices.ContainsFunc(ts, func(t config.Tracker) bool { return isJira(e.cfg.Jira, t) })
+	hasJira := func(repo string) bool {
+		return slices.ContainsFunc(e.cfg.TrackersFor(repo), func(t config.Tracker) bool { return isJira(e.cfg.Jira, t) })
+	}
+	if len(e.cfg.TrackersFor(repo)) > 0 {
+		return hasJira(repo)
+	}
+	return !slices.ContainsFunc(e.cfg.Factory.Repos, func(r config.FactoryRepo) bool { return hasJira(r.Repo) })
 }
 
 // isLinear reports whether tracker t is Linear's: its link is on linear.app

@@ -245,7 +245,7 @@ func TestBudgetHardCapPausesCodexUntilBelow(t *testing.T) {
 	}
 	h.advance(time.Minute)
 	h.tick()
-	if got := h.nh.titles("Codex budget"); len(got) != 1 || got[0] != "magnum: Codex budget at 96%" {
+	if got := h.nh.titles("Codex budget"); len(got) != 1 || got[0] != "Magnum: Codex budget at 96%" {
 		t.Fatalf("toasts = %v", got)
 	}
 

@@ -712,7 +712,7 @@ func (e *Engine) noteGitHubBudget(ctx context.Context) {
 			data["remaining"], data["until"] = ch.low.remaining, ch.low.until
 			e.event(ctx, "warn", "github:"+id, "github.budget_low", fmt.Sprintf("%s (below the floor of %d; fix jobs, whiteboards, the retro and notes curations wait too, running rounds finish)",
 				msg, ch.low.floor), data)
-			e.urgent(githubBudgetToastKey(id), "magnum: "+msg,
+			e.urgent(githubBudgetToastKey(id), "Magnum: "+msg,
 				fmt.Sprintf("Below the [github] budget_floor of %d points no new round, fix job, whiteboard, retro or curation reads as %s; running rounds finish.",
 					ch.low.floor, id), time.Hour)
 			e.spool(alertspool.Record{Kind: alertspool.GitHubLow, Until: e.spoolUntil(ch.low.until), Pct: leftPct(ch.run.Remaining, ch.run.Limit)}) // alerts.go
@@ -732,7 +732,7 @@ const githubOutsideShare = 5
 // githubOutsideText is what noteGitHubOutside says of identity's window
 // (the words of the event, the toast's body and the README).
 func githubOutsideText(identity string, outside int) string {
-	return fmt.Sprintf("GitHub budget of %s: %s points of this window went to calls outside magnum (another tool on this login, or the agents' own gh)",
+	return fmt.Sprintf("GitHub budget of %s: %s points of this window went to calls outside Magnum (another tool on this login, or the agents' own gh)",
 		identity, textx.Thousands(outside))
 }
 
@@ -778,12 +778,12 @@ func (e *Engine) noteGitHubOutside(ctx context.Context) {
 	e.flushGitHubCost(ctx, true)
 	for _, n := range notices {
 		msg := githubOutsideText(n.identity, n.w.Outside())
-		counts := fmt.Sprintf("GitHub counts %s of the window's %s points used, magnum's own calls %s; it resets at %s",
+		counts := fmt.Sprintf("GitHub counts %s of the window's %s points used, Magnum's own calls %s; it resets at %s",
 			textx.Thousands(n.w.Used), textx.Thousands(n.w.Limit), textx.Thousands(n.w.Points), n.w.ResetAt.Local().Format("15:04"))
 		e.event(ctx, "warn", "github:"+n.identity, "github.outside_spend", msg+"; "+counts, map[string]any{"identity": n.identity,
 			"reset_at": n.w.ResetAt, "limit": n.w.Limit, "used": n.w.Used, "points": n.w.Points, "outside": n.w.Outside()})
 		e.urgent(githubOutsideToastKey(n.identity, n.w.ResetAt),
-			fmt.Sprintf("magnum: GitHub budget of %s: %s points outside magnum", n.identity, textx.Thousands(n.w.Outside())),
+			fmt.Sprintf("Magnum: GitHub budget of %s: %s points outside Magnum", n.identity, textx.Thousands(n.w.Outside())),
 			msg+". "+counts+".", time.Hour)
 	}
 }

@@ -41,7 +41,7 @@ func TestToastUrgentRetriesThroughRateLimit(t *testing.T) {
 	sl := &sleeper{}
 	n := &Notifier{Herdr: h, Store: st, Runner: r, Enabled: true, Sleep: sl.sleep}
 
-	sent, err := n.ToastUrgent(context.Background(), "leak:7", "magnum: IDENTITY LEAK", "talkable#7", time.Hour)
+	sent, err := n.ToastUrgent(context.Background(), "leak:7", "Magnum: IDENTITY LEAK", "talkable#7", time.Hour)
 	if err != nil || !sent {
 		t.Fatalf("ToastUrgent = %v, %v; want delivered by herdr on the fourth try", sent, err)
 	}
@@ -67,7 +67,7 @@ func TestToastUrgentFallsBackToOsascriptAfterTheBudget(t *testing.T) {
 	sl := &sleeper{}
 	n := &Notifier{Herdr: h, Store: st, Runner: r, Enabled: true, Sleep: sl.sleep}
 
-	sent, err := n.ToastUrgent(context.Background(), "pause:codex", "magnum: codex paused", "usage 96%", time.Hour)
+	sent, err := n.ToastUrgent(context.Background(), "pause:codex", "Magnum: codex paused", "usage 96%", time.Hour)
 	if err != nil || !sent {
 		t.Fatalf("ToastUrgent = %v, %v; want delivered through osascript", sent, err)
 	}
@@ -84,7 +84,7 @@ func TestToastUrgentFallsBackToOsascriptAfterTheBudget(t *testing.T) {
 	if len(h.shows) != len(want)+1 {
 		t.Errorf("herdr attempts = %d, want %d", len(h.shows), len(want)+1)
 	}
-	assertOsascript(t, r, `display notification "usage 96%" with title "magnum: codex paused" sound name "Glass"`)
+	assertOsascript(t, r, `display notification "usage 96%" with title "Magnum: codex paused" sound name "Glass"`)
 	if len(st.forgot) != 0 {
 		t.Errorf("delivered toast released its key: %v", st.forgot)
 	}
@@ -229,7 +229,7 @@ func TestAnUnkeyedUrgentToastReadsNoStoreAndRunsInNoFolder(t *testing.T) {
 	r := osascriptFake()
 	st := &fakeStore{send: true}
 	n := &Notifier{Herdr: h, Store: st, Runner: r, Enabled: true, Sleep: (&sleeper{}).sleep}
-	if sent, err := n.ToastUrgent(context.Background(), "", "magnum: review daemon stalled", "B", 0); !sent || err != nil {
+	if sent, err := n.ToastUrgent(context.Background(), "", "Magnum: review daemon stalled", "B", 0); !sent || err != nil {
 		t.Fatalf("ToastUrgent = %v, %v", sent, err)
 	}
 	if len(st.calls) != 0 || len(st.forgot) != 0 {

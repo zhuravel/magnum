@@ -28,7 +28,7 @@ import (
 // already a worktree, which is moved to origin/<base>: moveToBase),
 // render_mise, setup (each pool.setup command through
 // mise exec, 45m, logged to logs/provision-<name>.log), verify_marker
-// (tmp/.worktree-db-slug == name), verify_dbs (every pool database exists),
+// (tmp/.worktree-db-slug == name; none is needed without databases), verify_dbs (every pool database exists),
 // post_checkout (each pool.post_checkout command through mise exec, 30m,
 // logged there too, then lock_sha, the hash of the lockfiles and of the
 // commands it ran: that of a run, not of a setup that may install less) and
@@ -272,7 +272,7 @@ func (m *Manager) setUpSlot(ctx context.Context, sl store.Slot, pool config.Pool
 		return nil, err
 	}
 	if err := step(ctx, "verify_marker", func(context.Context) error {
-		return verifyMarker(sl.Path, SlotDBSlug(sl))
+		return verifyMarker(sl.Path, SlotDBSlug(sl), pool)
 	}); err != nil {
 		return nil, err
 	}
@@ -356,8 +356,13 @@ func (m *Manager) addPoolWorktree(ctx context.Context, sl store.Slot, pool confi
 	return m.git.ResetPlaceholder(ctx, sl.Path, branch, pool.Base)
 }
 
-func verifyMarker(dir, want string) error {
+// verifyMarker checks that dir's marker names the database slug want. A pool without databases needs no marker: it names
+// nothing there, and few setups write one.
+func verifyMarker(dir, want string, pool config.Pool) error {
 	got, err := ReadMarker(dir)
+	if errors.Is(err, fs.ErrNotExist) && len(pool.Databases) == 0 {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrVerify, MarkerFile, err)
 	}
@@ -495,7 +500,8 @@ func (m *Manager) Repair(ctx context.Context, slot store.Slot, pool config.Pool)
 
 // Adopt registers an existing checkout at path as a free pool slot: path must
 // be pool.Path(n) for some n, a worktree of the main clone, its
-// tmp/.worktree-db-slug must say DBSlug(pool.Slot(n)), and all its databases
+// tmp/.worktree-db-slug must say DBSlug(pool.Slot(n)) (a pool without
+// databases needs none), and all its databases
 // must exist (ErrVerify otherwise). An already registered live slot is ErrConflict;
 // a removed, lost or broken row with that name is revived (its PR and open
 // assignment released with reason "adopted").
@@ -518,7 +524,7 @@ func (m *Manager) Adopt(ctx context.Context, pool config.Pool, path string) (sto
 		return store.Slot{}, fmt.Errorf("%w: %s is not a worktree of %s", ErrVerify, path, pool.MainClone)
 	}
 	slug := DBSlug(name)
-	if err := verifyMarker(path, slug); err != nil {
+	if err := verifyMarker(path, slug, pool); err != nil {
 		return store.Slot{}, err
 	}
 	dbs, err := m.verifyDatabases(ctx, pool, slug)

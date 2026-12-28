@@ -292,9 +292,9 @@ func (e *Engine) startHeldFix(ctx context.Context, prID int64, after string) boo
 	if h.By == autofixBy {
 		return true
 	}
-	title := fmt.Sprintf("magnum: fix dropped: %s#%d", repo.Name, pr.Number)
+	title := fmt.Sprintf("Magnum: fix dropped: %s#%d", repo.Name, pr.Number)
 	e.info(notify.Item{Key: fmt.Sprintf("fix-dropped:%d:%s", pr.ID, store.FormatTime(h.At)), Title: title,
-		Body: pr.URL + "\nthe fix asked " + strings.Replace(heldDuring(h), "during a drain", "during the drain", 1) + ": " + why, Line: strings.TrimPrefix(title, "magnum: ") + " " + pr.URL, Kind: kindFixDropped})
+		Body: pr.URL + "\nthe fix asked " + strings.Replace(heldDuring(h), "during a drain", "during the drain", 1) + ": " + why, Line: strings.TrimPrefix(title, "Magnum: ") + " " + pr.URL, Kind: kindFixDropped})
 	return true
 }
 

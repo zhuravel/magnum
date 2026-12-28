@@ -295,7 +295,7 @@ func (e *Engine) notePauseHeld(ctx context.Context, waits []prWait, now time.Tim
 			continue
 		}
 		label := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
-		paused := "magnum is paused (since " + pastClock(since, now) + ")"
+		paused := "Magnum is paused (since " + pastClock(since, now) + ")"
 		e.info(notify.Item{Key: key, Title: label + ": " + by + " asked for your review",
 			Body: paused + "; `magnum review " + fmt.Sprintf("%s#%d", repo.FullName(), pr.Number) + "` runs it anyway, `magnum resume` lifts the pause.",
 			Line: label + ": " + by + " asked for your review; " + paused, Kind: kindRequestPaused, Window: pauseHeldWindow})

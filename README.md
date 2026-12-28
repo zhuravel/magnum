@@ -8756,7 +8756,9 @@ creates the branch. A task starts at once, or waits queued while memory is full
 (`memory: full, starts below 80% swap`, `memory_gate_swap`) or `max_active` tasks are at work
 (`copy: all 3 busy`), and starts on the first tick with room, oldest first. A task from your words asks, as
 its first question, which Jira issue it is: the 3 best title matches of a Jira search on its first words,
-and "no issue"; the best match is recommended, and "no issue" when no title shares a word. In a Linear-tracked
+and "no issue"; the best match is recommended, open issues before finished ones, and "no issue" when no title of an
+open issue shares a word. A repository with no tracker of its own asks nothing when another factory repository has a
+Jira one: its issues are the other's. In a Linear-tracked
 repository (its trackers hold a `linear.app` link and no Jira one) the first question is plain, with no search and
 no Jira: `Which Linear issue is this (ABC-…)?` with the tracker's key prefix, `no issue` its only option and
 recommended; you type the key (`ABC-12`, with words after it or not) or the issue's link, or paste a branch name or
@@ -11136,7 +11138,7 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   60 minutes after it was first seen, then every hour) until it ends. A PR in needs_attention goes more seldom: one
   message when a new one appears, one reminder an hour after the last message if no new one came, then one a day. Each
   covers every such PR. One that comes back within an hour, or that a fixer gave back, goes an hour after the last
-  message about it and gets its reminder again. A message names three: `magnum: 2 need you`, `log in to claude: its
+  message about it and gets its reminder again. A message names three: `Magnum: 2 need you`, `log in to claude: its
   login expired at 20:29; shop#7 needs you: its review kept failing; the oldest for 1 hour`. New ones come first in it,
   then those the messages before left out, and new ones beyond the three are said by their kind
   (`2 more need you: its judge is blocked`). It holds fixed words,

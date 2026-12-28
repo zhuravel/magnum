@@ -241,7 +241,7 @@ func (e *Engine) onObservation(ctx context.Context, o agents.Observation) {
 	case agents.ObsBlocked:
 		e.log.Warn("agent waits on a dialog", "subject", subject, "role", o.Role)
 		key := fmt.Sprintf("blocked:%d", o.Session.ID)
-		e.urgent(key, "magnum: "+label+" "+o.Role.Label()+" needs you",
+		e.urgent(key, "Magnum: "+label+" "+o.Role.Label()+" needs you",
 			"The agent waits on a dialog "+e.paneWhere(store.Deref(o.Session.HerdrPaneID))+" (magnum open "+label+").", attentionWindow)
 		sess := o.Session
 		e.revealAttention(ctx, o.PRID, &sess, "", key)
@@ -381,13 +381,13 @@ func toolToast(tool, kind string, until time.Time) (string, string) {
 	case string(agents.HealthLoginRequired):
 		cmd, ok := map[string]string{agents.KindCodex: "codex login", agents.KindClaude: "claude auth login"}[tool]
 		if !ok {
-			return "magnum: " + name + " needs a login", "Reviews are paused until " + name + " is logged in again."
+			return "Magnum: " + name + " needs a login", "Reviews are paused until " + name + " is logged in again."
 		}
-		return "magnum: " + name + " needs `" + cmd + "`", "Reviews are paused until " + name + " is logged in again."
+		return "Magnum: " + name + " needs `" + cmd + "`", "Reviews are paused until " + name + " is logged in again."
 	case string(agents.HealthUsageLimit):
-		return "magnum: " + name + " usage limit", "Reviews resume at " + until.Local().Format("15:04") + "."
+		return "Magnum: " + name + " usage limit", "Reviews resume at " + until.Local().Format("15:04") + "."
 	}
-	return "magnum: " + name + " " + kind, "Reviews pause until " + until.Local().Format("15:04") + "."
+	return "Magnum: " + name + " " + kind, "Reviews pause until " + until.Local().Format("15:04") + "."
 }
 
 // clearToolPause ends tool's pause, whatever its reason; one that was
@@ -877,7 +877,7 @@ func (e *Engine) tokenFailed(ctx context.Context, name string, err error) {
 	if !had {
 		e.spool(alertspool.Record{Kind: alertspool.IdentityFailed}) // alerts.go: the first failed refresh since one passed
 	}
-	e.urgent("identity-token:"+name, "magnum: identity "+name+" token refresh failed", msg, identityToastSpan)
+	e.urgent("identity-token:"+name, "Magnum: identity "+name+" token refresh failed", msg, identityToastSpan)
 }
 
 func (e *Engine) identityNames() []string {

@@ -150,7 +150,7 @@ func (e *Engine) loopStalled(ctx context.Context, age time.Duration) {
 	})
 }
 
-const stallTitle = "magnum: factory daemon stalled"
+const stallTitle = "Magnum: factory daemon stalled"
 
 // stallKey is the key of the factory's own stall in the phone's record.
 var stallKey = needyou.DaemonKey(needyou.DaemonFactory)

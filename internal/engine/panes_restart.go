@@ -88,7 +88,7 @@ func (e *Engine) noteOwnRestart(ctx context.Context, r herdrshim.Restart) {
 	text := restartWords(backend, r.Why)
 	e.event(ctx, "warn", "", evPanesRestarted, text,
 		map[string]any{"backend": backend, "restart": r.N, "why": r.Why, "at": store.FormatTime(r.At)})
-	e.urgent(fmt.Sprintf("panes-restarted:%s:%d", backend, r.At.Unix()), "magnum: the "+backend+" server restarted", text, attentionWindow)
+	e.urgent(fmt.Sprintf("panes-restarted:%s:%d", backend, r.At.Unix()), "Magnum: the "+backend+" server restarted", text, attentionWindow)
 	if r.Why == herdrshim.WhyNewState || r.Why == herdrshim.WhyPanesGone {
 		e.checkBound(ctx, true) // pane_move.go
 	}
@@ -109,7 +109,7 @@ func (e *Engine) noteRoutedRestart(ctx context.Context, d app.DestRestart) {
 	text := restartWords(backend, r.Why)
 	e.event(ctx, "warn", "", evPanesRestarted, text, map[string]any{"backend": backend, "routed": true, "restart": r.N, "why": r.Why,
 		"at": store.FormatTime(r.At)})
-	e.urgent(fmt.Sprintf("panes-restarted:%s:%d", backend, r.At.Unix()), "magnum: the "+backend+" server restarted", text, attentionWindow)
+	e.urgent(fmt.Sprintf("panes-restarted:%s:%d", backend, r.At.Unix()), "Magnum: the "+backend+" server restarted", text, attentionWindow)
 	if r.Why == herdrshim.WhyNewState || r.Why == herdrshim.WhyPanesGone {
 		e.checkRouted(ctx, d.Backend, d.Binding)
 	}

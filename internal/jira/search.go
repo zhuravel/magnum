@@ -38,7 +38,7 @@ var commonWords = map[string]bool{
 // search, /rest/api/3/search/jql, with the JQL `summary ~ "<word>" OR ...
 // ORDER BY updated DESC`, at most limit issues (1 to MaxSearchResults) and
 // the fields of a ticket's head. Each issue is a Ticket of its key, URL,
-// summary, status, type and priority, in Jira's order; an issue without a
+// summary, status (and whether that is a finished one), type and priority, in Jira's order; an issue without a
 // valid key is left out. The credentials go to curl as Ticket's do.
 func (c *Client) Search(ctx context.Context, words string, limit int) ([]Ticket, error) {
 	ws := SearchWords(words)
@@ -87,6 +87,12 @@ func (c *Client) Search(ctx context.Context, words string, limit int) ([]Ticket,
 				*dst = line(named.Name)
 			}
 		}
+		var status struct {
+			Category struct {
+				Key string `json:"key"`
+			} `json:"statusCategory"`
+		}
+		t.Done = decode(is.Fields["status"], &status) && status.Category.Key == "done"
 		out = append(out, t)
 	}
 	return out, nil

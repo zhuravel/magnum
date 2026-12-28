@@ -102,7 +102,7 @@ func (d factoryDesk) unfit(ctx context.Context, o offer) (*buttonwire.Result, er
 	if err != nil {
 		return nil, err
 	}
-	stale := &buttonwire.Result{State: buttonwire.StateStale, Words: "magnum does not ask this any more. Nothing was done."}
+	stale := &buttonwire.Result{State: buttonwire.StateStale, Words: "Magnum does not ask this any more. Nothing was done."}
 	at := slices.IndexFunc(qs, func(q registry.Question) bool { return q.Revision == o.asked && q.Index == o.idx })
 	if o.act == waitact.ActAnswer && (at < 0 || registry.QuestionTextHash(qs[at].Text) != o.textHash) {
 		return stale, nil
@@ -127,7 +127,7 @@ func (d factoryDesk) unfit(ctx context.Context, o offer) (*buttonwire.Result, er
 		return nil, err
 	}
 	if _, err := factory.GoOnOffer(t, d.s.o.Config.Factory.Kinds[t.Kind], spans, qs); err != nil { // a question opened since, say
-		r := refused("Nothing was done: " + says(err.Error(), "do it in magnum."))
+		r := refused("Nothing was done: " + says(err.Error(), "do it in Magnum."))
 		return &r, nil
 	}
 	return nil, nil //nolint:nilnil // nothing speaks against it
@@ -169,7 +169,7 @@ func left(w registry.Wait, spans []registry.Span, inputs []registry.Input) *clos
 	c.still = !slices.ContainsFunc(later, func(s registry.Span) bool { return s.To != registry.TaskNeedsYou })
 	switch to := later[0].To; to {
 	case registry.TaskActive:
-		c.done, c.why = "Went on in magnum", waitact.Text(later[0].Reason, 200)
+		c.done, c.why = "Went on in Magnum", waitact.Text(later[0].Reason, 200)
 		// The go-on's input is written right after its move, and says from where.
 		j := slices.IndexFunc(inputs, func(in registry.Input) bool {
 			return in.Kind == registry.InputRetry && in.Stage == w.Stage && !in.At.Before(later[0].At) && (len(later) < 2 || !in.At.After(later[1].At))

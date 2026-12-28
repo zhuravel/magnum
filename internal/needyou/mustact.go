@@ -113,7 +113,7 @@ func PauseWatch(owner string, since, now time.Time) Item {
 // since since: id tells its cause from another one of the pool, size is "3 slots (…) and 2 PRs", cause its cause line.
 func SharedSetup(repo, id, size, cause string, since, now time.Time) Item {
 	it := pauseItem(PauseSetupKey(repo, id), CauseSetup, "fix one cause for "+repo+", its tools, config or base branch: "+size+
-		" fail their setup since "+Clock(since, now)+": "+cause+"; magnum tries one slot at a time and goes on by itself once one passes", since)
+		" fail their setup since "+Clock(since, now)+": "+cause+"; Magnum tries one slot at a time and goes on by itself once one passes", since)
 	it.Words = SetupWords(repo) // what is said aloud and sent holds no command's output
 	return it
 }

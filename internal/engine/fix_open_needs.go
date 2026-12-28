@@ -158,6 +158,6 @@ func (e *Engine) openLate(ctx context.Context, repo store.Repo, pr store.PR, l *
 	l.LateToasted = pr.HeadSHA
 	label := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
 	e.event(ctx, "warn", prSubject(repo, pr.Number), "fix.open_magnum_late", why, map[string]any{"head": pr.HeadSHA})
-	e.urgent(fmt.Sprintf("fix-open-late:%d:%s", pr.ID, pr.HeadSHA), "magnum: "+label+": magnum's review of "+textx.ShortSHA(pr.HeadSHA)+" is late",
+	e.urgent(fmt.Sprintf("fix-open-late:%d:%s", pr.ID, pr.HeadSHA), "Magnum: "+label+": Magnum's review of "+textx.ShortSHA(pr.HeadSHA)+" is late",
 		why+"\n"+pr.URL, fixAttentionWindow)
 }

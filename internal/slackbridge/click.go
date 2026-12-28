@@ -53,8 +53,8 @@ type formMeta struct {
 }
 
 const (
-	wordsStranger = "Only the person this magnum belongs to can answer here. Nothing was done."
-	wordsForeign  = "magnum does not know this message any more. Nothing was done."
+	wordsStranger = "Only the person this Magnum belongs to can answer here. Nothing was done."
+	wordsForeign  = "Magnum does not know this message any more. Nothing was done."
 	wordsOldForm  = "This button is not of the question that waits now. Nothing was done: use the newest message."
 	wordsNoForm   = "The form did not open. Press the button again."
 	wordsEmpty    = "Write an answer first."

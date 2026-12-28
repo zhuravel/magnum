@@ -62,7 +62,7 @@ func TestBatcherCoalescesIntoOneSummary(t *testing.T) {
 		t.Fatalf("toasts = %d, want exactly one summary: %v", len(h.shows), h.shows)
 	}
 	got := h.shows[0]
-	if got.Title != "magnum: 3 reviews posted" {
+	if got.Title != "Magnum: 3 reviews posted" {
 		t.Errorf("summary title = %q", got.Title)
 	}
 	if want := "#1 approve\n#2 approve\n#3 approve"; got.Body != want {
@@ -199,7 +199,7 @@ func TestBatcherKeepsItemsWhenDeliveryFails(t *testing.T) {
 	if sent, err := b.Flush(context.Background()); !sent || err != nil {
 		t.Fatalf("retry Flush = %v, %v", sent, err)
 	}
-	if got := h.shows[0]; got.Title != "magnum: 3 reviews posted" || got.Body != "#1 approve\n#2 approve\n#3 approve" {
+	if got := h.shows[0]; got.Title != "Magnum: 3 reviews posted" || got.Body != "#1 approve\n#2 approve\n#3 approve" {
 		t.Errorf("retry toast = %+v; want all three in original order", got)
 	}
 }
@@ -311,7 +311,7 @@ func TestBatcherUsesFallbackWhenHerdrDown(t *testing.T) {
 	if sent, err := b.Flush(context.Background()); !sent || err != nil {
 		t.Fatalf("Flush = %v, %v", sent, err)
 	}
-	assertOsascript(t, r, `display notification "#1 approve\n#2 approve" with title "magnum: 2 reviews posted"`)
+	assertOsascript(t, r, `display notification "#1 approve\n#2 approve" with title "Magnum: 2 reviews posted"`)
 }
 
 func TestBatcherConcurrentAddAndFlush(t *testing.T) {
@@ -361,7 +361,7 @@ func TestBatcherRetriesFailedDeliveryWithRealStore(t *testing.T) {
 	if err != nil || !sent {
 		t.Fatalf("retry Flush = %v, %v; want the unchanged batch delivered, not suppressed", sent, err)
 	}
-	if len(h.shows) != 1 || h.shows[0].Title != "magnum: 2 reviews posted" {
+	if len(h.shows) != 1 || h.shows[0].Title != "Magnum: 2 reviews posted" {
 		t.Errorf("retry toasts = %v; want one 2-review summary", h.shows)
 	}
 	if b.Pending() != 0 {
@@ -396,7 +396,7 @@ func TestBatcherSummaryCountsPerKind(t *testing.T) {
 		t.Fatalf("toasts = %d, want one summary", len(h.shows))
 	}
 	got := h.shows[0]
-	if want := "magnum: 3 reviews posted, 14 new repositories"; got.Title != want {
+	if want := "Magnum: 3 reviews posted, 14 new repositories"; got.Title != want {
 		t.Errorf("title = %q, want %q", got.Title, want)
 	}
 	if want := "#1 approve\n#2 approve\n#3 approve\ntalkable/repo-1\ntalkable/repo-2\n+12 more"; got.Body != want {
@@ -414,7 +414,7 @@ func TestBatcherSummaryKindsSingularAndOther(t *testing.T) {
 	if _, err := b.Flush(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if want := "magnum: 1 new repository, 1 update, 1 review posted"; h.shows[0].Title != want {
+	if want := "Magnum: 1 new repository, 1 update, 1 review posted"; h.shows[0].Title != want {
 		t.Errorf("title = %q, want %q", h.shows[0].Title, want)
 	}
 }
@@ -435,7 +435,7 @@ func TestBatcherExplicitSummaryTitleWinsOverKinds(t *testing.T) {
 }
 
 func newRepoItem(name string) Item {
-	return Item{Key: "repo.new:" + name, Title: "magnum: new repo " + name, Body: "baseline", Line: name, Kind: KindNewRepo, Window: 24 * time.Hour}
+	return Item{Key: "repo.new:" + name, Title: "Magnum: new repo " + name, Body: "baseline", Line: name, Kind: KindNewRepo, Window: 24 * time.Hour}
 }
 
 // An item with a Window keeps the per-key dedupe a direct Toast had: the same
@@ -457,7 +457,7 @@ func TestBatcherItemWindowDedupesAcrossBatches(t *testing.T) {
 	if sent, err := b.Flush(ctx); !sent || err != nil {
 		t.Fatalf("Flush = %v, %v", sent, err)
 	}
-	if got := h.shows[len(h.shows)-1]; got.Title != "magnum: new repo talkable/repo-b" {
+	if got := h.shows[len(h.shows)-1]; got.Title != "Magnum: new repo talkable/repo-b" {
 		t.Errorf("toast = %v; want only repo-b, alone", got)
 	}
 
@@ -664,7 +664,7 @@ func TestBatcherFlushDueResultSaysWhatTheFlushDid(t *testing.T) {
 	}
 	c.Add(time.Minute)
 	res, err := b.FlushDueResult(ctx)
-	if err != nil || !res.Sent || res.Title != "magnum: new repo talkable/repo-b" || res.Off ||
+	if err != nil || !res.Sent || res.Title != "Magnum: new repo talkable/repo-b" || res.Off ||
 		len(res.Suppressed) != 1 || res.Suppressed[0].Key != shown.Key {
 		t.Fatalf("FlushDueResult = %+v, %v; want repo-b shown and repo-a suppressed", res, err)
 	}

@@ -13494,7 +13494,7 @@ const (
 	// WebhooksKeepHours is how many hourly totals are kept.
 	WebhooksKeepHours = 24
 )
-const ApprovalDismissMessage = "magnum: new commits since this approval; a re-review follows"
+const ApprovalDismissMessage = "Magnum: new commits since this approval; a re-review follows"
     ApprovalDismissMessage is the reason a dismissed approval shows on GitHub.
 
 const AutofixBy = "autofix"
@@ -13599,7 +13599,7 @@ const FixModeMerge = "merge"
     FixModeMerge is the mode of a fix request and loop that merges the PR's
     parent alone (FixPayload.Mode, FixState.Mode).
 
-const FormerDismissMessage = "magnum: superseded by the review of %s posted as %s (this PR's reviewer changed)"
+const FormerDismissMessage = "Magnum: superseded by the review of %s posted as %s (this PR's reviewer changed)"
     FormerDismissMessage is the reason a dismissed review of a former identity
     shows on GitHub; the arguments are the new review's commit (short) and the
     login it was posted as.
@@ -38414,9 +38414,10 @@ func (c *Client) Search(ctx context.Context, words string, limit int) ([]Ticket,
     (SearchWords; none asks Jira nothing): one GET of the enhanced search,
     /rest/api/3/search/jql, with the JQL `summary ~ "<word>" OR ... ORDER BY
     updated DESC`, at most limit issues (1 to MaxSearchResults) and the fields
-    of a ticket's head. Each issue is a Ticket of its key, URL, summary, status,
-    type and priority, in Jira's order; an issue without a valid key is left
-    out. The credentials go to curl as Ticket's do.
+    of a ticket's head. Each issue is a Ticket of its key, URL, summary, status
+    (and whether that is a finished one), type and priority, in Jira's order;
+    an issue without a valid key is left out. The credentials go to curl as
+    Ticket's do.
 
 func (c *Client) Status(ctx context.Context, key string) (IssueStatus, error)
     Status reads where issue key ("PS-123") stands, its changelog searched for
@@ -38564,7 +38565,9 @@ type Ticket struct {
 	// Summary, Status, Type and Priority are the issue's, on one line each
 	// ("" when it has none); Labels its labels.
 	Summary, Status, Type, Priority string
-	Labels                          []string
+	// Done: Search found it in a status of Jira's category "done", whatever the status's name. Ticket leaves it false.
+	Done   bool
+	Labels []string
 	// ParentKey and ParentSummary are its parent's (an epic's), when it has one.
 	ParentKey, ParentSummary string
 	// Description is the issue's description, cut at MaxDescription;
@@ -41232,7 +41235,7 @@ const (
 	DefaultBatchWindow  = 60 * time.Second
 	DefaultBatchDedupe  = 10 * time.Minute
 	DefaultBatchLines   = 5
-	DefaultSummaryTitle = "magnum: %d reviews posted"
+	DefaultSummaryTitle = "Magnum: %d reviews posted"
 )
     Batcher defaults.
 
@@ -41305,7 +41308,7 @@ type Batcher struct {
     Batcher coalesces bursts of informational events into one toast:
     the engine Adds an Item per event and calls FlushDue every tick (and Flush
     on shutdown). One pending item flushes as its own toast; several flush as
-    a single summary ("magnum: 3 reviews posted, 14 new repositories" with one
+    a single summary ("Magnum: 3 reviews posted, 14 new repositories" with one
     line per item). Safe for concurrent use.
 
 func (b *Batcher) Add(it Item)
@@ -41393,7 +41396,7 @@ type Item struct {
 
 type Kind struct{ One, Many string }
     Kind names what an item announces, in the singular and the plural,
-    for the summary title of a mixed batch ("magnum: 3 reviews posted, 14 new
+    for the summary title of a mixed batch ("Magnum: 3 reviews posted, 14 new
     repositories").
 
 type Notifier struct {
@@ -41666,12 +41669,12 @@ func What(it needyou.Item, names map[string]string) string
     What names item it aloud: a task by its id ("task eleven"), a PR by its
     repository's name (repoName, names renaming it) and its number ("talkable
     twelve three sixty-three"), the factory's own blocker as "the factory",
-    a pause of the review daemon as "magnum"; "something" for an item none of
+    a pause of the review daemon as "Magnum"; "something" for an item none of
     those fit.
 
 func Written(it needyou.Item, names map[string]string) string
     Written names item it as a notification shows it: "talkable #12363",
-    "task 11", "the factory", "magnum" (a pause).
+    "task 11", "the factory", "Magnum" (a pause).
 
 
 TYPES
@@ -47680,10 +47683,11 @@ func New(d Deps) *Manager
 func (m *Manager) Adopt(ctx context.Context, pool config.Pool, path string) (store.Slot, error)
     Adopt registers an existing checkout at path as a free pool slot:
     path must be pool.Path(n) for some n, a worktree of the main clone,
-    its tmp/.worktree-db-slug must say DBSlug(pool.Slot(n)), and all its
-    databases must exist (ErrVerify otherwise). An already registered live slot
-    is ErrConflict; a removed, lost or broken row with that name is revived (its
-    PR and open assignment released with reason "adopted").
+    its tmp/.worktree-db-slug must say DBSlug(pool.Slot(n)) (a pool without
+    databases needs none), and all its databases must exist (ErrVerify
+    otherwise). An already registered live slot is ErrConflict; a removed,
+    lost or broken row with that name is revived (its PR and open assignment
+    released with reason "adopted").
 
 func (m *Manager) CheckSchema(ctx context.Context, slot store.Slot, pool config.Pool) (SchemaCheck, error)
     CheckSchema compares the schema a pool slot's checkout needs with the one
@@ -47925,13 +47929,13 @@ func (m *Manager) ProvisionPool(ctx context.Context, pool config.Pool, n int) er
     of subject "slot:<name>" run: worktree_add (fetch origin/<base>, `git
     worktree add --no-track -b <name> <path> origin/<base>`, skipped when the
     path is already a worktree, which is moved to origin/<base>: moveToBase),
-    render_mise, setup (each pool.setup command through mise exec, 45m,
-    logged to logs/provision-<name>.log), verify_marker (tmp/.worktree-db-slug
-    == name), verify_dbs (every pool database exists), post_checkout (each
-    pool.post_checkout command through mise exec, 30m, logged there too,
-    then lock_sha, the hash of the lockfiles and of the commands it ran: that of
-    a run, not of a setup that may install less) and mark_free (provisioning →
-    free, slot_databases).
+    render_mise, setup (each pool.setup command through mise exec, 45m, logged
+    to logs/provision-<name>.log), verify_marker (tmp/.worktree-db-slug == name;
+    none is needed without databases), verify_dbs (every pool database exists),
+    post_checkout (each pool.post_checkout command through mise exec, 30m,
+    logged there too, then lock_sha, the hash of the lockfiles and of the
+    commands it ran: that of a run, not of a setup that may install less) and
+    mark_free (provisioning → free, slot_databases).
 
     A slot that is already provisioned is left alone (nil). A provisioning
     slot resumes at the first step without an ok row; a removed or broken one

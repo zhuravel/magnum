@@ -2,6 +2,7 @@ package slackbridge
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,11 +147,11 @@ func linkText(s string) string {
 }
 
 // optionBlocks lists the options, each with what it means, whether magnum recommends it and whether it has no button.
+// Each is a block of its own, for Slack runs the lines of one text together. When none has a button, that is said once:
+// here, or by actionBlocks when the wait takes no answer at all.
 func optionBlocks(w *buttonwire.Wait) []block {
-	var (
-		out []block
-		cur strings.Builder
-	)
+	var out []block
+	none := !slices.ContainsFunc(w.Options, func(o buttonwire.Option) bool { return !o.OnlyInMagnum })
 	for i, o := range w.Options {
 		line := strconv.Itoa(i+1) + ". " + cut(oneLine(o.Label), 300)
 		if o.Means != "" {
@@ -159,20 +160,13 @@ func optionBlocks(w *buttonwire.Wait) []block {
 		if o.Recommended {
 			line += " (recommended)"
 		}
-		if o.OnlyInMagnum {
-			line += " (only in magnum)"
+		if o.OnlyInMagnum && !none {
+			line += " (only in Magnum)"
 		}
-		if cur.Len() > 0 && utf8.RuneCountInString(cur.String())+utf8.RuneCountInString(line)+1 > maxSection {
-			out = append(out, section(cur.String()))
-			cur.Reset()
-		}
-		if cur.Len() > 0 {
-			cur.WriteByte('\n')
-		}
-		cur.WriteString(line)
+		out = append(out, section(line))
 	}
-	if cur.Len() > 0 {
-		out = append(out, section(cur.String()))
+	if len(out) > 0 && none && slices.ContainsFunc(w.Offers, func(o buttonwire.Offer) bool { return o.Group != buttonwire.GroupRemind }) {
+		out = append(out, section("These options are only in Magnum."))
 	}
 	return out
 }
@@ -217,7 +211,7 @@ func actionBlocks(r *record, id string) []block {
 		}
 	}
 	if len(answers) == 0 {
-		out = append([]block{section("Answer this one in magnum.")}, out...)
+		out = append([]block{section("Answer this one in Magnum.")}, out...)
 	}
 	return out
 }

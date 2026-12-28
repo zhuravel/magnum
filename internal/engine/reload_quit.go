@@ -399,8 +399,8 @@ func hardLookWords(out agents.ForceOutcome) string {
 // the text.
 func (e *Engine) toastDraft(job *roundJob, s store.Session, draft string) {
 	label := fmt.Sprintf("%s#%d", job.repo.Name, job.pr.Number)
-	e.info(notify.Item{Key: "reload-draft:" + draft, Title: "magnum: saved a draft from " + label,
-		Body: fmt.Sprintf("%s's composer held text when magnum quit it before the checkout moved: %s", s.Role, draft),
+	e.info(notify.Item{Key: "reload-draft:" + draft, Title: "Magnum: saved a draft from " + label,
+		Body: fmt.Sprintf("%s's composer held text when Magnum quit it before the checkout moved: %s", s.Role, draft),
 		Line: fmt.Sprintf("draft of %s in %s saved: %s", s.Role, label, draft), Kind: kindReloadDraft})
 }
 

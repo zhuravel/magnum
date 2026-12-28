@@ -95,7 +95,7 @@ func TestMergedBeforeItsReReviewIsFlaggedOnceWithAWarningAndAToast(t *testing.T)
 	if len(toasts) != 1 {
 		t.Fatalf("toasts = %q, want 1", toasts)
 	}
-	if want := "magnum: talkable#2 merged unreviewed | talkable#2 merged before magnum reviewed its last push: merged head 2222222, last review 1111111"; toasts[0] != want {
+	if want := "Magnum: talkable#2 merged unreviewed | talkable#2 merged before Magnum reviewed its last push: merged head 2222222, last review 1111111"; toasts[0] != want {
 		t.Fatalf("toast = %q\nwant    %q", toasts[0], want)
 	}
 
@@ -218,7 +218,7 @@ func TestAnOwnPRMergedByHandRaisesNoToast(t *testing.T) {
 		}
 	}
 	toasts := h.mergedUnreviewedToasts()
-	if len(toasts) != 1 || !strings.HasPrefix(toasts[0], "magnum: talkable#3 merged unreviewed") {
+	if len(toasts) != 1 || !strings.HasPrefix(toasts[0], "Magnum: talkable#3 merged unreviewed") {
 		t.Fatalf("toasts = %q, want the colleague's alone", toasts)
 	}
 }

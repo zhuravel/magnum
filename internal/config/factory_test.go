@@ -1931,3 +1931,14 @@ func TestTheDefaultKindsRunQAAfterTheLocalReview(t *testing.T) {
 		}
 	}
 }
+
+// Databases that no setup makes break every copy and slot: the config says so before the first one is made.
+func TestDatabasesWithoutASetupAreAWarning(t *testing.T) {
+	c := &Config{Pools: []Pool{{Repo: "example/pool", Databases: []string{"a__{slug}"}}, {Repo: "example/bare"}}}
+	c.Factory.Repos = []FactoryRepo{{Repo: "example/app", Databases: []string{"a__{slug}"}}, {Repo: "example/site"},
+		{Repo: "example/made", Databases: []string{"a__{slug}"}, Setup: []string{"bin/worktree-setup"}}}
+	got := c.databasesWithoutSetup()
+	if len(got) != 2 || !strings.HasPrefix(got[0], "[[pool]] example/pool: ") || !strings.HasPrefix(got[1], "[[factory.repo]] example/app: ") {
+		t.Errorf("warnings %q, want one for example/pool and one for example/app", got)
+	}
+}

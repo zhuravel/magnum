@@ -923,7 +923,7 @@ func TestARequestOnAMutedOrIneligiblePRGetsTheGenericLine(t *testing.T) {
 		h.wantState(7, store.PRIneligible)
 		h.wantStatus(h.statusComment(7), generic)
 		h.flush()
-		if got := toastsWith(h, "magnum: talkable/talkable#7: review requested by alice (not reviewed: muted)"); len(got) != 1 {
+		if got := toastsWith(h, "Magnum: talkable/talkable#7: review requested by alice (not reviewed: muted)"); len(got) != 1 {
 			t.Fatalf("toasts = %q, want one for the request", h.nh.shown())
 		}
 		reqWantRounds(t, h, 0)

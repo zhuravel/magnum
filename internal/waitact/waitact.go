@@ -169,7 +169,7 @@ func SwitchAccount(expect, kind string, c clauth.Choice, since, until time.Time,
 	}
 	parts := []string{"Paused since " + clock(since) + ", until " + clock(until) + "."}
 	if len(c.Usable) > 0 {
-		parts = append(parts, "One press switches at once, for all that uses this account on the machine of magnum.")
+		parts = append(parts, "One press switches at once, for all that uses this account on the machine of Magnum.")
 	} else if c.Unnamed > 0 {
 		parts = append(parts, "Another account has room, and only clauth can pick it: run `clauth switch` in a terminal.")
 	} else {
@@ -247,9 +247,9 @@ func context(q registry.Question, ordinary, others bool, left int) string {
 	switch {
 	case ordinary:
 	case others:
-		parts = append(parts, "You asked this of someone else. When you know the answer, give it in magnum.")
+		parts = append(parts, "You asked this of someone else. When you know the answer, give it in Magnum.")
 	default:
-		parts = append(parts, "Answer in magnum: this decides more than an answer.")
+		parts = append(parts, "Answer in Magnum: this decides more than an answer.")
 	}
 	for _, p := range []struct{ head, text string }{{"", q.Context}, {"Example: ", q.Example}, {"About the recommendation: ", q.Why}} {
 		if strings.TrimSpace(p.text) != "" {
@@ -257,7 +257,7 @@ func context(q registry.Question, ordinary, others bool, left int) string {
 		}
 	}
 	if left > 0 {
-		parts = append(parts, fmt.Sprintf("Options not shown here: %d. Look in magnum.", left))
+		parts = append(parts, fmt.Sprintf("Options not shown here: %d. Look in Magnum.", left))
 	}
 	return Text(strings.Join(parts, "\n"), buttonwire.MaxContext)
 }

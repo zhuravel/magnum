@@ -901,6 +901,36 @@ func TestAFreePromptAsksWhichJiraIssueWithARecommendedMatch(t *testing.T) {
 	}
 }
 
+// A finished issue may be named again, so it stays an option, after the open ones and never recommended.
+func TestAFinishedIssueIsNeverTheRecommendedOne(t *testing.T) {
+	r := newIntakeRig(t)
+	finished := func(answer, summary string) string {
+		at := strings.Index(answer, summary)
+		const open = `"status":{"name":"To Do"}`
+		i := strings.LastIndex(answer[:at], open)
+		return answer[:i] + `"status":{"name":"Released","statusCategory":{"key":"done"}}` + answer[i+len(open):]
+	}
+	issues := searchAnswer([2]string{"PR-12351", "Weekly digest email shows wrong numbers"}, [2]string{"PR-12352", "Digest footer"})
+	ask := func(answer, prompt string) registry.Question {
+		t.Helper()
+		r.site.search = answer
+		qs, err := r.reg.Questions(r.ctx, r.mustStart(prompt).ID)
+		if err != nil || len(qs) != 1 || len(qs[0].Options) != 3 {
+			t.Fatalf("questions %+v (%v), want one with three options", qs, err)
+		}
+		return qs[0]
+	}
+	one := finished(issues, "Weekly digest")
+	q := ask(one, "The weekly digest email shows last week's numbers")
+	if q.Recommended != 0 || !strings.HasPrefix(q.Options[0].Label, "PR-12352") || !strings.Contains(q.Options[1].Means, "Released") {
+		t.Errorf("recommended %d of %+v, want the open issue, first", q.Recommended, q.Options)
+	}
+	q = ask(finished(one, "Digest footer"), "The weekly digest email shows the numbers of last week")
+	if q.Recommended != 2 || !strings.Contains(q.Why, "finished") {
+		t.Errorf("recommended %d (%q) of %+v, want no issue: all are finished", q.Recommended, q.Why, q.Options)
+	}
+}
+
 func TestPickKindUsesTheJiraTypeFirst(t *testing.T) {
 	cfg := config.DefaultFactory()
 	for _, tc := range []struct {

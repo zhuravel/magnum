@@ -854,9 +854,9 @@ func (e *Engine) heldPushed(ctx context.Context, job *fixJob, row heldRow, found
 	}
 	e.replaceHeldWords(ctx, job.subject(), job.pr.ID, h, pushed) // words a PR the push left in needs attention would still show
 	e.event(ctx, "info", job.subject(), "fix.ended", "the merge of the parent ends: "+why, data)
-	title := fmt.Sprintf("magnum: merged the parent of %s#%d", job.repo.Name, job.pr.Number)
+	title := fmt.Sprintf("Magnum: merged the parent of %s#%d", job.repo.Name, job.pr.Number)
 	e.info(notify.Item{Key: fmt.Sprintf("parent-merged:%d:%s", job.pr.ID, h.Merge), Title: title, Body: job.pr.URL + "\n" + why,
-		Line: strings.TrimPrefix(title, "magnum: ") + ": " + why + " " + job.pr.URL, Kind: kindFixEnded})
+		Line: strings.TrimPrefix(title, "Magnum: ") + ": " + why + " " + job.pr.URL, Kind: kindFixEnded})
 }
 
 // sweepHeldOrphans removes, at the start, what a hold wrote that no row

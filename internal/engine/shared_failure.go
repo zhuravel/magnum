@@ -281,7 +281,7 @@ func (e *Engine) sayShared(ctx context.Context, line string, group []launchLine,
 		fmt.Sprintf("%s within %s: %s (%s)%s; %s", what, humanDuration(sharedFailureWindow), line, strings.Join(labels, ", "), changed, paused),
 		map[string]any{"last_line": line, "prs": prs, "roles": roles})
 	sum := sha256.Sum256([]byte(line))
-	e.urgent("shared-failure:"+hex.EncodeToString(sum[:8]), "magnum: "+what,
+	e.urgent("shared-failure:"+hex.EncodeToString(sum[:8]), "Magnum: "+what,
 		fmt.Sprintf("%s (%s)%s. %s", textx.Clip(line, sharedToastRunes), strings.Join(labels, ", "), changed, toast),
 		sharedFailureQuiet)
 }

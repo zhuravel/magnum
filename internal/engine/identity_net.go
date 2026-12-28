@@ -165,7 +165,7 @@ func (e *Engine) checkIdentity(ctx context.Context, name string) {
 		e.netEnded(key)
 	}
 	e.recordIdentityVerdict(ctx, name, false, reason)
-	e.urgent("identity:"+name, "magnum: identity "+name+" unhealthy", reason+" (magnum identities check)", identityToastSpan)
+	e.urgent("identity:"+name, "Magnum: identity "+name+" unhealthy", reason+" (magnum identities check)", identityToastSpan)
 }
 
 // retryIdentities re-checks, each tick and on netFailed's backoff, the

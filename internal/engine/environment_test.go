@@ -126,7 +126,7 @@ func TestAMachineFailureToastsOnceAtThreeRounds(t *testing.T) {
 		t.Fatalf("machine toasts = %q, want one", got)
 	}
 	since := h.clock.Now().Add(-24 * time.Minute).Local().Format("15:04") // the first round's
-	for _, want := range []string{"magnum: `bin/rails db:seed` fails on the review machine (talkable) | ",
+	for _, want := range []string{"Magnum: `bin/rails db:seed` fails on the review machine (talkable) | ",
 		"3 rounds of talkable/talkable since " + since + ": Table 'app_test.snapshots' doesn't exist [31m next;",
 		"`magnum status` lists the machine's failures."} {
 		if !strings.Contains(got[0], want) {
@@ -205,7 +205,7 @@ func TestMachineToastForALoginAtTheFirstRound(t *testing.T) {
 		if len(got) != 1 {
 			t.Fatalf("toasts after round %d = %q, want the login's alone, once", n, got)
 		}
-		for _, want := range []string{"magnum: `aws sts get-caller-identity` needs your login (talkable) | ",
+		for _, want := range []string{"Magnum: `aws sts get-caller-identity` needs your login (talkable) | ",
 			"1 round of talkable/talkable since ", ": ExpiredToken: the default profile;"} {
 			if !strings.Contains(got[0], want) {
 				t.Errorf("toast lacks %q: %q", want, got[0])

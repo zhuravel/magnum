@@ -65,7 +65,7 @@ const hooksHoldFor = 10 * time.Minute
 
 // The hold's toast.
 const (
-	hooksHoldTitle = "magnum: Codex hooks need review"
+	hooksHoldTitle = "Magnum: Codex hooks need review"
 	hooksHoldBody  = "Codex hooks need review: run `codex` once and choose Trust all. New Codex sessions wait. If codex asks nothing: magnum hooks install codex --forget-stale."
 )
 

@@ -102,7 +102,7 @@ func TestAHookTrustCodexDidNotSaveIsToldOncePerHooksJSON(t *testing.T) {
 		t.Fatalf("events %+v, want one warning", evs)
 	}
 	toasts := e.toasts.all()
-	if len(toasts) != 1 || !strings.Contains(toasts[0], "|magnum: Codex did not save the hook trust|Every new Codex session will ask again.") {
+	if len(toasts) != 1 || !strings.Contains(toasts[0], "|Magnum: Codex did not save the hook trust|Every new Codex session will ask again.") {
 		t.Fatalf("toasts %q, want one", toasts)
 	}
 

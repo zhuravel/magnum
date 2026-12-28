@@ -425,7 +425,7 @@ func TestAnUnreadStatusAfterASwitchIsLookedAtAgain(t *testing.T) {
 			}
 		} else {
 			r.advance(switchLookFor)
-			r.wants(id, store.RequestFailed, "The switch began, but magnum does not know whether it worked: look at `clauth status`.")
+			r.wants(id, store.RequestFailed, "The switch began, but Magnum does not know whether it worked: look at `clauth status`.")
 		}
 		r.switched("spare")
 	}
@@ -472,7 +472,7 @@ func TestADryRunSwitchesNoAccount(t *testing.T) {
 	r := newSwitchRig(t, agents.KindCodex)
 	r.pause()
 	r.e.d.Clauth = nil
-	r.wants(r.enqueue(ReqSwitchAccount, r.asks("r1")), store.RequestFailed, "this magnum does not switch accounts")
+	r.wants(r.enqueue(ReqSwitchAccount, r.asks("r1")), store.RequestFailed, "this Magnum does not switch accounts")
 	r.switched()
 }
 
@@ -500,7 +500,7 @@ func TestAnAccountThatFilledUpSinceTheClaimIsNotSwitchedTo(t *testing.T) {
 	r.pause()
 	id := r.claimed("r1", "work")
 	r.cl.used["spare"] = 95
-	r.wants(id, store.RequestFailed, "magnum cannot tell that the other account has room now: the account is the same")
+	r.wants(id, store.RequestFailed, "Magnum cannot tell that the other account has room now: the account is the same")
 	r.switched()
 }
 

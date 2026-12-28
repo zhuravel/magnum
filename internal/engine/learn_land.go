@@ -354,7 +354,7 @@ func (e *Engine) recordLanding(ctx context.Context, p store.LearnProposal, lande
 	e.info(notify.Item{Key: "learn-landed:" + strconv.FormatInt(p.ID, 10), Title: title, Line: title,
 		Body: fmt.Sprintf("Proposal %d is on master as %s (not pushed); %s.", p.ID, learnShort(landed), restart)})
 	if manual {
-		title := fmt.Sprintf("restart magnum for skill version %d", v.ID)
+		title := fmt.Sprintf("restart Magnum for skill version %d", v.ID)
 		e.info(notify.Item{Key: "learn-restart:" + strconv.FormatInt(v.ID, 10), Title: title, Line: title,
 			Body: "`magnum daemon-restart --when-idle` restarts it once nothing is in flight; the rounds use the landed skill and prompts from then on."})
 	}

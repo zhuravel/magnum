@@ -211,7 +211,7 @@ func TestPauseShowsSinceAndTheRequestsItHolds(t *testing.T) {
 	if v, _ := kvValue(h, KVDaemonPausedHeld); v != "1" {
 		t.Fatalf("%s = %q, want 1", KVDaemonPausedHeld, v)
 	}
-	want := "talkable#2: alice asked for your review | magnum is paused (since " + pausedAt.Local().Format("15:04") + ")"
+	want := "talkable#2: alice asked for your review | Magnum is paused (since " + pausedAt.Local().Format("15:04") + ")"
 	got := toastsWith(h, "asked for your review")
 	if len(got) != 1 || !strings.HasPrefix(got[0], want) {
 		t.Fatalf("toasts = %q, want one starting %q", h.nh.shown(), want)

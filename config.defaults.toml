@@ -1940,7 +1940,7 @@ stages = [
 #                                         # a slot's database {slug}, which its setup writes to the
 #                                         # tmp/.worktree-db-slug marker, is its name sanitized (every character
 #                                         # but letters, digits and _ as _, at most 30): example-review1 →
-#                                         # example_review1
+#                                         # example_review1 (no databases below: no marker is needed)
 # base = "master"
 # min = 6
 # max = 8

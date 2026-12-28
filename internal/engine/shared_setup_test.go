@@ -757,7 +757,7 @@ func TestThePhoneGetsOneMessageForASharedSetupFailureAndOneForAPRThatLeavesIt(t 
 	h.advance(5 * time.Minute)
 	h.tick()
 	h.tick()
-	want := "magnum: one setup failure in 2 slots of talkable | one setup failure stops several slots of talkable: `magnum status` names the cause"
+	want := "Magnum: one setup failure in 2 slots of talkable | one setup failure stops several slots of talkable: `magnum status` names the cause"
 	if got := pushed(); !slices.Equal(got, []string{want}) {
 		t.Fatalf("pushed %q, want one for the group", got)
 	}

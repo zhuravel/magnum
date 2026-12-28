@@ -414,9 +414,9 @@ func (s Settings) pushOf(st *State, items []needyou.Item, due map[string]bool, n
 	if more > 0 {
 		words = append(words, fmt.Sprintf("and %d more", more))
 	}
-	push.Title = "magnum needs you"
+	push.Title = "Magnum needs you"
 	if len(items) > 1 {
-		push.Title = fmt.Sprintf("magnum: %d need you", len(items))
+		push.Title = fmt.Sprintf("Magnum: %d need you", len(items))
 		if age := Age(now.Sub(oldest)); age != "" {
 			words = append(words, "the oldest "+age)
 		}

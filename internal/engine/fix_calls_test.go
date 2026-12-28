@@ -94,7 +94,7 @@ func TestANeedsYouLoopSaysWhatToDoPerThread(t *testing.T) {
 	if ev, ok := h.fixEvent("fix.needs_you"); !ok || ev.Message != want+"; the re-review of b2b2b2b runs first" {
 		t.Errorf("fix.needs_you at the push = %q, want %q", ev.Message, want+"; the re-review of b2b2b2b runs first")
 	}
-	if got := toastsWith(h, "talkable#2 needs attention"); len(got) != 1 || !strings.Contains(got[0], fixed) || !strings.Contains(got[0], decline) {
+	if got := toastsWith(h, "talkable#2 needs attention"); len(got) != 1 || !strings.Contains(got[0], fixed) || !strings.Contains(got[0], strings.Replace(decline, "magnum's", "Magnum's", 1)) {
 		t.Errorf("toasts at the push = %q, want one with both calls", h.nh.shown())
 	}
 

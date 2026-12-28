@@ -157,7 +157,7 @@ func (e *Engine) needsAttentionKeyed(ctx context.Context, job *roundJob, pr stor
 	if job.hasSlot {
 		_ = e.st.TransitionSlot(ctx, job.slot.ID, []string{store.SlotClaimed, store.SlotBusy}, store.SlotHeld, nil)
 	}
-	e.mustAct(ctx, phonePR(job.repo.FullName(), pr, why), key, "magnum: "+label+" needs attention", attentionToast(reason), window)
+	e.mustAct(ctx, phonePR(job.repo.FullName(), pr, why), key, "Magnum: "+label+" needs attention", attentionToast(reason), window)
 	e.revealAttention(ctx, pr.ID, nil, why, key)
 }
 
@@ -321,7 +321,7 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		e.setKV(ctx, store.KVWatchPaused(job.repo.WatchOwner), fmt.Sprintf("identity leak on %s#%d: %s", job.repo.FullName(), pr.Number, msg))
 		e.needsAttention(ctx, job, pr, from, outcome, msg, nil)
 		e.mustAct(ctx, phoneLeak(job.repo.WatchOwner),
-			fmt.Sprintf("leak:%d", pr.ID), "magnum: IDENTITY LEAK on "+job.repo.Name+fmt.Sprintf("#%d", pr.Number),
+			fmt.Sprintf("leak:%d", pr.ID), "Magnum: IDENTITY LEAK on "+job.repo.Name+fmt.Sprintf("#%d", pr.Number),
 			msg+". Automation for "+job.repo.WatchOwner+" is paused (magnum resume --watch "+job.repo.WatchOwner+").", 0)
 	case pipeline.OutcomeClosed:
 		if job.postMerge { // merged: no poll will ever close it again

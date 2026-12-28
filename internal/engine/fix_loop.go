@@ -414,7 +414,7 @@ func (e *Engine) fixLoopDone(ctx context.Context, job *fixJob, raw, head string,
 	}
 	if unread := job.othersUnread(); unread != "" { // fix_external.go
 		msg += "; " + unread
-		what = fmt.Sprintf("PR #%d: clean for magnum's findings after %s", pr.Number, cycles)
+		what = fmt.Sprintf("PR #%d: clean for Magnum's findings after %s", pr.Number, cycles)
 		body, line = body+"\n"+unread, "; "+unread
 	}
 	e.event(ctx, "info", job.subject(), "fix.done", msg, job.loopData())
@@ -423,7 +423,7 @@ func (e *Engine) fixLoopDone(ctx context.Context, job *fixJob, raw, head string,
 		e.fixAttention(ctx, job, "fix: "+note)
 		return
 	}
-	e.info(notify.Item{Key: fmt.Sprintf("fix-done:%d:%s", pr.ID, store.FormatTime(st.StartedAt)), Title: "magnum: " + what,
+	e.info(notify.Item{Key: fmt.Sprintf("fix-done:%d:%s", pr.ID, store.FormatTime(st.StartedAt)), Title: "Magnum: " + what,
 		Body: body, Line: what + line + " " + pr.URL, Kind: kindFixEnded})
 }
 

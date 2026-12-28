@@ -188,6 +188,23 @@ func TestAPromptInARepositoryWithoutAJiraTrackerAsksNoJiraIssue(t *testing.T) {
 	}
 }
 
+// The Jira of another factory repository is not that of one with no tracker: its prompt searches nothing and asks nothing.
+func TestAPromptInARepositoryWithoutATrackerIsNotOfferedAnotherRepositorysIssues(t *testing.T) {
+	r := newIntakeRig(t)
+	r.twoRepos()
+	r.cfg.Board.Trackers = nil
+	r.cfg.Repos = r.cfg.Repos[:1] // example/site has no tracker; example/app's is Jira's
+	site := r.mustStart("the export fails on Safari, see https://github.com/example/site/issues/88")
+	if qs, _ := r.reg.Questions(r.ctx, site.ID); site.Repo != "example/site" || len(qs) != 0 {
+		t.Errorf("a prompt in example/site (%s) asks %+v, want nothing", site.Repo, qs)
+	}
+	r.site.mu.Lock()
+	defer r.site.mu.Unlock()
+	if len(r.site.searched) != 0 {
+		t.Errorf("Jira was searched for %q", r.site.searched)
+	}
+}
+
 // A key of a tracker that is not Jira (example/site's EX- keys) is never
 // read from Jira: at the start of the text, as a key or a link of its
 // tracker, it is the task's key and the first word of its title, and the

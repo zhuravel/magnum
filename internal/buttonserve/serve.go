@@ -390,7 +390,7 @@ func (s *Server) close(ctx context.Context, x seen, old wait, card int64, now ti
 	switch {
 	case card > 0 && !x.hidden && (x.over != nil || !old.stands()):
 		delete(s.shown, x.key)
-		return s.j.endLost(ctx, x.key, card, "This does not wait any more. Look in magnum.", now)
+		return s.j.endLost(ctx, x.key, card, "This does not wait any more. Look in Magnum.", now)
 	case card == 0 && x.over != nil:
 		delete(s.shown, x.key)
 		return s.j.end(ctx, x.key, x.over.ended(), now)
@@ -571,7 +571,7 @@ func at(t time.Time) string { return t.Local().Format("Jan 2 15:04 MST") }
 // closure is why a card takes no click any more: what was done and where, or else a reason; and when. The answer that
 // stands is for the one who clicked too late (late), never for the channel (ended).
 type closure struct {
-	done   string // "Answered from Slack", "Went on in magnum"; "" when it ended another way
+	done   string // "Answered from Slack", "Went on in Magnum"; "" when it ended another way
 	why    string // done's own reason, in the registry's words
 	answer string // in quotes
 	reason string
@@ -589,7 +589,7 @@ func closed(t registry.Task, qs []registry.Question, asked, idx int) *closure {
 	q := qs[i]
 	switch {
 	case q.State == registry.QuestionAnswered:
-		via := "in magnum"
+		via := "in Magnum"
 		if q.AnsweredVia == registry.AnsweredViaSlack {
 			via = "from Slack"
 		} else if q.FromPast() {
@@ -617,7 +617,7 @@ func (c closure) ended() string {
 	case c.at.IsZero():
 		return c.reason + ". This is not asked any more."
 	}
-	return fmt.Sprintf("%s in magnum at %s. This is not asked any more.", c.reason, at(c.at))
+	return fmt.Sprintf("%s in Magnum at %s. This is not asked any more.", c.reason, at(c.at))
 }
 
 func after(s string) string {

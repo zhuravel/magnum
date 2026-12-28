@@ -204,7 +204,7 @@ func (e *Engine) holdKind(ctx context.Context, kind, line string, labels []strin
 			"the first round after %s probes it", kind, humanDuration(kindHoldSpan), len(labels), strings.Join(labels, ", "), h.Until.Local().Format("15:04")),
 		map[string]any{"last_line": line, "prs": len(labels), "until": store.FormatTime(h.Until)})
 	if toast {
-		e.urgent("kind-hold:"+kind, "magnum: "+kind+" held for "+humanDuration(kindHoldSpan),
+		e.urgent("kind-hold:"+kind, "Magnum: "+kind+" held for "+humanDuration(kindHoldSpan),
 			fmt.Sprintf("Its launches end the same way on %d PRs: %s. %s.",
 				len(labels), textx.Clip(line, sharedToastRunes), heldToastWords(kind)), kindHoldSpan)
 	}
@@ -273,7 +273,7 @@ func (e *Engine) settleProbe(ctx context.Context, kind string, h KindHold, label
 	switch {
 	case e.probeLaunched(ctx, kind, h):
 		e.liftKindHold(ctx, kind, liftProbe, fmt.Sprintf("%s's %s agent took its prompt: the hold ended at its first good probe", label, kind))
-		e.urgent("kind-lift:"+kind, "magnum: "+kind+" launches again",
+		e.urgent("kind-lift:"+kind, "Magnum: "+kind+" launches again",
 			fmt.Sprintf("The hold on %s ended at its first good probe (%s): rounds run it again.", kind, label), kindHoldSpan)
 	case !roundEnded && e.roundActive(h.ProbePR):
 		// The round runs: a restart of its agent may still launch the kind.

@@ -121,7 +121,7 @@ func TestTheMemoryHoldNamesTheSwapTheTopProcessesAndTheAgentsDockerStacks(t *tes
 	}
 	bodies := holdBodies(h)
 	if len(bodies) != 1 || !strings.Contains(bodies[0], "Memory now: swap 49.1 of 50.0 GB used; top: "+strings.Join(wantTop, ", ")+".") ||
-		!strings.Contains(bodies[0], "2 Docker stacks magnum's agents started are still up: shop-e2e, nobody9.") {
+		!strings.Contains(bodies[0], "2 Docker stacks Magnum's agents started are still up: shop-e2e, nobody9.") {
 		t.Fatalf("hold toasts = %q, want one naming the swap, the top processes and the stacks", bodies)
 	}
 

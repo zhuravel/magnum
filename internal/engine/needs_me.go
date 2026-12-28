@@ -82,7 +82,7 @@ func (e *Engine) noteNeedsMe(ctx context.Context) {
 		if n.NeedsMe == store.NeedsMeLift {
 			what, why = label+": lift your changes request", "your changes request is the only one blocking it"
 		}
-		e.info(notify.Item{Key: key, Title: "magnum: " + what,
+		e.info(notify.Item{Key: key, Title: "Magnum: " + what,
 			Body: needsMeToastBody(n, why),
 			Line: what + " " + n.PR.URL, Kind: kindNeedsMe, Window: needsMeToastWindow})
 	}

@@ -309,7 +309,7 @@ func TestMagnumLateToastsOncePerHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.flush()
-	if got := toastsWith(h, "magnum's review of a1a1a1a is late"); len(got) != 1 {
+	if got := toastsWith(h, "Magnum's review of a1a1a1a is late"); len(got) != 1 {
 		t.Errorf("toasts = %v, want one", h.nh.shown())
 	}
 	if n := len(h.fixEvents("fix.open_magnum_late")); n != 1 {
@@ -363,7 +363,7 @@ func TestMagnumLateToastsNothingForQuietHoursThatHeldIt(t *testing.T) {
 	if n := look(); n != 1 {
 		t.Errorf("late reviews magnum_late_after past the window's end = %d, want one", n)
 	}
-	if got := toastsWith(h, "magnum's review of a1a1a1a is late"); len(got) != 1 {
+	if got := toastsWith(h, "Magnum's review of a1a1a1a is late"); len(got) != 1 {
 		t.Errorf("toasts = %v, want one, magnum_late_after past the window's end", h.nh.shown())
 	}
 }

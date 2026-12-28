@@ -320,7 +320,7 @@ func (e *Engine) tendRebootDrain(ctx context.Context) {
 		st.toasted = true
 		body := fmt.Sprintf("nothing has run since %s and the Mac did not reboot: new work waits; `magnum resume` ends the drain",
 			st.quietSince.Local().Format("15:04"))
-		e.info(notify.Item{Key: fmt.Sprintf("reboot-drain:%d", d.Generation), Title: "magnum: the drain for a reboot still holds",
+		e.info(notify.Item{Key: fmt.Sprintf("reboot-drain:%d", d.Generation), Title: "Magnum: the drain for a reboot still holds",
 			Body: body, Line: "the drain for a reboot still holds: " + body, Kind: kindDrainHolds, Window: 24 * time.Hour})
 	}
 }

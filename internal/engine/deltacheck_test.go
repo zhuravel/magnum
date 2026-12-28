@@ -276,7 +276,7 @@ func TestKeptApprovalIsDismissedWhenTheCheckDoesNotApprove(t *testing.T) {
 			}
 			pollPR(h, 5*time.Minute, 2, "b2") // the delta check
 			reqWantRounds(t, h, 2)
-			wantCall := fmt.Sprintf("dismiss:talkable/talkable#2:%d:magnum: new commits since this approval; %s", approvalID, tc.why)
+			wantCall := fmt.Sprintf("dismiss:talkable/talkable#2:%d:Magnum: new commits since this approval; %s", approvalID, tc.why)
 			if got := dismissCalls(h); !slices.Equal(got, []string{wantCall}) {
 				t.Fatalf("dismiss calls = %q, want %q", got, wantCall)
 			}
@@ -340,7 +340,7 @@ func TestKeptApprovalIsDismissedAnHourAfterItsCheckWasDue(t *testing.T) {
 	}
 	pollPR(h, time.Second, 2, "b2")
 	why := "no check of them posted within 1h of becoming due; a re-review follows"
-	wantCall := fmt.Sprintf("dismiss:talkable/talkable#2:%d:magnum: new commits since this approval; %s", approvalID, why)
+	wantCall := fmt.Sprintf("dismiss:talkable/talkable#2:%d:Magnum: new commits since this approval; %s", approvalID, why)
 	if got := dismissCalls(h); !slices.Equal(got, []string{wantCall}) {
 		t.Fatalf("dismiss calls = %q, want %q", got, wantCall)
 	}
@@ -385,7 +385,7 @@ func TestKeptApprovalIsDismissedWhenTheDeltaGrows(t *testing.T) {
 	reqSetFiles(h, "b1...b3", codeDelta(30))
 	pollPR(h, time.Minute, 2, "b3")
 	why := "they are no longer a small delta; a re-review follows"
-	wantCall := fmt.Sprintf("dismiss:talkable/talkable#2:%d:magnum: new commits since this approval; %s", approvalID, why)
+	wantCall := fmt.Sprintf("dismiss:talkable/talkable#2:%d:Magnum: new commits since this approval; %s", approvalID, why)
 	if got := dismissCalls(h); !slices.Equal(got, []string{wantCall}) {
 		t.Fatalf("dismiss calls = %q, want %q", got, wantCall)
 	}

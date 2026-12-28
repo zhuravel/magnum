@@ -98,7 +98,7 @@ func TestAReviewRequestOnAManualRepositorySaysNoRoundStarts(t *testing.T) {
 	h.advance(time.Minute)
 	reqPoll(h, prSpec{n: 2, head: "b1", requests: []github.ReviewRequestEvent{ask}}) // the same request again
 	h.flush()
-	if got := toastsWith(h, "magnum: talkable/talkable#2: review requested by alice (manual repository)"); len(got) != 1 {
+	if got := toastsWith(h, "Magnum: talkable/talkable#2: review requested by alice (manual repository)"); len(got) != 1 {
 		t.Fatalf("toasts = %v, want one for the request", h.nh.shown())
 	}
 	h.advance(10 * time.Minute)

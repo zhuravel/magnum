@@ -84,8 +84,8 @@ func TestAPRThatNeedsTheOperatorToastsOncePerHead(t *testing.T) {
 		t.Fatalf("toasts = %q, want #2's and #3's", h.nh.shown())
 	}
 	got := strings.Join(h.nh.shown(), "\n")
-	for _, want := range []string{"magnum: talkable#2 needs your approval | https://github.com/talkable/talkable/pull/2\nmagnum approved b1;",
-		"magnum: talkable#3: lift your changes request | https://github.com/talkable/talkable/pull/3\nmagnum approved c1;"} {
+	for _, want := range []string{"Magnum: talkable#2 needs your approval | https://github.com/talkable/talkable/pull/2\nmagnum approved b1;",
+		"Magnum: talkable#3: lift your changes request | https://github.com/talkable/talkable/pull/3\nmagnum approved c1;"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("toasts lack %q: %q", want, got)
 		}

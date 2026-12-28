@@ -204,7 +204,7 @@ func (e *Engine) switchAccount(ctx context.Context, p AccountPayload, created ti
 		case !stands:
 			return e.endSwitch(ctx, c, "the pause was over first: the account is the same")
 		case !choice.Has(c.To):
-			return e.endSwitch(ctx, c, "magnum cannot tell that the other account has room now: the account is the same")
+			return e.endSwitch(ctx, c, "Magnum cannot tell that the other account has room now: the account is the same")
 		}
 		c.Began = e.now()
 		if err := e.storeSwitch(ctx, c); err != nil {
@@ -227,7 +227,7 @@ func (e *Engine) switchAccount(ctx context.Context, p AccountPayload, created ti
 func (e *Engine) claimSwitch(ctx context.Context, p AccountPayload, created time.Time) (AccountSwitch, error) {
 	unread := func(err error) (AccountSwitch, error) {
 		e.warnUnlessStopped(ctx, err, "a click for another account: nothing was done", "receipt", p.Receipt)
-		return AccountSwitch{}, errors.New("magnum could not read the accounts: its log says why")
+		return AccountSwitch{}, errors.New("Magnum could not read the accounts: its log says why")
 	}
 	refuse := func(why string) (AccountSwitch, error) { return AccountSwitch{}, errors.New(why) }
 	x, now := *p.Expect, e.now()
@@ -243,11 +243,11 @@ func (e *Engine) claimSwitch(ctx context.Context, p AccountPayload, created time
 	}
 	switch {
 	case now.Sub(created) > clickTTL:
-		return refuse("the click waited longer than " + humanDuration(clickTTL) + " for magnum")
+		return refuse("the click waited longer than " + humanDuration(clickTTL) + " for Magnum")
 	case last.Runs(now):
 		return refuse("another switch of an account is not over yet: try again later")
 	case e.d.Clauth == nil || e.d.DryRun:
-		return refuse("this magnum does not switch accounts")
+		return refuse("this Magnum does not switch accounts")
 	case ownLogin(e.cfg, x.Kind):
 		return refuse("a role of " + x.Kind + " has a login of its own, which clauth does not switch")
 	}
@@ -267,7 +267,7 @@ func (e *Engine) claimSwitch(ctx context.Context, p AccountPayload, created time
 	case choice.Active != x.From:
 		return refuse("the active account is " + clauth.Words(choice.Active) + " now")
 	case !choice.Has(x.To):
-		return refuse("magnum cannot tell that the account has room now")
+		return refuse("Magnum cannot tell that the account has room now")
 	}
 	c := AccountSwitch{AccountExpect: x, Receipt: p.Receipt, At: now}
 	if c.Login, err = e.loginNow(x.Kind); err != nil && x.Kind != agents.KindClaude { // Claude's names none after a switch
@@ -297,7 +297,7 @@ func (e *Engine) loginNow(kind string) (string, error) {
 		l, err := e.d.CodexLogin(e.cfg.Usage.CodexHome)
 		return l.Fingerprint, err
 	}
-	return "", errors.New("magnum does not read the login of " + kind)
+	return "", errors.New("Magnum does not read the login of " + kind)
 }
 
 // accountPaused reports whether the pause of x is in force.
@@ -378,7 +378,7 @@ func (e *Engine) switchUnknown(ctx context.Context, c AccountSwitch, err error) 
 		e.warnUnlessStopped(ctx, err, "whether the account was switched is not known yet", "tool", c.Kind)
 	}
 	if ctx.Err() == nil && !c.Runs(e.now()) {
-		return e.endSwitch(ctx, c, "magnum does not know whether it worked: look at `clauth status`")
+		return e.endSwitch(ctx, c, "Magnum does not know whether it worked: look at `clauth status`")
 	}
 	return "", errLookAgain
 }

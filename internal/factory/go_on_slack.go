@@ -83,7 +83,7 @@ var goOnStages = []goOnStage{
 // the go-on may put back.
 func GoOnOffer(t registry.Task, kind config.FactoryKind, spans []registry.Span, qs []registry.Question) (registry.Wait, error) {
 	none := func(why string) (registry.Wait, error) {
-		return registry.Wait{}, fmt.Errorf("%s %s: do it in magnum", TaskKey(t), why)
+		return registry.Wait{}, fmt.Errorf("%s %s: do it in Magnum", TaskKey(t), why)
 	}
 	if t.State != registry.TaskNeedsYou {
 		return registry.Wait{}, fmt.Errorf("%s is %s, not waiting on you: there is nothing to let go on", TaskKey(t), t.State)
@@ -146,7 +146,7 @@ func stopAnsweredNow(spans []registry.Span, qs []registry.Question) bool {
 // uncarriedAnswer refuses a go-on of task t, whose answer to a stop is not
 // carried out yet.
 func uncarriedAnswer(t registry.Task) error {
-	return fmt.Errorf("%s has your answer to its stop, which is not carried out yet and which a go-on could replace: look at it in magnum", TaskKey(t))
+	return fmt.Errorf("%s has your answer to its stop, which is not carried out yet and which a go-on could replace: look at it in Magnum", TaskKey(t))
 }
 
 // uncarriedStop refuses a go-on of task t, whose questions are qs, while
@@ -156,7 +156,7 @@ func (e *Engine) uncarriedStop(t registry.Task, qs []registry.Question) error {
 	rec, err := readStops(e.d.Layout.FactoryTaskDir(t.ID))
 	if err != nil {
 		e.log.Warn("read the stops of a task for a click in Slack", "task", t.ID, "err", err)
-		return fmt.Errorf("the record of %s's stops cannot be read: do it in magnum", TaskKey(t))
+		return fmt.Errorf("the record of %s's stops cannot be read: do it in Magnum", TaskKey(t))
 	}
 	if slices.ContainsFunc(rec.Asks, func(a stopAsk) bool { return a.uncarried(qs) }) {
 		return uncarriedAnswer(t)
@@ -190,7 +190,7 @@ func goOnFields(p RetryPayload) error {
 	case p.Receipt == "" || len(p.Receipt) > receiptMax || p.By == nil || x == nil || x.Span <= 0 || x.Stage == "" || x.TaskID != p.TaskID:
 		return errors.New("a go-on from Slack names its receipt, who clicked and the wait it was made for")
 	case p != RetryPayload{TaskID: p.TaskID, Surface: p.Surface, Receipt: p.Receipt, By: p.By, Expect: p.Expect}:
-		return errors.New("a go-on from Slack lets the task go on and nothing beside it: accept, skip and staging are for magnum")
+		return errors.New("a go-on from Slack lets the task go on and nothing beside it: accept, skip and staging are for Magnum")
 	}
 	return nil
 }
@@ -259,7 +259,7 @@ func (e *Engine) mayGoOn(ctx context.Context, p RetryPayload) error {
 		return err
 	}
 	if len(cycles) > 0 { // its review can be of a stage that the config gave another type since, which GoOnOffer cannot see
-		return fmt.Errorf("%s was reviewed before, so to go on may lead to its push: do it in magnum", TaskKey(t))
+		return fmt.Errorf("%s was reviewed before, so to go on may lead to its push: do it in Magnum", TaskKey(t))
 	}
 	return e.uncarriedStop(t, qs)
 }

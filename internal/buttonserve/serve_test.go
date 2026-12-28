@@ -90,9 +90,9 @@ func TestAnAnswerInMagnumWinsOverALaterClickAndEndsTheMessage(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.tick()
-	r.wants("the click", r.take(takeOf(offerOf(t, w, "Now"), "e1", "")), buttonwire.StateUsed, "Already answered in magnum", "“Never”")
+	r.wants("the click", r.take(takeOf(offerOf(t, w, "Now"), "e1", "")), buttonwire.StateUsed, "Already answered in Magnum", "“Never”")
 	l := r.until("the end", func(l buttonwire.List) bool { return len(l.Ended) == 1 })
-	if !strings.HasPrefix(l.Ended[0].Words, "Answered in magnum at ") || strings.Contains(l.Ended[0].Words, "Never") || l.Ended[0].Revision != w.Revision {
+	if !strings.HasPrefix(l.Ended[0].Words, "Answered in Magnum at ") || strings.Contains(l.Ended[0].Words, "Never") || l.Ended[0].Revision != w.Revision {
 		t.Errorf("the end is %+v", l.Ended[0])
 	}
 }
@@ -259,7 +259,7 @@ func TestANewRevisionMakesTheOldButtonStaleAndShowsTheQuestionAgain(t *testing.T
 		t.Fatal(err)
 	}
 	r.until("the void ends the wait", func(l buttonwire.List) bool {
-		return len(l.Waits) == 0 && len(l.Ended) == 1 && strings.Contains(l.Ended[0].Words, "The questions changed in magnum at ")
+		return len(l.Waits) == 0 && len(l.Ended) == 1 && strings.Contains(l.Ended[0].Words, "The questions changed in Magnum at ")
 	})
 }
 
@@ -273,7 +273,7 @@ func TestATaskThatEndsEndsItsWait(t *testing.T) {
 	}
 	r.wants("a click after the end", r.take(takeOf(offerOf(t, w, "Now"), "e1", "")), buttonwire.StateStale, "The task is stopped at ")
 	l := r.until("the end", func(l buttonwire.List) bool { return len(l.Ended) == 1 })
-	if !strings.Contains(l.Ended[0].Words, "The task is stopped in magnum at ") {
+	if !strings.Contains(l.Ended[0].Words, "The task is stopped in Magnum at ") {
 		t.Errorf("the end is %+v", l.Ended[0])
 	}
 	r.set(func() { r.ahead = 100 * 24 * time.Hour })
@@ -350,14 +350,14 @@ func TestAKindThatChangesEndsTheOffersThatWereMade(t *testing.T) {
 			}
 			r.set(func() { r.held = false })
 			r.tick()
-			r.wants("the click on its way", r.ends(sent.Receipt), buttonwire.StateRefused, "Nothing was done", "Answer in magnum")
+			r.wants("the click on its way", r.ends(sent.Receipt), buttonwire.StateRefused, "Nothing was done", "Answer in Magnum")
 			r.change(func(o *Options) { o.Timing.First = 5 * time.Second })
 			for i, label := range []string{"Now", "Answer in my words", "Remind me in 1 hour"} {
 				text := ""
 				if i == 1 {
 					text = "Later"
 				}
-				r.wants(label, r.take(takeOf(offerOf(t, old, label), "late"+strconv.Itoa(i), text)), buttonwire.StateRefused, "Nothing was done", "Answer in magnum")
+				r.wants(label, r.take(takeOf(offerOf(t, old, label), "late"+strconv.Itoa(i), text)), buttonwire.StateRefused, "Nothing was done", "Answer in Magnum")
 			}
 			if n := len(r.requests()); n != 1 {
 				t.Errorf("%d requests, want none for a click after the change", n)
@@ -366,7 +366,7 @@ func TestAKindThatChangesEndsTheOffersThatWereMade(t *testing.T) {
 				t.Errorf("the question is %s", q.State)
 			}
 			w := r.waits(id)
-			if w.Revision <= old.Revision || len(w.Offers) != 0 || !w.Options[0].OnlyInMagnum || !strings.Contains(w.Context, "in magnum") {
+			if w.Revision <= old.Revision || len(w.Offers) != 0 || !w.Options[0].OnlyInMagnum || !strings.Contains(w.Context, "in Magnum") {
 				t.Errorf("the wait is %+v, want a new revision without buttons that says where to answer", w)
 			}
 			if l := r.list(); len(l.Ended) != 0 {

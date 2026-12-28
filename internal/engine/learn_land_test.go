@@ -597,7 +597,7 @@ func TestALandedVersionAsksForAnIdleRestart(t *testing.T) {
 		if !ok || !m.Manual {
 			t.Fatalf("%s: mark = %+v, %v", c.name, m, ok)
 		}
-		if toasts := f.toasts(); !strings.Contains(toasts, fmt.Sprintf("restart magnum for skill version %d", m.Version)) {
+		if toasts := f.toasts(); !strings.Contains(toasts, fmt.Sprintf("restart Magnum for skill version %d", m.Version)) {
 			t.Fatalf("%s: toasts = %q", c.name, toasts)
 		}
 	}

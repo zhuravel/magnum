@@ -38,7 +38,7 @@ func (e *Engine) closedPinnedSlot(ctx context.Context, pr store.PR) (store.Slot,
 // tell the operator that a slot and a worktree are held for a PR that is
 // gone.
 func (e *Engine) noteClosedPinned(repo store.Repo, pr store.PR, slot store.Slot) {
-	e.urgent(fmt.Sprintf("closed-pinned:%d", pr.ID), fmt.Sprintf("magnum: %s#%d closed", repo.Name, pr.Number),
+	e.urgent(fmt.Sprintf("closed-pinned:%d", pr.ID), fmt.Sprintf("Magnum: %s#%d closed", repo.Name, pr.Number),
 		fmt.Sprintf("its slot %s stays pinned (magnum unpin)", slot.Name), pinnedClosedWindow)
 }
 

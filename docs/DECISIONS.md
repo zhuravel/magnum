@@ -51150,6 +51150,32 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Tests: internal/factory/go_on_slack_test.go, internal/factory/coding_checks_test.go, internal/factory/registry/go_on_test.go. Migration 0015 of
   the factory's registry. No new dependency.
 
+- **The first real cards in Slack: an option a block, no other repository's Jira, no marker without databases**
+  (2026-12-28).
+  - Slack ran the options of a card together as one paragraph. Each is a block of its own now, and "only in magnum" is
+    said once when it holds for all.
+  - A prompt in a repository with no tracker was offered issues of the Jira that another factory repository names. It is
+    asked nothing now. With no Jira tracker on any factory repository the question stays, as the [jira] site is then
+    the only one there is.
+  - The question recommended a released issue. A finished one (Jira's category "done", whatever the status's name) comes
+    after the open ones and is never recommended. It stays an option: work on it can go on.
+  - A copy of a repository without databases was always broken, for the slug marker was asked of every setup, and of none.
+    It names databases, so it is needed only with them; one that is there must still match. Databases without a setup are
+    a warning of `magnum config` and `magnum doctor`, not an error: a running config must keep loading.
+  Tests: internal/slackbridge/parts_test.go, internal/slots/pool_test.go, internal/config/factory_test.go,
+  internal/factory/intake_test.go, internal/factory/intake_repo_test.go. No migration. No new dependency.
+
+- **The product is Magnum in Slack, in notifications, aloud and in the docs too** (2026-12-28, the operator; extends "The
+  product is Magnum in everything it posts").
+  - The first cards in Slack said "Answer this one in magnum." Every text of the cards, the titles of the notifications,
+    the phone pushes and the spoken nudges say Magnum. So do two dismissal messages on GitHub that the first decision
+    missed. Lower case stays for commands, binaries, units and accounts, and for logs, events and the CLI's own output.
+  - A notification often shares its words with an event or a screen. `internal/notify` writes the name in capitals where
+    a sentence follows it ("magnum has", "magnum's"), so the shared words need no second copy. "magnum unpin" stays.
+  - Text that the docs already have is changed when it is touched, not in one sweep: thousands of lines name the command.
+  Tests: TestTheTextsOfSlackNameTheProductMagnum (internal/buttonserve), TestANotificationNamesTheProductMagnum
+  (internal/notify).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

@@ -88,13 +88,13 @@ func TestWhatOnlyYouCanEndIsPushedAtOnceThenOnTheRemindersSchedule(t *testing.T)
 func TestSeveralAreOnePush(t *testing.T) {
 	s, st := testSettings(t), &State{}
 	items := []needyou.Item{login("claude", base.Add(-time.Hour), base), attn(7, "failed", base.Add(-40*time.Minute))}
-	if got, want := push(s, st, Pass{Now: base, Items: items}), "magnum: 2 need you | log in to claude: its login expired at 09:00; "+
+	if got, want := push(s, st, Pass{Now: base, Items: items}), "Magnum: 2 need you | log in to claude: its login expired at 09:00; "+
 		"shop#7 needs you: its review kept failing; the oldest for 1 hour"; got != want {
 		t.Errorf("two: %q\nwant %q", got, want)
 	}
 	items = append(items, attn(8, "blocked", base), attn(9, "agent_busy", base), attn(10, "a kind of another build", base))
 	got := push(s, st, Pass{Now: base.Add(time.Minute), Items: items})
-	if want := "magnum: 4 need you | shop#8 needs you: its judge is blocked; shop#9 needs you: an agent of its last round is stuck; " +
+	if want := "Magnum: 4 need you | shop#8 needs you: its judge is blocked; shop#9 needs you: an agent of its last round is stuck; " +
 		"shop#10 needs you: its review stopped; and 1 more; the oldest for 41 minutes"; got != want {
 		t.Errorf("five: %q\nwant %q", got, want)
 	}
@@ -108,10 +108,10 @@ func TestSeveralAreOnePush(t *testing.T) {
 		t.Errorf("%d pushes in 3 hours for five items", n)
 	}
 	one := push(s, &State{}, Pass{Now: base, Items: items[1:2]})
-	if want := "magnum needs you | shop#7 needs you: its review kept failing, for 40 minutes"; one != want {
+	if want := "Magnum needs you | shop#7 needs you: its review kept failing, for 40 minutes"; one != want {
 		t.Errorf("one: %q\nwant %q", one, want)
 	}
-	if got := push(s, &State{}, Pass{Now: base, Items: items[:1]}); got != "magnum needs you | log in to claude: its login expired at 09:00" {
+	if got := push(s, &State{}, Pass{Now: base, Items: items[:1]}); got != "Magnum needs you | log in to claude: its login expired at 09:00" {
 		t.Errorf("a pause: %q", got)
 	}
 }
@@ -290,7 +290,7 @@ func TestANewItemIsAlwaysNamed(t *testing.T) {
 	push(s, st, Pass{Now: base, Items: items})
 	items = append(items, attn(4, "blocked", base))
 	got := push(s, st, Pass{Now: base.Add(time.Minute), Items: items})
-	if !strings.HasPrefix(got, "magnum: 4 need you | shop#4 needs you: its judge is blocked; ") || !strings.Contains(got, "and 1 more") {
+	if !strings.HasPrefix(got, "Magnum: 4 need you | shop#4 needs you: its judge is blocked; ") || !strings.Contains(got, "and 1 more") {
 		t.Errorf("a new one beside three: %q", got)
 	}
 	items = append(items, attn(5, "blocked", base), attn(6, "failed", base), attn(7, "agent_busy", base), attn(8, "blocked", base), attn(9, "blocked", base))
@@ -390,7 +390,7 @@ func TestStuckPRsGoTogetherAndSeldom(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(at)); !slices.Equal(got, want) {
 		t.Fatalf("pushed at %v, want %v", got, want)
 	}
-	if !strings.HasPrefix(at[40*time.Minute], "magnum: 3 need you | shop#3 needs you: an agent of its last round is stuck; shop#1 ") {
+	if !strings.HasPrefix(at[40*time.Minute], "Magnum: 3 need you | shop#3 needs you: an agent of its last round is stuck; shop#1 ") {
 		t.Errorf("the new one: %q", at[40*time.Minute])
 	}
 	for d, got := range at {
@@ -402,7 +402,7 @@ func TestStuckPRsGoTogetherAndSeldom(t *testing.T) {
 	st = &State{}
 	items := []needyou.Item{login("claude", base, base), attn(1, "failed", base)}
 	push(s, st, Pass{Now: base, Items: items})
-	if got := push(s, st, Pass{Now: base.Add(15 * time.Minute), Items: items}); !strings.HasPrefix(got, "magnum needs you | log in to claude") || strings.Contains(got, "shop#1") {
+	if got := push(s, st, Pass{Now: base.Add(15 * time.Minute), Items: items}); !strings.HasPrefix(got, "Magnum needs you | log in to claude") || strings.Contains(got, "shop#1") {
 		t.Errorf("the pause's reminder: %q", got)
 	}
 }

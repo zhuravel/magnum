@@ -19,7 +19,7 @@ import (
 // openMagnum opens magnum's registry, which it never creates and never migrates.
 func (s *Server) openMagnum(queryOnly bool) (*store.Store, error) {
 	return store.OpenWith(s.o.MagnumDB, store.Options{QueryOnly: queryOnly, MustExist: true, BeforeMigrate: func(from, to int) error {
-		return fmt.Errorf("magnum's registry is at schema %d and this build reads %d", from, to)
+		return fmt.Errorf("Magnum's registry is at schema %d and this build reads %d", from, to)
 	}})
 }
 
@@ -200,7 +200,7 @@ func (s *Server) overReview(ctx context.Context, st *store.Store, p purpose) (*c
 	case f.State == store.PRNeedsAttention:
 		return &closure{reason: "The PR was worked on and needs your attention again"}, nil
 	case pr.Forced: // `magnum review`, which writes no receipt
-		return &closure{done: "Sent for review in magnum"}, nil
+		return &closure{done: "Sent for review in Magnum"}, nil
 	}
 	return &closure{reason: "The PR does not need your attention any more"}, nil
 }
@@ -236,7 +236,7 @@ func (d reviewDesk) sent(ctx context.Context, c click) (*request, error) {
 }
 
 // wordsInLine are the words of a click that magnum took. They claim no more: the review is an ordinary one from then on.
-const wordsInLine = "magnum put the review in line."
+const wordsInLine = "Magnum put the review in line."
 
 func (d reviewDesk) unfit(ctx context.Context, o offer) (*buttonwire.Result, error) {
 	over, err := d.s.overReview(ctx, d.Store, o.purpose)
@@ -256,7 +256,7 @@ func (d reviewDesk) unfit(ctx context.Context, o offer) (*buttonwire.Result, err
 		return nil, err
 	}
 	if _, why := engine.OfferReviewAgain(f); why != "" { // muted since, say
-		r := refused("Nothing was done: " + says(why, "do it in magnum") + ".")
+		r := refused("Nothing was done: " + says(why, "do it in Magnum") + ".")
 		return &r, nil
 	}
 	return nil, nil //nolint:nilnil // nothing speaks against it

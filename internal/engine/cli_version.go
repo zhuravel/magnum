@@ -213,8 +213,8 @@ func (e *Engine) readCLIVersion(ctx context.Context, kind, cmd string, stamp cli
 	}
 	data["pin"], data["pin_source"] = pin.version, pin.source
 	e.event(ctx, "warn", "tool:"+kind, EventKindVersionChanged, fmt.Sprintf("%s; mise pins it to %s (%s)", msg, pin.version, pin.source), data)
-	e.info(notify.Item{Key: "cli-changed:" + kind + ":" + version, Title: "magnum: " + what,
-		Body: fmt.Sprintf("The %s CLI magnum's agents start changed, and mise pins it to %s. If their launches fail from now on, suspect the new version first; `magnum status` shows the versions.", kind, pin.version),
+	e.info(notify.Item{Key: "cli-changed:" + kind + ":" + version, Title: "Magnum: " + what,
+		Body: fmt.Sprintf("The %s CLI Magnum's agents start changed, and mise pins it to %s. If their launches fail from now on, suspect the new version first; `magnum status` shows the versions.", kind, pin.version),
 		Line: what, Kind: kindCLIChanged, Window: CLIChangeRecent})
 }
 

@@ -105,7 +105,7 @@ func TestInfraFailurePausesDispatchOnceAndProbesUntilRecovery(t *testing.T) {
 	if !ok || p.Reason != "SSH key refused" || !p.Until.Equal(h.clock.Now().Add(infraBackoffFirst)) {
 		t.Fatalf("infra pause = %+v %v", p, ok)
 	}
-	if got := h.nh.titles("reviews paused"); len(got) != 1 || got[0] != "magnum: reviews paused (SSH key refused)" {
+	if got := h.nh.titles("reviews paused"); len(got) != 1 || got[0] != "Magnum: reviews paused (SSH key refused)" {
 		t.Fatalf("toasts = %v", got)
 	}
 	checkouts := func() int {

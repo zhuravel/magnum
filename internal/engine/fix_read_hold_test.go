@@ -213,7 +213,7 @@ func TestALoopWhoseOthersWereNotReadSaysSoAtItsEnd(t *testing.T) {
 			t.Errorf("fix.done = %+v, %v; want %q", ev, ok, unread)
 		}
 		h.flush()
-		if got := toastsWith(h, "PR #2: clean for magnum's findings after 1 fix cycle"); len(got) != 1 || !strings.Contains(got[0], unread) {
+		if got := toastsWith(h, "PR #2: clean for Magnum's findings after 1 fix cycle"); len(got) != 1 || !strings.Contains(got[0], unread) {
 			t.Errorf("toasts = %v, want the loop's end saying the other reviewers were not read", h.nh.shown())
 		}
 		if n := len(h.fixRuns(pr.ID)); n != 1 {

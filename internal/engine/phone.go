@@ -231,7 +231,7 @@ func (e *Engine) standing(ctx context.Context) (out []standingAlert) {
 		}
 		kind, _ := e.getKV(ctx, KVPRAttention(pr.ID))
 		a := phonePR(repo.FullName(), pr, cmp.Or(kind, attention.KindNoReview))
-		a.Title = fmt.Sprintf("magnum: %s#%d needs attention", repo.Name, pr.Number)
+		a.Title = fmt.Sprintf("Magnum: %s#%d needs attention", repo.Name, pr.Number)
 		add(a, func() time.Time {
 			since, err := e.st.AttentionRaisedAt(ctx, pr.ID)
 			if err != nil {
@@ -538,7 +538,7 @@ func (e *Engine) stallOnPhone() {
 	if !e.phoneOn() {
 		return
 	}
-	const title, words = "magnum: review daemon stalled", "the review daemon runs but does no work"
+	const title, words = "Magnum: review daemon stalled", "the review daemon runs but does no work"
 	key, last := needyou.DaemonKey(needyou.DaemonReview), e.loopBeat.Ended()
 	e.toastAside("phone:"+key, title, words, func(ctx context.Context) error {
 		ctx, cancel := context.WithCancel(ctx)

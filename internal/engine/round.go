@@ -1268,7 +1268,7 @@ func (e *Engine) resetFailed(ctx context.Context, slot store.Slot, pool config.P
 		fmt.Sprintf("the schema reset failed in %s in a row (%s): %s", textx.Count(n, "round", "rounds"), pr, cause),
 		map[string]any{"rounds": n, "pr": pr})
 	if n == slots.BreakAfterResetFailures && !e.setups.holdsLine(ctx, slot, whole) { // shared_setup.go: its one alert says it
-		e.urgent("schema_reset:"+slot.Name, "magnum: schema reset failing in "+slot.Name,
+		e.urgent("schema_reset:"+slot.Name, "Magnum: schema reset failing in "+slot.Name,
 			fmt.Sprintf("slot %s: the schema reset failed in two rounds (%s); it breaks at its release, then `magnum slots repair %s`",
 				slot.Name, cause, slot.Name), attentionWindow)
 	}

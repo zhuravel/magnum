@@ -321,7 +321,7 @@ func TestAClickPassesThePauseOfACLIItsRoundDoesNotUse(t *testing.T) {
 	x := h.offered()
 	h.e.setKV(h.ctx, store.KVToolPausedUntil(config.KindClaude), store.FormatTime(h.clock.Now().Add(time.Hour)))
 	h.e.addRequested(h.ctx, h.pr(2).ID, "claude-review")
-	wantRefused(h, enqueue(h, ReqReview, clickedReview("r-1", x)), "magnum paused claude")
+	wantRefused(h, enqueue(h, ReqReview, clickedReview("r-1", x)), "Magnum paused claude")
 	h.e.delKV(h.ctx, store.KVPRRoles(h.pr(2).ID))
 	h.clicked("r-2", x)
 }
@@ -366,7 +366,7 @@ func TestARefusedClickNamesNoPath(t *testing.T) {
 		}
 	}
 	if h.pr(2).Forced {
-		t.Error("a click that magnum could not check forced a round")
+		t.Error("a click that Magnum could not check forced a round")
 	}
 }
 
@@ -395,13 +395,13 @@ func TestAClickIsRefusedWhileSomethingHoldsThePR(t *testing.T) {
 		{"your pause", func(h *harness) {
 			h.e.setKV(h.ctx, store.KVDaemonPaused, "1")
 			h.e.setKV(h.ctx, store.KVDaemonPausedReason, private)
-		}, func(h *harness) { h.e.delKV(h.ctx, store.KVDaemonPaused) }, "magnum is paused"},
+		}, func(h *harness) { h.e.delKV(h.ctx, store.KVDaemonPaused) }, "Magnum is paused"},
 		{"the watch's pause", func(h *harness) { h.e.setKV(h.ctx, store.KVWatchPaused("talkable"), private) },
 			func(h *harness) { h.e.delKV(h.ctx, store.KVWatchPaused("talkable")) }, "the PR's repository are paused"},
 		{"the pause of the judge's kind", func(h *harness) {
 			h.e.setKV(h.ctx, store.KVToolPausedUntil("codex"), in(h, time.Hour))
 			h.e.setKV(h.ctx, store.KVToolPausedReason("codex"), private)
-		}, func(h *harness) { h.e.delKV(h.ctx, store.KVToolPausedUntil("codex")) }, "magnum paused codex"},
+		}, func(h *harness) { h.e.delKV(h.ctx, store.KVToolPausedUntil("codex")) }, "Magnum paused codex"},
 		{"a snooze", func(h *harness) {
 			h.enqueue(ReqSnooze, SnoozePayload{PRTarget: PRTarget{Ref: "2"}, Until: h.clock.Now().Add(time.Hour)})
 			h.e.handleRequests(h.ctx)
@@ -410,13 +410,13 @@ func TestAClickIsRefusedWhileSomethingHoldsThePR(t *testing.T) {
 		{"a pin of the PR", func(h *harness) { h.setPR("pinned", true) }, func(h *harness) { h.setPR("pinned", false) }, "the PR is pinned"},
 		{"a pin of its slot", func(h *harness) { h.exec("UPDATE slots SET pinned = 1 WHERE pr_id = ?", h.pr(2).ID) },
 			func(h *harness) { h.exec("UPDATE slots SET pinned = 0") }, "the PR is pinned"},
-		{"a whiteboard", func(h *harness) { reserve(h, &roundHandle{whiteboard: true}) }, free, "magnum writes a whiteboard"},
-		{"other work", func(h *harness) { reserve(h, &roundHandle{}) }, free, "magnum works on the PR already"},
+		{"a whiteboard", func(h *harness) { reserve(h, &roundHandle{whiteboard: true}) }, free, "Magnum writes a whiteboard"},
+		{"other work", func(h *harness) { reserve(h, &roundHandle{}) }, free, "Magnum works on the PR already"},
 		{"the staging resolver", func(h *harness) {
 			if !h.e.reserveSlotWork(h.pr(2).ID, resolveHeld) {
 				h.t.Fatal("the PR's slot could not be reserved")
 			}
-		}, func(h *harness) { h.e.endEviction(h.pr(2).ID) }, "magnum works on the PR already"},
+		}, func(h *harness) { h.e.endEviction(h.pr(2).ID) }, "Magnum works on the PR already"},
 		{"a memory hold that lets a round start", func(h *harness) {
 			h.e.mem.level = MemoryWarn
 			h.e.mem.hold.on.Store(&MemoryHold{HighSince: h.clock.Now(), Rounds: 1})

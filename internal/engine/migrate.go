@@ -37,7 +37,7 @@ func KVPRIdentityPinned(prID int64) string { return fmt.Sprintf("pr.%d.identity_
 // FormerDismissMessage is the reason a dismissed review of a former
 // identity shows on GitHub; the arguments are the new review's commit
 // (short) and the login it was posted as.
-const FormerDismissMessage = "magnum: superseded by the review of %s posted as %s (this PR's reviewer changed)"
+const FormerDismissMessage = "Magnum: superseded by the review of %s posted as %s (this PR's reviewer changed)"
 
 // formerIdentities reads KVPRFormerIdentities (nil when absent or
 // unreadable).

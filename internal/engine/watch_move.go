@@ -674,7 +674,7 @@ func (e *Engine) watchMoveWaits(ctx context.Context, name string, to terminal.En
 		e.setKV(ctx, KVWatchPanesMove(name), string(raw))
 	}
 	if needs := e.routes.needsSince(name, actionable, now); actionable && now.Sub(needs) >= panesMoveToastAfter {
-		e.urgent("watch-panes-move-waits:"+name, "magnum: watch "+name+"'s panes wait to move to "+to.Where(),
+		e.urgent("watch-panes-move-waits:"+name, "Magnum: watch "+name+"'s panes wait to move to "+to.Where(),
 			fmt.Sprintf("Since %s: %s. Its PRs' rounds wait until they move.", mv.Since.Local().Format("15:04"), reason), panesMoveToastSpan)
 	}
 }

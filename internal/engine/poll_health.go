@@ -193,7 +193,7 @@ func (e *Engine) toastPollFailing(owner string, p WatchPoll, d time.Duration) {
 	if !p.LastOK.IsZero() {
 		last = " (last good poll " + p.LastOK.Local().Format("15:04") + ")"
 	}
-	body := fmt.Sprintf("The radar calls of watch %s have failed since %s%s: magnum sees no new PRs or pushes of it until GitHub answers.",
+	body := fmt.Sprintf("The radar calls of watch %s have failed since %s%s: Magnum sees no new PRs or pushes of it until GitHub answers.",
 		owner, p.FailingSince.Local().Format("15:04"), last)
-	e.info(notify.Item{Key: key, Title: "magnum: " + what, Body: body, Line: what, Kind: kindPollFailing, Window: pollFailingWindow})
+	e.info(notify.Item{Key: key, Title: "Magnum: " + what, Body: body, Line: what, Kind: kindPollFailing, Window: pollFailingWindow})
 }

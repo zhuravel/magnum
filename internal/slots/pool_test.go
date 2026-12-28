@@ -329,6 +329,31 @@ func TestProvisionPoolSanitizesADashedSlotNamesDBSlug(t *testing.T) {
 	}
 }
 
+// The marker names a slot's databases: a pool without databases needs none, whether it has a setup or not, but one
+// that is there must still name the slot.
+func TestAPoolWithoutDatabasesNeedsNoMarker(t *testing.T) {
+	for name, setup := range map[string][]string{"no setup": nil, "a setup that writes none": {"touch made"}} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			h.pool.Databases, h.pool.Setup = nil, setup
+			if err := h.m.ProvisionPool(h.ctx, h.pool, 1); err != nil {
+				t.Fatalf("ProvisionPool: %v", err)
+			}
+			if got := h.slot("review1"); got.State != store.SlotFree {
+				t.Fatalf("state = %s", got.State)
+			}
+		})
+	}
+	t.Run("another slot's marker", func(t *testing.T) {
+		h := newHarness(t)
+		h.pool.Databases = nil
+		h.setupSlug = func(string) string { return "repo1" }
+		if err := h.m.ProvisionPool(h.ctx, h.pool, 1); !errors.Is(err, ErrVerify) {
+			t.Fatalf("err = %v, want ErrVerify", err)
+		}
+	})
+}
+
 func TestProvisionPoolVerifyFailuresBreakSlot(t *testing.T) {
 	t.Run("marker", func(t *testing.T) {
 		h := newHarness(t)

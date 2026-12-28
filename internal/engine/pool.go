@@ -314,8 +314,8 @@ func (e *Engine) noteResumedRelease(ctx context.Context, id int64, err error) {
 		fmt.Sprintf("the release of %s (%s) failed in %d resumptions in a row: %v; magnum stops resuming it until the slot changes",
 			sl.Name, sl.State, rec.Failed, err),
 		map[string]any{"slot": sl.Name, "state": sl.State, "failed": rec.Failed})
-	e.urgent(fmt.Sprintf("release_given_up:%s:%d", sl.Name, sl.UpdatedAt.Unix()), "magnum: slot "+sl.Name+" will not release",
-		fmt.Sprintf("slot %s (%s): its release failed %d times in a row, so magnum stops resuming it. Fix the cause, then `magnum release %s` "+
+	e.urgent(fmt.Sprintf("release_given_up:%s:%d", sl.Name, sl.UpdatedAt.Unix()), "Magnum: slot "+sl.Name+" will not release",
+		fmt.Sprintf("slot %s (%s): its release failed %d times in a row, so Magnum stops resuming it. Fix the cause, then `magnum release %s` "+
 			"(`magnum slots repair %s` once it is broken).", sl.Name, sl.State, rec.Failed, sl.Name, sl.Name), releaseGiveUpToastWindow)
 }
 
@@ -453,7 +453,7 @@ func (e *Engine) provisionJob(pool config.Pool) func(ctx context.Context) error 
 		switch {
 		case errors.Is(err, slots.ErrLowDisk):
 			e.event(ctx, "warn", subject, "pool.low_disk", err.Error(), nil)
-			e.urgent("lowdisk:"+pool.Repo, "magnum: low disk", "Cannot provision "+pool.Slot(n)+": "+err.Error(), identityToastSpan)
+			e.urgent("lowdisk:"+pool.Repo, "Magnum: low disk", "Cannot provision "+pool.Slot(n)+": "+err.Error(), identityToastSpan)
 			e.spoolLowDisk(pool.Repo, true) // alerts.go
 		case err != nil:
 			e.event(ctx, "warn", subject, "pool.provision_failed", err.Error(), nil)

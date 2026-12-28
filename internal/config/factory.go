@@ -2621,6 +2621,25 @@ func (c *Config) refusedFilesStay() []string {
 	return out
 }
 
+// databasesWithoutSetup warns of each [[pool]] and [[factory.repo]] with databases and no setup: nothing makes them for a
+// new slot or copy, which then fails its checks and stays broken.
+func (c *Config) databasesWithoutSetup() []string {
+	var out []string
+	warn := func(block, repo string, databases, setup []string) {
+		if len(databases) > 0 && len(setup) == 0 {
+			out = append(out, fmt.Sprintf("%s %s: it has databases and no setup, so nothing makes them and each new checkout stays broken: "+
+				"set setup to the command that makes them, or remove databases", block, repo))
+		}
+	}
+	for _, p := range c.Pools {
+		warn("[[pool]]", p.Repo, p.Databases, p.Setup)
+	}
+	for _, r := range c.Factory.Repos {
+		warn("[[factory.repo]]", r.Repo, r.Databases, r.Setup)
+	}
+	return out
+}
+
 // factoryWarnings lists what is valid but probably not what you meant: a
 // Codex factory role with no fallback (after a Codex refusal its task waits
 // for you), one whose fallback runs after a refusal on files the factory

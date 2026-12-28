@@ -622,14 +622,14 @@ func (o *operatorLook) end(ctx context.Context, outcome string) {
 		return
 	}
 	note := OperatorNote{Cause: run.Cause, Proposal: run.Proposal, At: run.Ended}
-	title := "magnum: the operator agent found a cause in " + repoShort(run.Pool)
+	title := "Magnum: the operator agent found a cause in " + repoShort(run.Pool)
 	body := "Cause: " + run.Cause
 	if run.Proposal != "" {
 		body += "\nIt proposes: " + run.Proposal
 	}
 	switch err := e.setups.note(ctx, run.Pool, o.since, note); {
 	case errors.Is(err, errOperatorOver):
-		title = "magnum: the setup failure of " + repoShort(run.Pool) + " is over"
+		title = "Magnum: the setup failure of " + repoShort(run.Pool) + " is over"
 	case err != nil:
 		body += "\nIt could not be saved with the failure: `magnum operator` shows it."
 	}

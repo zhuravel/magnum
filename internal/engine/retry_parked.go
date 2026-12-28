@@ -194,12 +194,12 @@ func (e *Engine) retryParked(ctx context.Context) {
 	if len(lines) == 0 {
 		return
 	}
-	title := fmt.Sprintf("magnum: retrying %d PRs parked by failed rounds before this build", len(lines))
+	title := fmt.Sprintf("Magnum: retrying %d PRs parked by failed rounds before this build", len(lines))
 	if len(lines) == 1 {
-		title = "magnum: retrying 1 PR parked by a failed round before this build"
+		title = "Magnum: retrying 1 PR parked by a failed round before this build"
 	}
 	e.info(notify.Item{Key: "retried-after-restart:" + store.FormatTime(now), Title: title,
-		Body: strings.Join(lines, "\n"), Line: strings.TrimPrefix(title, "magnum: "), Kind: kindRetriedAfterRestart})
+		Body: strings.Join(lines, "\n"), Line: strings.TrimPrefix(title, "Magnum: "), Kind: kindRetriedAfterRestart})
 }
 
 // requeueParked moves pr from needs_attention back where it waits for a
