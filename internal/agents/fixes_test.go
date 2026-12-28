@@ -15,6 +15,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // Park closes the workspace of lost sessions too, so their surviving panes
@@ -204,6 +205,65 @@ func TestSubmitRecordsAPromptCutByCancellation(t *testing.T) {
 	}
 	if r := e.run1(run2.ID); r.State != store.RunPending || len(e.h.prompts) != n {
 		t.Fatalf("run = %+v, prompts %d -> %d", r, n, len(e.h.prompts))
+	}
+}
+
+// stillStarting is a refusal of a prompt by a terminal that is still
+// starting, as the bridge gives it.
+func stillStarting() error {
+	return &herdr.Error{Method: "agent.prompt", Code: herdr.CodeAgentNotReady, Message: "agent a in pane t6 took no text: hc terminal.send: t6 " +
+		terminal.StillStarting + "; nothing was typed"}
+}
+
+// Live case: herdr-core refused a fixer's prompt while Claude Code's start
+// screen moved, twice in one evening, and nothing was typed. The prompt is
+// made again until the terminal takes it, each refusal's delivery record
+// settled no; a terminal that never settles fails the run.
+func TestAPromptToATerminalStillStartingIsMadeAgain(t *testing.T) {
+	for _, c := range []struct {
+		refusals, prompts int
+		state             string
+	}{{2, 3, store.RunWorking}, {99, 4, store.RunFailed}} {
+		e := newEnv(t)
+		e.started()
+		asked := 0
+		e.h.onPrompt = func() {
+			if asked++; asked <= c.refusals {
+				e.h.errs["AgentPrompt"] = stillStarting()
+				return
+			}
+			delete(e.h.errs, "AgentPrompt")
+		}
+		run, err := e.m.NewRun(e.ctx, e.pr, RoleJudge, store.RunInitial, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = e.m.Submit(e.ctx, run, "go")
+		if r := e.run1(run.ID); r.State != c.state || (err == nil) != (c.state == store.RunWorking) || asked != c.prompts {
+			t.Errorf("%d refusals: %d prompts, run %s (%v); want %d and %s", c.refusals, asked, r.State, err, c.prompts, c.state)
+		}
+	}
+}
+
+// A daemon that stops while a prompt waits for a terminal that still starts
+// typed nothing (agent_not_ready proves it): the run has failed, unsent, and
+// is not taken as submitted. Mutant: the cut alone decides, and a liaison's
+// first prompt is never sent after the restart.
+func TestAPromptCutBeforeAnythingWasTypedIsNotSubmitted(t *testing.T) {
+	e := newEnv(t)
+	e.started()
+	ctx, cancel := context.WithCancel(e.ctx)
+	e.h.onPrompt = func() { cancel() }
+	e.h.errs["AgentPrompt"] = stillStarting()
+	run, err := e.m.NewRun(e.ctx, e.pr, RoleJudge, store.RunInitial, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.m.Submit(ctx, run, "go"); err == nil {
+		t.Fatal("Submit says the prompt went out")
+	}
+	if r := e.run1(run.ID); r.State != store.RunFailed || r.SubmittedAt != nil {
+		t.Fatalf("run = %+v, want it failed and never submitted", r)
 	}
 }
 

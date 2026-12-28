@@ -54282,6 +54282,11 @@ const (
     and factory: herdr by default, Rex (rexterm) and herdr-core (hcterm) when
     [panes] selects them; app.OpenPanes opens a daemon's panes on any.
 
+const StillStarting = "is still starting: its output has not settled"
+    StillStarting is what an ErrNotReady of Send says of a terminal whose output
+    has not settled since its start (herdr-core's refusal): the same text may go
+    some seconds later. agents reads it back from herdr's shape.
+
 
 VARIABLES
 

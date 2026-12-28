@@ -229,6 +229,7 @@ func TestLiveHerdrCore(t *testing.T) {
 	}
 
 	sendWhole(t, c, reviews, root.ID)
+	sendWhileMoving(t, c, reviews)
 	sendToAnAgent(t, c, reviews, root.ID)
 	statusTimes(t, c, reviews, root.ID)
 	clearedRead(t, c, reviews, root.ID, mark)
@@ -371,6 +372,54 @@ func sendWhole(t *testing.T, c *liveCore, b *hcterm.Backend, anchor string) {
 	// back in the foreground, the status is cleared, and a Send is refused.
 	waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == "" })
 	sendToShell(t, b, p.ID)
+	if err := b.ClosePane(ctx, p.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sendWhileMoving holds Send to a new terminal whose program draws all the
+// time, as Claude Code's start screen does: hc refuses the first sends
+// ("still starting: its output has not settled") and takes one once the
+// terminal is some seconds old, and the text arrives once. The program
+// writes what it reads to a file, so what a refused send typed would show.
+func sendWhileMoving(t *testing.T, c *liveCore, b *hcterm.Backend) {
+	t.Helper()
+	ctx := t.Context()
+	_, p, err := b.Open(ctx, terminal.GroupSpec{Cwd: c.dir(), Env: c.shellEnv(nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitPrompt(t, b, p.ID)
+	typed := filepath.Join(c.dir(), "typed")
+	if err := b.Run(ctx, p.ID, `sh -c 'printf "\033]7501;state=idle:app=fake\033\\\\"; stty -echo; (while :; do date +%s%N; sleep 0.1; done) & exec cat > `+typed+`'`); err != nil {
+		t.Fatal(err)
+	}
+	waitBusy(t, b, p.ID, "cat")
+	waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusIdle })
+	start, refused := time.Now(), 0
+	for {
+		err := b.Send(ctx, p.ID, "hello from alice")
+		if err == nil {
+			break
+		}
+		refused++
+		if !errors.Is(err, terminal.ErrNotReady) || !strings.Contains(err.Error(), terminal.StillStarting) || refused > 5 {
+			t.Fatalf("Send %d to a new terminal that draws all the time = %v, want hc's refusal, then the text taken", refused, err)
+		}
+		if got, err := os.ReadFile(typed); err != nil || len(got) > 0 {
+			t.Fatalf("a refused Send typed %q, %v", got, err)
+		}
+	}
+	if refused == 0 {
+		t.Fatal("no Send was refused: the terminal was past its start")
+	}
+	took := time.Since(start)
+	time.Sleep(time.Second)
+	got, err := os.ReadFile(typed)
+	if err != nil || string(got) != "hello from alice\n" {
+		t.Fatalf("a program that draws all the time read %q, %v; want the text once", got, err)
+	}
+	t.Logf("a new terminal that draws all the time took the text after %d refusals and %s", refused, took.Round(time.Millisecond))
 	if err := b.ClosePane(ctx, p.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -250,7 +250,7 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 		// makes the one re-send safe.
 		info, perr = m.agentPrompt(ctx, sess, run.ID, deliverWhat(run), text, wait)
 	}
-	if perr != nil && ctx.Err() == nil && herdr.IsCode(perr, codeAgentNotReady) && m.waitRegistered(ctx, sess) {
+	if perr != nil && ctx.Err() == nil && herdr.IsCode(perr, codeAgentNotReady) && !terminalStarting(perr) && m.waitRegistered(ctx, sess) {
 		// Rejected before sending: herdr had not registered the agent yet (a
 		// resumed Claude Code takes a moment to show up as a named agent).
 		info, perr = m.agentPrompt(ctx, sess, run.ID, deliverWhat(run), text, wait)
@@ -273,7 +273,7 @@ func (m *Manager) Submit(ctx context.Context, run store.Run, text string) error 
 	if perr != nil {
 		mapped := m.loginBlocked(bctx, sess, mapHerdr(perr))
 		state := store.RunFailed
-		if errors.Is(mapped, ErrStalled) || errors.Is(mapped, ErrTimeout) || cut {
+		if errors.Is(mapped, ErrStalled) || errors.Is(mapped, ErrTimeout) || cut && !typedNothing(perr) {
 			state = store.RunSubmitted // the text may be in the agent: observe it, never re-send
 		}
 		if err := m.d.Store.TransitionRun(bctx, run.ID, []string{store.RunPending}, state, func(u *store.RunUpdate) {

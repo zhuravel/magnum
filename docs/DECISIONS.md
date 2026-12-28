@@ -9895,6 +9895,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
     dropped: nothing proves which process that is, nor that it rests).
   - Tests: `silent_test.go` (agents and herdrshim).
 
+- **A prompt for a terminal that is still starting is sent again** (2026-12-28). A fix failed twice in one evening
+  with "the prompt never reached the agent". Claude Code draws a moving picture on its start screen, and herdr-core
+  refuses a send while the output of a new terminal still moves ("is still starting: its output has not settled").
+  Its kind, `unavailable`, is one that may have typed, so Magnum watched a turn that never began for two minutes.
+  - hc types nothing with this refusal, and takes the next send once the terminal is some seconds old
+    ([spikes.md](spikes.md), 2026-12-28; the live test holds both).
+  - `hcterm` gives this refusal of a `Send` as `ErrNotReady`: nothing typed. The Manager then makes the prompt again
+    (`agentPrompt`), up to four tries a second apart, some 20 s in all. The core took the text at some 10 s of the
+    terminal's age.
+  - Each try is a prompt of its own: its delivery record, the session's agent as it is now, its status and its turn.
+  - One still refused then fails its run at once with that reason, and no turn is watched. So does a daemon's stop
+    between two tries: the run is not taken as sent.
+  - Rejected (built first): the repeat inside `hcterm`, below the checks of who runs in the pane. A line for a shell
+    could reach an editor opened meanwhile, and a prompt another agent.
+  - The refusal is known by its words, since other failures share its kind. An hc that words it otherwise leaves the
+    send uncertain, as before: a text is never typed twice on a guess.
+  - Accepted: the first send to a new terminal can hold its caller some seconds longer.
+  - Rejected: a Claude setting that stops the picture. It would cover one program and one version of it.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

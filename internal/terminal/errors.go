@@ -2,6 +2,11 @@ package terminal
 
 import "errors"
 
+// StillStarting is what an ErrNotReady of Send says of a terminal whose
+// output has not settled since its start (herdr-core's refusal): the same
+// text may go some seconds later. agents reads it back from herdr's shape.
+const StillStarting = "is still starting: its output has not settled"
+
 // The error classes of the contract. An adapter adds the class to its
 // backend's error chain and keeps the backend's message as it is: the
 // backend's own error stays in the chain for its callers, a caller asks

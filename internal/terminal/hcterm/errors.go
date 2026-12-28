@@ -3,6 +3,7 @@ package hcterm
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/zhuravel/magnum/internal/terminal"
 )
@@ -51,6 +52,21 @@ func kindClasses(kind string, input bool) []error {
 		cls = append(cls, terminal.ErrUncertain)
 	}
 	return cls
+}
+
+// startingWords are hc 0.1.23's words of a send it refuses because a new
+// terminal's output still moves ("t6 is still starting: its output has not
+// settled"). Its kind is unavailable, which other failures share, so the
+// words alone tell it apart: an hc that words it otherwise leaves the send
+// uncertain, as before.
+const startingWords = " " + terminal.StillStarting
+
+// stillStarting reports whether err is hc's refusal of a send to a terminal
+// that is still starting. hc types nothing then (probed on hc 0.1.23, and
+// held by the live test: docs/spikes.md, 2026-12-28).
+func stillStarting(err error) bool {
+	he, ok := errors.AsType[*hcError](err)
+	return ok && he.Kind == "unavailable" && strings.HasSuffix(he.Message, startingWords)
 }
 
 // gone is the adapter's own ErrGone, for an id that names no live terminal

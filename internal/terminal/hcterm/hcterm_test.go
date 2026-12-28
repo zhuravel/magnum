@@ -1488,6 +1488,37 @@ func TestSendToABlockedProgramTypesNothing(t *testing.T) {
 	}
 }
 
+// stillStarting is hc 0.1.23's refusal of a send to a new terminal whose
+// output still moves, word for word.
+const stillStarting = `{"error":{"code":-32000,"data":{"kind":"unavailable"},"message":"t1 is still starting: its output has not settled"},"id":1,"jsonrpc":"2.0"}`
+
+// hc types nothing with this refusal, so a Send it answers so is ErrNotReady
+// alone, in words agents reads back (terminal.StillStarting): the same text
+// may go again. A Run's stays uncertain, and so does a Send's failure of the
+// same kind in other words, which may have typed.
+func TestASendToATerminalStillStartingTookNothing(t *testing.T) {
+	f := newFakeCore(t)
+	b := f.backend("reviews")
+	_, root, err := b.Open(t.Context(), terminal.GroupSpec{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setForeground(root.ID, agentProc)
+	f.setStatus(root.ID, map[string]any{"app": "claude", "state": "idle"})
+	f.fail("terminal.send", fakeAnswer{line: stillStarting})
+	err = b.Send(t.Context(), root.ID, "Fix PR #12.")
+	if got := classesOf(err); !slices.Equal(got, []string{"ErrNotReady"}) || !strings.Contains(err.Error(), terminal.StillStarting+"; nothing was typed") {
+		t.Errorf("Send to a terminal still starting = %v in %v, want ErrNotReady alone", err, got)
+	}
+	if got := classesOf(b.Run(t.Context(), root.ID, "echo hello")); !slices.Contains(got, "ErrUncertain") {
+		t.Errorf("Run to a terminal still starting is in %v, want ErrUncertain among them", got)
+	}
+	f.fail("terminal.send", fakeAnswer{line: strings.Replace(stillStarting, "t1 is still starting: its output has not settled", "the core is stopping", 1)})
+	if got := classesOf(b.Send(t.Context(), root.ID, "Fix PR #12.")); !slices.Contains(got, "ErrUncertain") {
+		t.Errorf("Send to a core that stops is in %v, want ErrUncertain among them", got)
+	}
+}
+
 // Send asks hc to type only while the program's status is still the one at
 // rest that the terminal's read showed: idle, which hc checks in the same
 // step as the paste. hc takes no if of done (invalid_params, probed on hc

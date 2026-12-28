@@ -187,3 +187,16 @@ factory's to retake")?
 So the retake takes the two-edit path: upload with `--attach <png>#<token>`, read the description back for each
 token's URL, then one edit that swaps only the stale `src` values and drops the appended lines (with the line ends
 gh trimmed put back).
+
+## 2026-12-28 — hc 0.1.23's send to a new terminal that draws all the time (a scratch core session, shell programs only)
+
+A program reported idle, wrote a line every 100 ms and kept what it read in a file. `terminal.send` to its terminal:
+
+1. **Refused while the terminal is young.** After about 5 s the call answers kind `unavailable`, "t1 is still
+   starting: its output has not settled".
+2. **Nothing is typed then.** The file stayed empty.
+3. **The next send goes through.** Made when the terminal was some 8 s old, it was taken a few seconds later, with
+   the output still moving, and the program read the text once.
+
+Claude Code's animated start screen is such a program: hc answers a prompt so by chance, more often in a wide
+terminal. Magnum makes the prompt again (`agentPrompt`), as hc does with the first message of an agent it starts.

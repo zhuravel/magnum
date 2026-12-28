@@ -426,7 +426,8 @@ func (b *Backend) Send(ctx context.Context, id, text string) error {
 // hc is asked to type at (restIf). An answer of a kind hc gives before it
 // types (blocked, status_mismatch, finished, not_found, invalid_params)
 // proves nothing was typed; any other failure after the request went out is
-// ErrUncertain (call, kindClasses).
+// ErrUncertain (call, kindClasses), but for hc's refusal of a Send to a
+// terminal that is still starting (stillStarting): ErrNotReady, nothing typed.
 func (b *Backend) send(ctx context.Context, id, text string, atRest bool) error {
 	r, err := b.live(ctx, id)
 	if err != nil {
@@ -445,7 +446,11 @@ func (b *Backend) send(ctx context.Context, id, text string, atRest bool) error 
 			params["if"] = word
 		}
 	}
-	return b.call(ctx, "terminal.send", params, nil)
+	err = b.call(ctx, "terminal.send", params, nil)
+	if atRest && stillStarting(err) {
+		return notReady("terminal.send", r.Address, terminal.StillStarting)
+	}
+	return err
 }
 
 // restIf is the status Send asks hc to type at, for r, the terminal as read

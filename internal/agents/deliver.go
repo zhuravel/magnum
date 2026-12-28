@@ -29,6 +29,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 )
 
@@ -192,10 +193,42 @@ func (m *Manager) typeCommand(ctx context.Context, s store.Session, pane, cmd st
 	})
 }
 
-// agentPrompt is Herdr.AgentPrompt of text to session s's agent, as what
+// A prompt the backend refuses because the pane's terminal is still
+// starting (terminal.StillStarting) is asked again up to startingTries times
+// in all, startingEvery apart: herdr-core's refusal takes some 5 s by itself,
+// and it took a prompt at some 10 s of the terminal's age.
+const (
+	startingTries = 4
+	startingEvery = time.Second
+)
+
+// agentPrompt is promptOnce, made again while the backend refuses the text
+// because the terminal of the agent, just launched, is still starting:
+// Claude Code's animated start screen never lets it settle. Nothing was
+// typed then, and each try is a prompt of its own: its delivery record, the
+// agent of the session as it is now, its status and its turn.
+func (m *Manager) agentPrompt(ctx context.Context, s store.Session, runID, what, text string, wait *herdr.PromptWait) (herdr.AgentInfo, error) {
+	for try := 1; ; try++ {
+		info, err := m.promptOnce(ctx, s, runID, what, text, wait)
+		if !terminalStarting(err) || try >= startingTries {
+			return info, err
+		}
+		if m.sleep(ctx, startingEvery) != nil {
+			return info, err
+		}
+	}
+}
+
+// terminalStarting reports whether err is a prompt's refusal by a terminal
+// that is still starting: nothing was typed (agentPrompt asks again).
+func terminalStarting(err error) bool {
+	return herdr.IsCode(err, codeAgentNotReady) && strings.Contains(err.Error(), terminal.StillStarting)
+}
+
+// promptOnce is Herdr.AgentPrompt of text to session s's agent, as what
 // within run runID, under a delivery record (typeText); through the
 // phased prompt where the Herdr has one.
-func (m *Manager) agentPrompt(ctx context.Context, s store.Session, runID, what, text string, wait *herdr.PromptWait) (herdr.AgentInfo, error) {
+func (m *Manager) promptOnce(ctx context.Context, s store.Session, runID, what, text string, wait *herdr.PromptWait) (herdr.AgentInfo, error) {
 	var info herdr.AgentInfo
 	err := m.typeText(ctx, s, runID, what, text, func(sent func()) error {
 		var err error
