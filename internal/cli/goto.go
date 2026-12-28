@@ -583,7 +583,7 @@ func showScreenPane(ctx context.Context, d *actDeps, p screens.Pane) (app.Shown,
 	switch p.Backend {
 	case screens.BackendHerdrCore:
 		win := hcterm.App{Bin: hcterm.FindApp(home), Home: gotoWindowHome(d.Cfg, p.Socket)}
-		if win.Home == "" {
+		if win.Home == "" && execx.OnMac() { // elsewhere your machine knows its window
 			return app.Shown{}, fmt.Errorf("no Herdr window of core session %q is known", app.CoreSession(p.Socket))
 		}
 		space, err := hcterm.SpaceOf(ctx, p.Socket, p.ID)

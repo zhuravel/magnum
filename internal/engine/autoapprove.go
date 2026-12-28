@@ -762,7 +762,7 @@ func approvedWhy(head, ci string, ignored bool) string {
 // registry missed: no gate read anything for it now, and a person may have
 // asked for it (magnum approve --as).
 func foundWhy(head string) string {
-	return "Magnum's approval of " + textx.ShortSHA(head) + " was already on GitHub: Magnum had stopped before it could record it."
+	return "Magnum's approval of " + textx.ShortSHA(head) + " was found on GitHub: the answer to its post was lost."
 }
 
 // adoptAutoApproval records r, an approval of the head GitHub has with
@@ -796,7 +796,7 @@ func (e *Engine) adoptAutoApproval(ctx context.Context, repo store.Repo, pr stor
 	if lost {
 		how, data["answer_lost"] = lostAnswer, true
 	}
-	e.autoPosted(ctx, repo, pr, a, r.DatabaseID, r.URL, at, data, how, "", foundWhy(a.HeadSHA))
+	e.autoPosted(ctx, repo, pr, a, r.DatabaseID, r.URL, at, data, how, "", foundWhy(pr.HeadSHA))
 }
 
 // stopAutoApproval stops auto-approval of pr for good (until `magnum

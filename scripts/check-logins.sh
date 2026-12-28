@@ -25,9 +25,10 @@ sql="
   UNION SELECT value FROM prs, json_each(prs.requested_reviewers_json) WHERE value NOT LIKE 'team:%'"
 # A registry no daemon has open (its daemons run on another machine) has no
 # WAL files, and a read-only open cannot make them: it is read as a file that
-# does not change. One that neither reads fails the check, never passes it.
+# does not change, but only with no WAL left over, whose rows that would miss.
+# One that neither reads fails the check, never passes it.
 if ! sqlite3 -readonly "$db" "$sql" > "$list.raw" 2>/dev/null &&
-  ! sqlite3 "file:$db?immutable=1" "$sql" > "$list.raw"; then
+  { [ -s "$db-wal" ] || ! sqlite3 "file:$db?immutable=1" "$sql" > "$list.raw"; }; then
   echo "check-logins: cannot read the registry at $db"
   exit 1
 fi
