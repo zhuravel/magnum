@@ -704,6 +704,8 @@ type Panes struct {
 	// else the core and the home to open one on (herdrWindowNote); "" for
 	// none (herdr, Rex, no app_home).
 	Window string
+	// yours says that your own machine shows the panes (OnYourMachine).
+	yours bool
 }
 
 // Backends opens the terminal of a binding off herdr (OpenPanesWith).

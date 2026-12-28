@@ -13,7 +13,9 @@ import (
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/opener"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/terminal"
 	"github.com/zhuravel/magnum/internal/terminal/hcterm"
 	"github.com/zhuravel/magnum/internal/terminal/rexterm"
@@ -190,6 +192,45 @@ func TestOffMacOSAShowRaisesNoAppAndSaysWhatToDoOnTheMac(t *testing.T) {
 	}
 	if len(run.Calls) != 0 {
 		t.Fatalf("ran %v off macOS", run.Calls)
+	}
+}
+
+// A pane you ask for off macOS is shown by your own machine when it is
+// connected, which raises its window itself: nothing runs here. On macOS and
+// off herdr-core the panes stay as they are.
+func TestOffMacOSYourMachineShowsThePane(t *testing.T) {
+	hc := terminal.Endpoint{Backend: terminal.BackendHerdrCore, Name: "reviews", Socket: "/run/user/1001/herdr-core/magnum.sock"}
+	open := func() Panes {
+		b, err := hcterm.New(hc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Panes{Terminal: b.WithApp(hcterm.App{Home: "/home/magnum/app"}), Binding: hc, Window: "how"}
+	}
+	restore := execx.SetHostOS("darwin")
+	if p := open().OnYourMachine("/nowhere/opener.sock"); p.yours || p.Window != "how" {
+		t.Errorf("on macOS the panes changed: %+v", p)
+	}
+	restore()
+	t.Cleanup(execx.SetHostOS("linux"))
+	p := open().OnYourMachine("/nowhere/opener.sock")
+	b, _ := p.Terminal.(*hcterm.Backend)
+	if !p.yours || p.Window != "" || b.App().Show == nil {
+		t.Fatalf("off macOS: %+v", p)
+	}
+	if err := b.App().Show(t.Context(), "reviews", "mg-abc", "t5y"); !errors.Is(err, opener.ErrNobody) || strings.Contains(err.Error(), "/nowhere") {
+		t.Errorf("no machine is connected: %v", err)
+	}
+	f, pane, _, _ := showFixture(t, hc)
+	fake := Panes{Terminal: f, Binding: hc}
+	if got := fake.OnYourMachine("/nowhere/opener.sock"); got.yours {
+		t.Error("a terminal that is not herdr-core's is shown by your machine")
+	}
+	fake.yours = true
+	run := &execx.Fake{}
+	got, err := fake.Show(t.Context(), run, pane.ID, true)
+	if err != nil || !got.Focused || got.Raised != reveal.AppHerdr || got.Note != "" || len(run.Calls) != 0 {
+		t.Errorf("shown %+v, %v, ran %v; want focused and raised by your machine", got, err, run.Calls)
 	}
 }
 

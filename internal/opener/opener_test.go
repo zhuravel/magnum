@@ -145,7 +145,7 @@ func TestOnlyAnHTTPSAddressIsSent(t *testing.T) {
 		if err := Ask(t.Context(), sock, bad); err == nil {
 			t.Errorf("%.40q was sent", bad)
 		}
-		if err := (&server{}).pass(t.Context(), bad); err == nil { // a request that did not come through Ask
+		if err := (&server{}).pass(t.Context(), request{Open: bad}); err == nil { // a request that did not come through Ask
 			t.Errorf("%.40q was passed on", bad)
 		}
 	}
@@ -200,5 +200,50 @@ func TestAConnectionThatTakesNothingEnds(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Serve did not end")
+	}
+}
+
+var pane = Pane{Session: "magnum", Space: "reviews", Tab: "mg-abc", Terminal: "t5y"}
+
+func TestAPaneReachesYourMachineWithItsPlace(t *testing.T) {
+	sock := socketIn(t)
+	got := make(chan Line, 1)
+	connect(t, sock, func(l Line) *Answer { got <- l; return opens(l) })
+	if err := Show(t.Context(), sock, pane); err != nil {
+		t.Fatal(err)
+	}
+	if l := <-got; l.Open != "" || l.Show == nil || *l.Show != pane {
+		t.Fatalf("your machine got %+v", l)
+	}
+}
+
+func TestAPaneThatYourMachineRefusesIsAnError(t *testing.T) {
+	sock := socketIn(t)
+	connect(t, sock, func(l Line) *Answer { return &Answer{ID: l.ID, Error: "no window"} })
+	if err := Show(t.Context(), sock, pane); err == nil || !strings.Contains(err.Error(), "no window") {
+		t.Fatalf("Show = %v, want the refusal", err)
+	}
+	if err := Show(t.Context(), socketIn(t), pane); !errors.Is(err, ErrNobody) {
+		t.Fatalf("Show with no connection = %v, want ErrNobody", err)
+	}
+}
+
+func TestOnlyIdsAreSentAsAPane(t *testing.T) {
+	for name, p := range map[string]Pane{
+		"no terminal": {Session: "magnum", Space: "reviews", Tab: "mg-abc"},
+		"a space":     {Session: "magnum", Space: "my reviews", Tab: "mg-abc", Terminal: "t5y"},
+		"a quote":     {Session: "magnum", Space: "reviews", Tab: `mg"abc`, Terminal: "t5y"},
+		"a machine":   {Session: "magnum", Space: "reviews", Tab: "mg-abc", Terminal: "other/t5y"},
+		"too long":    {Session: "magnum", Space: strings.Repeat("a", maxID+1), Tab: "mg-abc", Terminal: "t5y"},
+	} {
+		if CheckPane(p) == nil {
+			t.Errorf("%s: %+v is sent", name, p)
+		}
+	}
+	if err := (request{Open: page, Show: &pane}).check(); err == nil {
+		t.Error("a page and a pane in one request are sent")
+	}
+	if err := (request{}).check(); err == nil {
+		t.Error("an empty request is sent")
 	}
 }

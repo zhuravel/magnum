@@ -106,6 +106,32 @@ func TestFocusShowsThePanesSpaceTabAndPaneInTheHerdrAppWindow(t *testing.T) {
 	var _ terminal.Focuser = b
 }
 
+// A window on another machine is asked by its own function alone, with the
+// pane's place, and its error is Focus's.
+func TestFocusAsksTheWindowOfAnotherMachine(t *testing.T) {
+	f := newFakeCore(t)
+	var got []string
+	var refusal error
+	b := f.backend("reviews").WithApp(hcterm.App{Show: func(_ context.Context, space, tab, term string) error {
+		got = append(got, space, tab, term)
+		return refusal
+	}})
+	g, root, err := b.Open(t.Context(), terminal.GroupSpec{Label: "talkable-5", Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Focus(t.Context(), root.ID); err != nil {
+		t.Fatalf("Focus: %v", err)
+	}
+	if want := []string{"reviews", g.ID, root.ID}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the window was asked for %q, want %q", got, want)
+	}
+	refusal = errors.New("no window")
+	if err := b.Focus(t.Context(), root.ID); !errors.Is(err, refusal) {
+		t.Fatalf("Focus = %v, want the window's refusal", err)
+	}
+}
+
 // A pane Focus cannot show is said before any app call: one that is no live
 // terminal of the space is gone, and a backend with no Herdr window named
 // (no CLI, no home) has no app to focus in.

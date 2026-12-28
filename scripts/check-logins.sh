@@ -18,19 +18,26 @@ if [ ! -f "$db" ] || ! command -v sqlite3 >/dev/null 2>&1; then
   exit 0
 fi
 list="$(mktemp)"
-trap 'rm -f "$list"' EXIT
-sqlite3 -readonly "$db" "
+trap 'rm -f "$list" "$list.raw" "$list.all"' EXIT
+sql="
   SELECT author_login FROM prs WHERE author_login IS NOT NULL AND coalesce(author_type, 'User') = 'User'
   UNION SELECT value FROM prs, json_each(prs.assignees_json)
-  UNION SELECT value FROM prs, json_each(prs.requested_reviewers_json) WHERE value NOT LIKE 'team:%'" |
-  sed -e 's/\[bot\]$//' -e '/^$/d' | sort -u > "$list.all"
+  UNION SELECT value FROM prs, json_each(prs.requested_reviewers_json) WHERE value NOT LIKE 'team:%'"
+# A registry no daemon has open (its daemons run on another machine) has no
+# WAL files, and a read-only open cannot make them: it is read as a file that
+# does not change. One that neither reads fails the check, never passes it.
+if ! sqlite3 -readonly "$db" "$sql" > "$list.raw" 2>/dev/null &&
+  ! sqlite3 "file:$db?immutable=1" "$sql" > "$list.raw"; then
+  echo "check-logins: cannot read the registry at $db"
+  exit 1
+fi
+sed -e 's/\[bot\]$//' -e '/^$/d' "$list.raw" | sort -u > "$list.all"
 skip="$(printf '%s %s' "${MAGNUM_OWN_LOGINS:-}" "${MAGNUM_LOGIN_ALLOW:-}" | tr ', ' '\n\n' | sed '/^$/d')"
 if [ -n "$skip" ]; then
   printf '%s\n' "$skip" | /usr/bin/grep -vixF -f - "$list.all" > "$list" || true
 else
   cp "$list.all" "$list"
 fi
-rm -f "$list.all"
 [ -s "$list" ] || exit 0
 if git grep -qwiIF -f "$list" -- . ':!config.local.toml'; then
   echo "tracked files name people from the registry (use placeholders; MAGNUM_LOGIN_ALLOW exempts a login):"

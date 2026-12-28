@@ -24,9 +24,14 @@ import (
 // exits 2. A window opened on the core session of magnum's panes is the
 // operator's to open (`open -n -a Herdr --env HC_SESSION=<session> --env
 // HERDR_APP_HOME=<home>`); magnum never opens one, nor changes its settings.
+//
+// Show, when set, is asked instead of the CLI: the window is on another
+// machine, which shows the terminal of the tab of the space there
+// (internal/opener).
 type App struct {
 	Bin  string
 	Home string
+	Show func(ctx context.Context, space, tab, terminal string) error
 }
 
 // appTimeout bounds each herdr-app call (the CLI waits up to 35 s for a
@@ -58,15 +63,19 @@ var _ terminal.Focuser = (*Backend)(nil)
 // a call that ran out of time ErrTimeout (the CLI killed at appTimeout or
 // the caller's deadline, whatever it exited with), and the window's refusal
 // of a step (exit 1, its {"error": ...}) stops Focus there with the
-// window's own words.
+// window's own words. An App with a Show is asked by that alone, its error
+// returned as it is.
 func (b *Backend) Focus(ctx context.Context, id string) error {
-	if b.app.Bin == "" || b.app.Home == "" {
+	if b.app.Show == nil && (b.app.Bin == "" || b.app.Home == "") {
 		return classed(fmt.Errorf("hcterm: no Herdr app window to focus %s in (herdr-app %q, home %q)", id, b.app.Bin, b.app.Home),
 			[]error{terminal.ErrUnsupported})
 	}
 	r, err := b.live(ctx, id)
 	if err != nil {
 		return err
+	}
+	if b.app.Show != nil {
+		return b.app.Show(ctx, b.ep.Name, r.Labels[labelTab], r.Address)
 	}
 	for _, step := range []struct {
 		cmd  string

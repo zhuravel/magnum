@@ -1,14 +1,16 @@
-// Package opener hands a page that a screen wants to show to your own
-// machine, when magnum runs on another one (stdlib only).
+// Package opener hands a page or a pane that a screen wants to show to your
+// own machine, when magnum runs on another one (stdlib only).
 //
 // Your machine keeps one SSH connection open and runs `magnum opener` over
-// it (Serve). A screen gives it a page's address through a Unix socket of
-// magnum's state folder (Ask), whatever terminal the screen runs in. Serve
-// writes the address to stdout as one JSON line, the program at your end
-// opens it and answers on stdin, and the screen hears what became of it.
+// it (Serve). A screen gives it a page's address (Ask) or a pane's place
+// (Show) through a Unix socket of magnum's state folder, whatever terminal
+// the screen runs in. Serve writes it to stdout as one JSON line, the
+// program at your end opens or shows it and answers on stdin, and the screen
+// hears what became of it.
 //
 // The program at your end trusts nothing that arrives: it takes only the
-// addresses it allows itself. This side sends only an https address.
+// addresses it allows itself, and only a pane of the window that is
+// Magnum's. This side sends only an https address and only ids.
 package opener
 
 import (
@@ -37,10 +39,14 @@ const (
 	// AnswerWait bounds how long an Ask waits for your machine: a screen's
 	// key falls back to a link after it.
 	AnswerWait = 4 * time.Second
+	// ShowWait is AnswerWait for a pane, whose window may have to open first.
+	ShowWait = 20 * time.Second
 	// maxLine bounds one line, of the socket and of your machine.
 	maxLine = 4096
 	// maxURL bounds an address.
 	maxURL = 2048
+	// maxID bounds each part of a Pane.
+	maxID = 100
 	// ownEvery is how often a Serve looks whether the socket is still its own.
 	ownEvery = 2 * time.Second
 )
@@ -52,12 +58,23 @@ var ErrNobody = errors.New("no machine of yours is connected (magnum opener)")
 var errTaken = errors.New("a newer connection took over")
 
 // Line is a line of Serve to your machine: the first says Hello, each other
-// one asks to open the page Open and is answered with an Answer of its ID.
+// one asks to open the page Open or to show the pane Show and is answered
+// with an Answer of its ID.
 type Line struct {
 	V     int    `json:"v"`
 	Hello bool   `json:"hello,omitempty"`
 	ID    int64  `json:"id,omitempty"`
 	Open  string `json:"open,omitempty"`
+	Show  *Pane  `json:"show,omitempty"`
+}
+
+// Pane is a pane of herdr-core on this machine: its core session, and the
+// ids of its space, its tab and its terminal there.
+type Pane struct {
+	Session  string `json:"session"`
+	Space    string `json:"space"`
+	Tab      string `json:"tab"`
+	Terminal string `json:"terminal"`
 }
 
 // Answer is your machine's answer to the Line ID: OK, or Error with why it
@@ -68,9 +85,31 @@ type Answer struct {
 	Error string `json:"error,omitempty"`
 }
 
-// request is a screen's line on the socket; its answer is an Answer.
+// request is a screen's line on the socket, a page or a pane; its answer is
+// an Answer.
 type request struct {
-	Open string `json:"open"`
+	Open string `json:"open,omitempty"`
+	Show *Pane  `json:"show,omitempty"`
+}
+
+// check refuses what this side does not send: a request of both or of
+// neither, CheckURL's and CheckPane's.
+func (r request) check() error {
+	switch {
+	case (r.Show != nil) == (r.Open != ""):
+		return errors.New("a request is one page or one pane")
+	case r.Show != nil:
+		return CheckPane(*r.Show)
+	}
+	return CheckURL(r.Open)
+}
+
+// wait is how long your machine has for r.
+func (r request) wait() time.Duration {
+	if r.Show != nil {
+		return ShowWait
+	}
+	return AnswerWait
 }
 
 // CheckURL refuses an address that this side does not send: anything but an
@@ -86,14 +125,38 @@ func CheckURL(s string) error {
 	return nil
 }
 
+// CheckPane refuses a pane that this side does not send: a part that is
+// missing, too long or holds a character that no id has.
+func CheckPane(p Pane) error {
+	for _, s := range []string{p.Session, p.Space, p.Tab, p.Terminal} {
+		if s == "" || len(s) > maxID || strings.ContainsFunc(s, func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("._:-", r)
+		}) {
+			return errors.New("a part of the pane's place is no id")
+		}
+	}
+	return nil
+}
+
 // Ask has your machine open page, through the Serve that listens on socket,
 // and returns once it did: ErrNobody when none listens, your machine's
 // refusal, or no answer within AnswerWait.
 func Ask(ctx context.Context, socket, page string) error {
-	if err := CheckURL(page); err != nil {
+	return send(ctx, socket, request{Open: page})
+}
+
+// Show has your machine show pane in the window that is Magnum's there and
+// bring that window to the front, as Ask opens a page; within ShowWait.
+func Show(ctx context.Context, socket string, pane Pane) error {
+	return send(ctx, socket, request{Show: &pane})
+}
+
+// send is Ask and Show.
+func send(ctx context.Context, socket string, r request) error {
+	if err := r.check(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, AnswerWait)
+	ctx, cancel := context.WithTimeout(ctx, r.wait())
 	defer cancel()
 	conn, err := new(net.Dialer).DialContext(ctx, "unix", socket)
 	if err != nil {
@@ -102,7 +165,7 @@ func Ask(ctx context.Context, socket, page string) error {
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	if err := json.NewEncoder(conn).Encode(request{Open: page}); err != nil {
+	if err := json.NewEncoder(conn).Encode(r); err != nil {
 		return fmt.Errorf("ask your machine: %w", err)
 	}
 	var a Answer
@@ -110,7 +173,7 @@ func Ask(ctx context.Context, socket, page string) error {
 		return fmt.Errorf("your machine gave no answer: %w", err)
 	}
 	if !a.OK {
-		return fmt.Errorf("your machine did not open it: %s", clean(a.Error))
+		return fmt.Errorf("your machine refused: %s", clean(a.Error))
 	}
 	return nil
 }
@@ -144,7 +207,7 @@ type server struct {
 }
 
 // Serve listens on socket (its folder is made, for you alone) and passes
-// each page to your machine over out, its answers read from in. It ends
+// each page and pane to your machine over out, its answers read from in. It ends
 // when in ends (the connection closed), out cannot be written, ctx is done,
 // or a newer Serve took the socket over, so a connection that hangs never
 // keeps a new one out. The socket's file stays: nobody listens on it then,
@@ -214,7 +277,8 @@ func Serve(ctx context.Context, socket string, in io.Reader, out io.Writer) erro
 			if err := json.NewDecoder(io.LimitReader(conn, maxLine)).Decode(&r); err != nil {
 				return
 			}
-			if err := s.pass(ctx, r.Open); err != nil {
+			_ = conn.SetDeadline(time.Now().Add(r.wait() + time.Second)) // the answer after a full wait too
+			if err := s.pass(ctx, r); err != nil {
 				a.Error = err.Error()
 			} else {
 				a.OK = true
@@ -264,9 +328,9 @@ func listen(ctx context.Context, socket string) (*net.UnixListener, fs.FileInfo,
 	return ln, own, nil
 }
 
-// pass sends page to your machine and waits for its answer.
-func (s *server) pass(ctx context.Context, page string) error {
-	if err := CheckURL(page); err != nil {
+// pass sends r to your machine and waits for its answer.
+func (s *server) pass(ctx context.Context, r request) error {
+	if err := r.check(); err != nil {
 		return err
 	}
 	answer := make(chan Answer, 1)
@@ -280,10 +344,10 @@ func (s *server) pass(ctx context.Context, page string) error {
 		delete(s.wait, id)
 		s.mu.Unlock()
 	}()
-	t := time.NewTimer(AnswerWait)
+	t := time.NewTimer(r.wait())
 	defer t.Stop()
 	select {
-	case s.lines <- Line{V: Version, ID: id, Open: page}:
+	case s.lines <- Line{V: Version, ID: id, Open: r.Open, Show: r.Show}:
 	case <-t.C:
 		return errors.New("the connection takes nothing")
 	case <-ctx.Done():

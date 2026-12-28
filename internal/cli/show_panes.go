@@ -21,6 +21,9 @@ func showPaneOn(ctx context.Context, cfg *config.Config, b terminal.Endpoint, ru
 	if err != nil {
 		return app.Shown{}, err
 	}
+	if raise {
+		p = p.OnYourMachine(cfg.Layout.OpenerSocket())
+	}
 	return p.Show(ctx, run, pane, raise)
 }
 

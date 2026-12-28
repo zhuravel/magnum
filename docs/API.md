@@ -78,7 +78,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [notes](#notes) | Package notes measures, versions and curates the repository notes (the file every review role reads first and the judge rewrites, engine.NotesPath) and their harness directory of QA scripts. |
 | [notify](#notify) | Package notify is magnum's user-facing status surface: toasts and herdr sidebar tokens. |
 | [nudge](#nudge) | Package nudge decides when magnum tells you, aloud and in a notification, that something waits on you (needyou's list), and what it says: a new item at once, then reminders on a schedule until it leaves the list, several at once as one line, nothing in quiet hours, on quiet days, while snoozed or while the screen is locked, nothing aloud while a call is on (its notifications still go out), and one summary line when such a hold ends that lasted a reminder's step; while another app plays sound, each line as its notifications alone, never said later. |
-| [opener](#opener) | Package opener hands a page that a screen wants to show to your own machine, when magnum runs on another one (stdlib only). |
+| [opener](#opener) | Package opener hands a page or a pane that a screen wants to show to your own machine, when magnum runs on another one (stdlib only). |
 | [paths](#paths) | Package paths defines magnum's on-disk layout. |
 | [pipeline](#pipeline) | Package pipeline runs one review round for a PR inside its herdr workspace: a readiness step in the checkout (the repository's prepare commands and ready probes and a Ruby check, readiness.go; failures only inform the judge), then the round's configured roles (config.Role: agent sessions on any configured kind, or shell commands) in stages (config.Config.Stages: the roles of a stage in parallel, then a check that they left HEAD and the tree as they found them, restoring both when not: no role may edit the checkout), then the judge, then verification on GitHub (the oracle for "review posted") and the optional dismissal of the identity's own stale CHANGES_REQUESTED. |
 | [postreview](#postreview) | Package postreview is `magnum post-review`, the judge's posting tool. |
@@ -5434,6 +5434,10 @@ func TaskSessions(ctx context.Context, live *store.Store, l paths.Layout, id int
     exists is an error, and so is a registry that is missing while the agents
     store holds factory rows (noFactoryRegistry).
 
+func YourWindow(socket, core string) hcterm.App
+    YourWindow is the Herdr window of the core at core on your own machine,
+    asked through the opener's socket.
+
 
 TYPES
 
@@ -5734,6 +5738,8 @@ type Panes struct {
 	// else the core and the home to open one on (herdrWindowNote); "" for
 	// none (herdr, Rex, no app_home).
 	Window string
+
+	// Has unexported fields.
 }
     Panes is one daemon's stack of magnum's panes, as OpenPanes opens it on a
     binding: the review daemon's (App.Panes), the factory's, a tagged App's (an
@@ -5752,6 +5758,13 @@ func OpenPanesWith(cfg *config.Config, b terminal.Endpoint, log execx.Logger, op
     OpenPanesWith is OpenPanes with the terminal off herdr opened by open (nil:
     the adapters, openAdapter): tests give terminaltest fakes, so no Rex or
     herdr-core server is ever reached.
+
+func (p Panes) OnYourMachine(socket string) Panes
+    OnYourMachine is p with its panes shown on your own machine, for a show you
+    asked for when magnum runs on another one: while your machine is connected
+    (`magnum opener` on socket) it shows the pane in its Herdr window of the
+    binding's core and raises that window, so Show raises no app here. p as it
+    is on macOS and off herdr-core.
 
 func (p Panes) Show(ctx context.Context, run execx.Runner, pane string, raise bool) (Shown, error)
     Show is ShowPane of pane on p's terminal and binding, the app raised through
@@ -42087,17 +42100,18 @@ func (st *State) Clone() *State
 ```text
 package opener // import "github.com/zhuravel/magnum/internal/opener"
 
-Package opener hands a page that a screen wants to show to your own machine,
-when magnum runs on another one (stdlib only).
+Package opener hands a page or a pane that a screen wants to show to your own
+machine, when magnum runs on another one (stdlib only).
 
 Your machine keeps one SSH connection open and runs `magnum opener` over it
-(Serve). A screen gives it a page's address through a Unix socket of magnum's
-state folder (Ask), whatever terminal the screen runs in. Serve writes the
-address to stdout as one JSON line, the program at your end opens it and answers
-on stdin, and the screen hears what became of it.
+(Serve). A screen gives it a page's address (Ask) or a pane's place (Show)
+through a Unix socket of magnum's state folder, whatever terminal the screen
+runs in. Serve writes it to stdout as one JSON line, the program at your end
+opens or shows it and answers on stdin, and the screen hears what became of it.
 
 The program at your end trusts nothing that arrives: it takes only the addresses
-it allows itself. This side sends only an https address.
+it allows itself, and only a pane of the window that is Magnum's. This side
+sends only an https address and only ids.
 
 CONSTANTS
 
@@ -42105,6 +42119,8 @@ const (
 	// AnswerWait bounds how long an Ask waits for your machine: a screen's
 	// key falls back to a link after it.
 	AnswerWait = 4 * time.Second
+	// ShowWait is AnswerWait for a pane, whose window may have to open first.
+	ShowWait = 20 * time.Second
 )
 const Version = 1
     Version is the version of the lines between Serve and your machine.
@@ -42123,18 +42139,26 @@ func Ask(ctx context.Context, socket, page string) error
     and returns once it did: ErrNobody when none listens, your machine's
     refusal, or no answer within AnswerWait.
 
+func CheckPane(p Pane) error
+    CheckPane refuses a pane that this side does not send: a part that is
+    missing, too long or holds a character that no id has.
+
 func CheckURL(s string) error
     CheckURL refuses an address that this side does not send: anything but an
     https address of a host, without a user, in printable ASCII.
 
 func Serve(ctx context.Context, socket string, in io.Reader, out io.Writer) error
-    Serve listens on socket (its folder is made, for you alone) and passes
-    each page to your machine over out, its answers read from in. It ends
+    Serve listens on socket (its folder is made, for you alone) and passes each
+    page and pane to your machine over out, its answers read from in. It ends
     when in ends (the connection closed), out cannot be written, ctx is done,
     or a newer Serve took the socket over, so a connection that hangs never
     keeps a new one out. The socket's file stays: nobody listens on it then,
     and the next Serve replaces it (removing it could take a newer one's).
     A read of in or a write of out that hangs outlives Serve: the process ends.
+
+func Show(ctx context.Context, socket string, pane Pane) error
+    Show has your machine show pane in the window that is Magnum's there and
+    bring that window to the front, as Ask opens a page; within ShowWait.
 
 
 TYPES
@@ -42152,9 +42176,20 @@ type Line struct {
 	Hello bool   `json:"hello,omitempty"`
 	ID    int64  `json:"id,omitempty"`
 	Open  string `json:"open,omitempty"`
+	Show  *Pane  `json:"show,omitempty"`
 }
     Line is a line of Serve to your machine: the first says Hello, each other
-    one asks to open the page Open and is answered with an Answer of its ID.
+    one asks to open the page Open or to show the pane Show and is answered with
+    an Answer of its ID.
+
+type Pane struct {
+	Session  string `json:"session"`
+	Space    string `json:"space"`
+	Tab      string `json:"tab"`
+	Terminal string `json:"terminal"`
+}
+    Pane is a pane of herdr-core on this machine: its core session, and the ids
+    of its space, its tab and its terminal there.
 
 ```
 
@@ -54906,6 +54941,7 @@ TYPES
 type App struct {
 	Bin  string
 	Home string
+	Show func(ctx context.Context, space, tab, terminal string) error
 }
     App is the Herdr app window that shows the core session of magnum's panes,
     which Focus shows a pane in through the app's own CLI, herdr-app (`herdr-app
@@ -54916,6 +54952,10 @@ type App struct {
     opened on the core session of magnum's panes is the operator's to open
     (`open -n -a Herdr --env HC_SESSION=<session> --env HERDR_APP_HOME=<home>`);
     magnum never opens one, nor changes its settings.
+
+    Show, when set, is asked instead of the CLI: the window is on another
+    machine, which shows the terminal of the tab of the space there
+    (internal/opener).
 
 type Backend struct {
 	// Has unexported fields.
@@ -54979,7 +55019,8 @@ func (b *Backend) Focus(ctx context.Context, id string) error
     on the home ErrUnavailable (the CLI's exit 2), a call that ran out of time
     ErrTimeout (the CLI killed at appTimeout or the caller's deadline, whatever
     it exited with), and the window's refusal of a step (exit 1, its {"error":
-    ...}) stops Focus there with the window's own words.
+    ...}) stops Focus there with the window's own words. An App with a Show is
+    asked by that alone, its error returned as it is.
 
 func (b *Backend) Get(ctx context.Context, id string) (terminal.Pane, error)
     Get is terminal.get.

@@ -2,13 +2,16 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/execx"
+	"github.com/zhuravel/magnum/internal/opener"
 	"github.com/zhuravel/magnum/internal/reveal"
 	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/hcterm"
 )
 
 // Shown is what ShowPane did with one of magnum's panes off herdr: where
@@ -97,6 +100,33 @@ func raiseShown(ctx context.Context, s *Shown, app string, o ShowOptions) []stri
 	return notes
 }
 
+// OnYourMachine is p with its panes shown on your own machine, for a show
+// you asked for when magnum runs on another one: while your machine is
+// connected (`magnum opener` on socket) it shows the pane in its Herdr
+// window of the binding's core and raises that window, so Show raises no app
+// here. p as it is on macOS and off herdr-core.
+func (p Panes) OnYourMachine(socket string) Panes {
+	b, ok := p.Terminal.(*hcterm.Backend)
+	if !ok || execx.OnMac() {
+		return p
+	}
+	b.WithApp(YourWindow(socket, p.Binding.Socket))
+	p.Window, p.yours = "", true
+	return p
+}
+
+// YourWindow is the Herdr window of the core at core on your own machine,
+// asked through the opener's socket.
+func YourWindow(socket, core string) hcterm.App {
+	return hcterm.App{Show: func(ctx context.Context, space, tab, term string) error {
+		err := opener.Show(ctx, socket, opener.Pane{Session: coreSession(core), Space: space, Tab: tab, Terminal: term})
+		if errors.Is(err, opener.ErrNobody) {
+			return opener.ErrNobody // not the socket's path: the line is for a screen
+		}
+		return err
+	}}
+}
+
 // Show is ShowPane of pane on p's terminal and binding, the app raised
 // through run (reveal.RaiseApp: `open -a`, which launches an app that does
 // not run) once the pane is focused, unless raise is false or run is nil,
@@ -104,7 +134,10 @@ func raiseShown(ctx context.Context, s *Shown, app string, o ShowOptions) []stri
 // the screens' o and T). Panes with no terminal show nothing: an error.
 func (p Panes) Show(ctx context.Context, run execx.Runner, pane string, raise bool) (Shown, error) {
 	var r func(context.Context, string) error
-	if raise && run != nil {
+	switch {
+	case p.yours:
+		r = func(context.Context, string) error { return nil } // your machine did, with the focus
+	case raise && run != nil:
 		r = func(ctx context.Context, app string) error { return reveal.RaiseApp(ctx, run, app) }
 	}
 	return p.show(ctx, pane, r)

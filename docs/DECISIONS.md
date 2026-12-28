@@ -30541,6 +30541,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     agent on the server runs as the same user and can reach the socket, so the list must hold no page that acts by
     being opened.
   - A newer connection takes the socket over: one that hangs keeps nobody out.
+- **Your machine shows the pane too (2026-12-28).** `o` on the server had no Herdr window to focus in and no app to
+  raise. The window is on your own machine, connected to the server's core, so a pane you ask for goes over the same
+  opener as its place there: the core session and the ids of the space, the tab and the terminal (`hcterm.App.Show`).
+  Your machine selects it, raises the window and only then answers, so the screen says "raised" when it was.
+  - Ids alone go over, no command and no window's home: the program at your end knows its one window and adds the
+    server's name to the ids itself.
+  - Only a show you asked for goes there. `reveal_on_attention` of a daemon on another machine still raises nothing:
+    a window that comes to the front by itself, from another machine, takes your keys.
 - **A Claude role without a model runs `opus` (2026-12-28).** Fourteen default roles named none and ran on the default
   of the account they found: Opus on the laptop, Sonnet on the server, so the staging walks changed their model with
   the machine. `[kinds.claude] default_model` is `opus` now, and `[factory.finding_verdict]`'s command names its effort
