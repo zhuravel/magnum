@@ -191,6 +191,7 @@ var NotSteps = []Skip{
 	{Kind: "fix.decided", Why: "a decision on a finding, which is no incident"},
 	{Kind: "fix.acknowledged", Why: "it ends what a fix left to you, which is no incident"},
 	{Kind: "tool.resumed", Why: "a pause of an agent kind is no incident"},
+	{Kind: "tool.account_switched", Why: "a pause of an agent kind is no incident"},
 	{Kind: "daemon.paused", Why: "it repairs nothing"},
 }
 

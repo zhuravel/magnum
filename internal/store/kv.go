@@ -78,6 +78,11 @@ func KVToolBackoff(tool string) string { return tool + ".backoff" }
 // tool no more at a round's settle.
 func KVToolPauseLiftedAt(tool string) string { return tool + ".pause_lifted_at" }
 
+// KVToolSwitchedAt holds when a click in Slack switched the account of the
+// tool's CLI (FormatTime): the factory lifts its own older usage-limit pause
+// of that kind for it.
+func KVToolSwitchedAt(tool string) string { return tool + ".switched_at" }
+
 // KVIdentityCheck holds "pass" or "fail" from an identity's last Check. An
 // identity is healthy unless it or KVIdentityTickError says otherwise.
 func KVIdentityCheck(name string) string { return "identity." + name + ".check" }
@@ -349,6 +354,35 @@ func (s *Store) SetKVIf(ctx context.Context, key, old, value string) (bool, erro
 	}
 	n, err := res.RowsAffected()
 	return n == 1, err
+}
+
+// ChangeKVWhile stores set and removes del in one transaction, only while key
+// holds e: the value, taken at the time KVSince told. It reports whether it
+// did.
+func (s *Store) ChangeKVWhile(ctx context.Context, key string, e KVEntry, set map[string]string, del ...string) (bool, error) {
+	did := false
+	err := s.tx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM kv WHERE key = ? AND value = ? AND updated_at = ?", key, e.Value, FormatTime(e.At)).Scan(&n); err != nil || n == 0 {
+			return err
+		}
+		for k, v := range set {
+			if err := s.setKV(ctx, tx, k, v); err != nil {
+				return err
+			}
+		}
+		for _, k := range del {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM kv WHERE key = ?", k); err != nil {
+				return err
+			}
+		}
+		did = true
+		return nil
+	})
+	if err != nil {
+		return false, fmt.Errorf("change kv while %s stands: %w", key, err)
+	}
+	return did, nil
 }
 
 // AddKV stores value under key only while the key is absent, and reports

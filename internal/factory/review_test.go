@@ -135,6 +135,10 @@ func (f *fakeMagnum) CodexFlags(_ context.Context, refs []PRRef) (map[PRRef]engi
 	return out, nil
 }
 
+func (f *fakeMagnum) AccountSwitched(context.Context, string) (time.Time, error) {
+	return time.Time{}, nil
+}
+
 func (f *fakeMagnum) CodexOverrule(context.Context) (time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

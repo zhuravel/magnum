@@ -1727,12 +1727,23 @@ func (m *magnumRegistry) CodexFlags(ctx context.Context, refs []PRRef) (map[PRRe
 // start. It reads and never writes or migrates the registry, as PRStates;
 // a read that fails is an error.
 func (m *magnumRegistry) CodexOverrule(ctx context.Context) (time.Time, error) {
+	return m.kvTime(ctx, engine.KVUsageCodexOverruledAt)
+}
+
+// AccountSwitched is when a click in Slack last switched the account of
+// kind's CLI (store.KVToolSwitchedAt, written by the review daemon), zero for
+// never, read as CodexOverrule is.
+func (m *magnumRegistry) AccountSwitched(ctx context.Context, kind string) (time.Time, error) {
+	return m.kvTime(ctx, store.KVToolSwitchedAt(kind))
+}
+
+func (m *magnumRegistry) kvTime(ctx context.Context, key string) (time.Time, error) {
 	st, err := m.open()
 	if st == nil || err != nil {
 		return time.Time{}, err
 	}
 	defer st.Close()
-	v, ok, err := st.GetKV(ctx, engine.KVUsageCodexOverruledAt)
+	v, ok, err := st.GetKV(ctx, key)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("magnum's registry: %w", err)
 	}

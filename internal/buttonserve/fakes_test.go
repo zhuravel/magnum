@@ -74,6 +74,7 @@ type rig struct {
 	cards   map[string]buttonwire.Card // what Slack shows, as magnum-slack names it
 	dbGone  string                     // after the registry's path: it is not there
 	stGone  string                     // likewise for magnum's
+	clauth  *fakeClauth
 }
 
 func newRig(t *testing.T) *rig {
@@ -90,7 +91,8 @@ func newRig(t *testing.T) *rig {
 	r.reg = registrytest.OpenFile(t, r.layout.FactoryDB(), registry.Options{})
 	r.cfg.Watches = []config.Watch{{Owner: "example", Include: []string{"*"}, Identity: "zhuravel"}}
 	r.st = storetest.OpenFile(t, r.layout.DB())
-	r.review = engine.New(engine.Deps{Config: r.cfg, Layout: r.layout, Store: r.st, Herdr: noPanes{}, GitHub: func(string) engine.GitHub { return nil }})
+	r.clauth = &fakeClauth{active: "work", used: map[string]float64{"work": 100, "spare": 2, "third": 100}}
+	r.review = engine.New(engine.Deps{Config: r.cfg, Layout: r.layout, Store: r.st, Herdr: noPanes{}, GitHub: func(string) engine.GitHub { return nil }, Clauth: r.clauth})
 	r.reopen()
 	t.Cleanup(func() { _ = r.journal.Close() })
 	// Without panes no stage runs, and the requests are answered all the same.
@@ -171,7 +173,7 @@ func (r *rig) serve() {
 	r.reopen()
 	timing := Timing{Look: 20 * time.Millisecond, First: r.first, PollMin: 5 * time.Millisecond, PollMax: 20 * time.Millisecond, Idle: 10 * time.Second}
 	s, err := New(Options{Config: r.cfg, Journal: r.journal, FactoryDB: r.layout.FactoryDB() + r.dbGone, Kick: r.kick, Alive: r.alive,
-		MagnumDB: r.layout.DB() + r.stGone, KickReview: r.kickReview, AliveReview: r.alive, Commit: "abc", Now: r.now,
+		MagnumDB: r.layout.DB() + r.stGone, KickReview: r.kickReview, AliveReview: r.alive, Clauth: r.clauth, Commit: "abc", Now: r.now,
 		Asked: func(id int64, rev int, qs []registry.Question) (map[int]bool, error) {
 			return factory.AskedOfOthers(r.layout, id, rev, qs)
 		},

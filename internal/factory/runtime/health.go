@@ -51,6 +51,7 @@ const (
 type pause struct {
 	who, what string
 	until     time.Time
+	since     time.Time // when it was last reported
 }
 
 func (p *pause) wait() *WaitError { return &WaitError{Who: p.who, What: p.what, Until: p.until} }
@@ -59,7 +60,7 @@ func (p *pause) wait() *WaitError { return &WaitError{Who: p.who, What: p.what, 
 // usageFallback; an overload's backoff) and returns the wait.
 func (r *Runtime) pause(_ context.Context, kind, who string, until time.Time) *WaitError {
 	now := r.now()
-	p := &pause{who: who, until: until}
+	p := &pause{who: who, until: until, since: now}
 	switch who {
 	case pauseUsage:
 		if !p.until.After(now) {
@@ -873,6 +874,7 @@ func (r *Runtime) checkLogin(ctx context.Context) {
 			r.lift(kind, "its login check passes", pauseLogin)
 		}
 	}
+	r.checkSwitched(ctx)
 	r.checkClaudeLogin()
 	login, err := r.s.login()
 	if err != nil {
@@ -890,6 +892,34 @@ func (r *Runtime) checkLogin(ctx context.Context) {
 	r.codexRestart = true
 	r.mu.Unlock()
 	r.restartIdleCodexOnce(ctx)
+}
+
+// checkSwitched, with checkLogin: a usage pause that is older than the last
+// switch of its CLI's account which a click in Slack had magnum make
+// (Deps.AccountSwitched) lifts. The new login shows by itself only once a new
+// Claude process starts, which the pause prevents. No session restarts for it.
+func (r *Runtime) checkSwitched(ctx context.Context) {
+	if r.d.AccountSwitched == nil {
+		return
+	}
+	since := map[string]time.Time{}
+	r.mu.Lock()
+	for kind, p := range r.pauses {
+		if p.who == pauseUsage {
+			since[kind] = p.since
+		}
+	}
+	r.mu.Unlock()
+	for kind, began := range since {
+		at, err := r.d.AccountSwitched(ctx, kind)
+		if err != nil {
+			r.log.Warn("whether the account of a paused agent kind was switched", "kind", kind, "err", err)
+			continue
+		}
+		if at.After(began) {
+			r.lift(kind, "a click in Slack switched its account", pauseUsage)
+		}
+	}
 }
 
 // checkClaudeLogin, with checkLogin: a Claude login whose account changed

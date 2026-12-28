@@ -30469,6 +30469,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - serve is of the daemons' build, since it reads their registries at its own schemas alone. magnum-slack is not bound to it.
   Tests: `internal/buttonserve/review_test.go`, `internal/waitact/waitact_test.go`, `internal/slackbridge/parts_test.go`,
   `internal/cli/buttons_test.go`. No new dependencies.
+- **2026-12-28: a paused agent CLI goes on with another account from a click in Slack.** When Claude or Codex hits a
+  usage limit, all reviews wait for days while another clauth account has room. The card offers these accounts, and a
+  click becomes the request `switch_account`, which only Slack sends. There is no command and no line in `magnum needs`:
+  in a terminal, `clauth switch` is the command. No migration, no change of the protocol, no confirm box: the button
+  names the account and its use, and the card says "One press switches at once".
+  - **Claim first.** Before clauth runs, the daemon writes the click, the pause, both accounts and the time in one kv row
+    (`account_switch.claim`), in a transaction that compares the pause. Only that claim lets a later try or a later daemon
+    finish: the new account is active, finish; the old one, run again while the pause stands; another one, end. An active
+    account that is already the new one without a claim is somebody else's switch, and the click is refused.
+  - **Only clauth's status says that it worked,** never its exit code: it can end well without a switch and badly after
+    one. Codex must also read another login. While the status does not read, the request stays open and the daemon looks
+    again, for an hour. No result then says "nothing was done".
+  - **A pause is named by the start of its reason** (`store.KVSince`), not by its end, which magnum moves. The lift
+    compares it in the transaction that deletes it (`store.ChangeKVWhile`), so a newer pause stays.
+  - **It reuses what follows a changed login:** the login's time is the switch's, older sessions restart after their
+    turn, and a budget reading from before is overruled. clauth empties the account in `.claude.json` until a Claude Code
+    process starts, so the minute check would later see a second change and restart the new sessions. A mark
+    (`claude.login_switched`) has it only keep the new fingerprint.
+  - **The factory** reads the switch's time in magnum's registry and lifts its own older usage-limit pause of the kind.
+    Which of its sessions restart did not change. A pause that only the factory has gets no card.
+  - **clauth is asked for no more than it must be.** Every question gets a no, since an empty answer is its yes. A name
+    goes to it only when it is a plain word, starts with no dash and is one account's alone, without regard to case and
+    across the CLIs: clauth looks a name up so, and takes an email address too. No message, log line or error of magnum
+    holds what clauth printed.
+  - **Accepted: a switch by clauth itself in the last moment.** clauth has its own chain of accounts and no
+    compare-and-switch. When it switches between the daemon's last look and `clauth switch`, the click goes over it.
+  - Accepted: after a switch by hand the pause can stand for up to a minute, and in it the card for the new account shows.
+  - Rejected: `clauth limit-reset` and a login from Slack (they spend or change something of the account), and a switch
+    by magnum itself without a click.
+  Tests: `internal/clauth/clauth_test.go`, `internal/engine/account_switch_test.go`,
+  `internal/buttonserve/account_test.go`, `internal/factory/runtime/claude_login_test.go`. No new dependencies.
 
 ## The factory (2026-11-03)
 

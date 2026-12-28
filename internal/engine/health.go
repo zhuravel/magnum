@@ -392,17 +392,26 @@ func toolToast(tool, kind string, until time.Time) (string, string) {
 func (e *Engine) clearToolPause(ctx context.Context, tool string) {
 	reason, paused := e.getKV(ctx, store.KVToolPausedReason(tool))
 	paused = paused && reason != ""
+	e.delKV(ctx, toolPauseKeys(tool)...)
 	if paused {
-		e.forgetSend(ctx, "pause:"+tool+":"+reason) // the next pause toasts at once
-	}
-	e.delKV(ctx, store.KVToolPausedUntil(tool), store.KVToolPausedReason(tool), store.KVToolPausedDetail(tool),
-		store.KVToolPausedLogin(tool), kvToolPausedLoginAt(tool))
-	if paused {
-		e.spoolPause(alertspool.KindResumed, tool, reason, time.Time{}, nil, nil)
+		e.toolPauseEnded(ctx, tool, reason)
 	}
 	if paused && reason == string(agents.HealthLoginRequired) {
 		e.restartAfterLogin(ctx, tool)
 	}
+}
+
+// toolPauseKeys are the kv keys of tool's pause.
+func toolPauseKeys(tool string) []string {
+	return []string{store.KVToolPausedUntil(tool), store.KVToolPausedReason(tool), store.KVToolPausedDetail(tool),
+		store.KVToolPausedLogin(tool), kvToolPausedLoginAt(tool)}
+}
+
+// toolPauseEnded follows the end of tool's pause for reason: the next one
+// toasts at once, and the alert spool gets kind_resumed.
+func (e *Engine) toolPauseEnded(ctx context.Context, tool, reason string) {
+	e.forgetSend(ctx, "pause:"+tool+":"+reason)
+	e.spoolPause(alertspool.KindResumed, tool, reason, time.Time{}, nil, nil)
 }
 
 // noteLift records that tool's pause is lifted now on purpose

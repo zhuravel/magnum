@@ -1,5 +1,6 @@
 // Package waitact says what a message in Slack shows of a wait on you and which choices get a button: a question of
-// the factory (Of), a task that only needs to go on (GoOn), or a PR that may be reviewed again (ReviewAgain). It is pure: no registry handle, no clock, no file.
+// the factory (Of), a task that only needs to go on (GoOn), a PR that may be reviewed again (ReviewAgain), or an agent
+// CLI whose account hit a usage limit (SwitchAccount). It is pure: no registry handle, no clock, no file.
 //
 // Only an ordinary question gets buttons (registry.QuestionOrdinary), and only its options whose effect is text
 // (registry.OptionText). Anything else, a kind or an effect this build does not know too, is shown without one, and
@@ -18,6 +19,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/buttonwire"
+	"github.com/zhuravel/magnum/internal/clauth"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/needyou"
 	"github.com/zhuravel/magnum/internal/scrub"
@@ -33,6 +35,8 @@ const (
 	ActGoOn   Act = "go_on" // lets a waiting task go on
 	// ActReviewAgain asks for another review of a PR that needs your attention.
 	ActReviewAgain Act = "review_again"
+	// ActSwitchAccount lets a paused agent CLI go on with another account; the choice's Option names it.
+	ActSwitchAccount Act = "switch_account"
 )
 
 // Reminder says when a wait is shown again.
@@ -150,6 +154,55 @@ func ReviewAgain(expect, kind, head string, since time.Time) Ask {
 		Context:  Text("It is at commit "+textx.ShortSHA(head)+". “Review again” starts an ordinary review of the PR's newest commit, under the usual rules for posting.", buttonwire.MaxContext),
 		Choices:  withReminders(Choice{Group: buttonwire.GroupOption, Label: "Review again", Style: buttonwire.StylePrimary})}
 	a.Sign = sign(a)
+	return a
+}
+
+// maxAccounts is how many accounts get a button.
+const maxAccounts = 5
+
+// SwitchAccount is the card of the agent CLI kind, paused at a usage limit from since until until, with the accounts c
+// that clauth could switch to. expect is the pause and the active account, in JSON; clock says a time.
+func SwitchAccount(expect, kind string, c clauth.Choice, since, until time.Time, clock func(time.Time) string) Ask {
+	cli, whose := strings.ToUpper(kind[:1])+kind[1:], "the active account"
+	if clauth.Name(c.Active) {
+		whose = "its account “" + c.Active + "”"
+	}
+	parts := []string{"Paused since " + clock(since) + ", until " + clock(until) + "."}
+	if len(c.Usable) > 0 {
+		parts = append(parts, "One press switches at once, for all that uses this account on the machine of magnum.")
+	} else {
+		none := "A switch does not help now: no other account is known to have room."
+		if !c.FreeAt.IsZero() {
+			none += " The first one has room again at " + clock(c.FreeAt) + "."
+		}
+		parts = append(parts, none)
+	}
+	accounts := func(n int, what string) {
+		if n == 1 {
+			parts = append(parts, "1 account "+what)
+		} else if n > 1 {
+			parts = append(parts, fmt.Sprintf("%d accounts %s", n, what))
+		}
+	}
+	shown := c.Usable[:min(len(c.Usable), maxAccounts)]
+	accounts(c.UsedUp, "used up.")
+	accounts(c.Unknown, "with room not known.")
+	accounts(c.Unnamed+len(c.Usable)-len(shown), "more: use clauth.")
+	a := Ask{Act: ActSwitchAccount, Expect: expect, Kind: "paused at a usage limit", Asked: since,
+		Question: Text(cli+" is paused: "+whose+" hit a usage limit.", buttonwire.MaxQuestion),
+		Context:  Text(strings.Join(parts, "\n"), buttonwire.MaxContext)}
+	// The use grows all the time. The message is edited for another account, and for a step of ten percent.
+	rough := make([]string, len(shown))
+	var to []Choice
+	for i, u := range shown {
+		to = append(to, Choice{Group: buttonwire.GroupOption, Label: fmt.Sprintf("Switch to %s (%s %.0f%%)", u.Name, u.Window, u.Used), Option: u.Name})
+		rough[i] = fmt.Sprintf("%s %s %d", u.Name, u.Window, int(u.Used/10))
+	}
+	slices.Sort(rough)
+	a.Sign = sign(Ask{Act: a.Act, Expect: a.Expect, Question: a.Question, Context: a.Context + strings.Join(rough, "\n")})
+	if len(to) > 0 {
+		a.Choices = withReminders(to...)
+	}
 	return a
 }
 

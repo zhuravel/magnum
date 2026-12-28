@@ -380,6 +380,8 @@ func (m MergeMethods) String() string {
 // overrule of Codex's reading (CodexOverrule: `magnum resume --tool
 // codex`, zero for none), which the local review's and the stages' waits
 // on Codex's reading honor, as magnum's caps do (runtime.CodexOverrule),
+// of the last switch of an agent CLI's account from a click in Slack
+// (AccountSwitched, zero for never; the runtime reads it alone),
 // and of the PRs' Codex flags (CodexFlags: store.KVPRCodexFlag, by PR; a
 // read that fails is an error), which keep the flagged kind off a PR's
 // work (codex_off.go).
@@ -390,6 +392,7 @@ type Magnum interface {
 	FixRecords(ctx context.Context, refs []PRRef) (map[PRRef]FixRecord, error)
 	FirstPostedRound(ctx context.Context, ref PRRef, since time.Time) (PostedRound, bool, error)
 	CodexOverrule(ctx context.Context) (time.Time, error)
+	AccountSwitched(ctx context.Context, kind string) (time.Time, error)
 	CodexFlags(ctx context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error)
 }
 

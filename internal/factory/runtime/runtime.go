@@ -156,23 +156,26 @@ func (w *WaitError) Error() string { return w.Who + ": " + w.What }
 // none, and a fixer's start then fails, as magnum's does when its identity
 // does not resolve. CodexOverrule reads your overrule of Codex's reading in
 // magnum's registry (`magnum resume --tool codex`: the time, zero for none),
-// which the gate honors (CodexOverrule.Covers); nil reads none. Clock nil
+// which the gate honors (CodexOverrule.Covers); nil reads none.
+// AccountSwitched reads there when a click in Slack switched the account of
+// an agent kind's CLI (zero for never; checkSwitched); nil reads none. Clock nil
 // is time.Now; Log nil discards.
 type Deps struct {
-	Config        *config.Config
-	Layout        paths.Layout
-	Herdr         agents.Herdr
-	Store         *store.Store
-	Registry      *registry.Registry
-	Runner        execx.Runner
-	Memory        func(ctx context.Context) engine.MemorySample
-	MayStart      func() (who, what string, ok bool)
-	MayPrompt     func() (who, what string, ok bool)
-	IdentityEnv   func(name string) (map[string]string, error)
-	FixerEnv      func(identity string) map[string]string
-	CodexOverrule func(ctx context.Context) (time.Time, error)
-	Clock         func() time.Time
-	Log           *slog.Logger
+	Config          *config.Config
+	Layout          paths.Layout
+	Herdr           agents.Herdr
+	Store           *store.Store
+	Registry        *registry.Registry
+	Runner          execx.Runner
+	Memory          func(ctx context.Context) engine.MemorySample
+	MayStart        func() (who, what string, ok bool)
+	MayPrompt       func() (who, what string, ok bool)
+	IdentityEnv     func(name string) (map[string]string, error)
+	FixerEnv        func(identity string) map[string]string
+	CodexOverrule   func(ctx context.Context) (time.Time, error)
+	AccountSwitched func(ctx context.Context, kind string) (time.Time, error)
+	Clock           func() time.Time
+	Log             *slog.Logger
 	// OperatorEnv is the gh selection of the panes of a task in repo that
 	// act as you (every role without an identity of its own, the task's
 	// liaison): the gh config dir of the repository owner's gh identity

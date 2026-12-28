@@ -1388,6 +1388,20 @@ func TestTheFactoryReadsYourCodexOverruleInMagnumsRegistry(t *testing.T) {
 	}
 }
 
+// Likewise the time of the last switch of an agent kind's account from a
+// click in Slack, each kind's own.
+func TestTheFactoryReadsASwitchOfAnAccountInMagnumsRegistry(t *testing.T) {
+	l, st := magnumLayout(t)
+	at := time.Date(2026, 12, 28, 11, 3, 0, 0, time.UTC)
+	setKV(t, st, store.KVToolSwitchedAt("claude"), store.FormatTime(at))
+	m := NewMagnum(l, config.Defaults())
+	for kind, want := range map[string]time.Time{"claude": at, "codex": {}} {
+		if got, err := m.AccountSwitched(t.Context(), kind); err != nil || !got.Equal(want) {
+			t.Errorf("%s: %v, %v; want %v", kind, got, err, want)
+		}
+	}
+}
+
 // The factory's look reads magnum's facts of a PR in magnum's registry
 // (MagnumFixes.FixLook), and once per tick the watches' polls and magnum's
 // pause spans (LookPass), as the engine's look reads them in its own: the

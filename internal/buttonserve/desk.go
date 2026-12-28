@@ -34,6 +34,7 @@ type request struct {
 	done           string // the words of a stored one, which the channel reads
 	result         string
 	used, expired  bool // why it failed: another click or magnum was first; the daemon did not run in time
+	began          bool // it did something that may stand, whatever its end: result says it all
 	created        time.Time
 }
 
@@ -52,6 +53,12 @@ func (s *Server) desk(act waitact.Act) (desk, error) {
 			return nil, err
 		}
 		return reviewDesk{st, s}, nil
+	case waitact.ActSwitchAccount:
+		st, err := s.openMagnum(true)
+		if err != nil {
+			return nil, err
+		}
+		return accountDesk{reviewDesk{st, s}}, nil
 	}
 	return nil, fmt.Errorf("a button of an unknown kind (%q)", act)
 }

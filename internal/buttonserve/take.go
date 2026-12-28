@@ -238,12 +238,17 @@ func (s *Server) step(ctx context.Context, c click) (*buttonwire.Result, error) 
 		return &buttonwire.Result{State: buttonwire.StateDone, Words: q.done}, nil
 	case q.failed:
 		return failed(ctx, d, c.offer, *q)
-	case asked.Sub(q.created) > requestOver: // no daemon takes it any more, also one that only looks alive
+	case !q.began && asked.Sub(q.created) > requestOver: // no daemon takes it any more, also one that only looks alive
 		r := refused(fmt.Sprintf(wordsTooLate, d.daemon()))
 		return &r, nil
 	}
 	words := wordsRuns
-	if !d.alive() {
+	switch alive := d.alive(); {
+	case q.began && alive:
+		words = wordsSwitches
+	case q.began:
+		words = fmt.Sprintf(wordsSwitchStopped, d.daemon())
+	case !alive:
 		words = fmt.Sprintf(wordsStopped, d.daemon(), at(q.created.Add(requestLife)))
 	}
 	return nil, s.j.say(ctx, c.receipt, words)
@@ -281,6 +286,10 @@ func (s *Server) first(ctx context.Context, d desk, c click) (*buttonwire.Result
 // failed is the outcome of a request the daemon refused. The registry says whether the wait is over; while it is not,
 // the buttons still stand.
 func failed(ctx context.Context, d desk, o offer, q request) (*buttonwire.Result, error) {
+	if q.began {
+		r := refused(says(q.result, d.daemon()+" could not finish it."))
+		return &r, nil
+	}
 	over, err := d.unfit(ctx, o)
 	if err != nil {
 		return nil, err
