@@ -268,13 +268,13 @@ func TestAClickForAnAccountIsRefusedWhenItsPauseOrTheAccountsChanged(t *testing.
 		"another account":        {change: func(r *switchRig, _ *AccountPayload) { r.cl.active = "third" }, words: "the active account is “third” now"},
 		"no room any more":       {change: func(r *switchRig, _ *AccountPayload) { r.cl.used["spare"] = 95 }, words: "has room now"},
 		"an account it has not":  {change: func(_ *switchRig, p *AccountPayload) { p.Expect.To = "-h" }, words: "has room now"},
-		"clauth names no active": {change: func(r *switchRig, _ *AccountPayload) { r.cl.active = "" }, words: "could not read the accounts"},
+		"clauth names no active": {change: func(r *switchRig, _ *AccountPayload) { r.cl.active = "" }, words: "the accounts could not be read"},
 		"a role's own login": {change: func(r *switchRig, _ *AccountPayload) {
 			r.cfg.Factory.Roles = append(r.cfg.Factory.Roles, config.Role{Name: "x", Kind: agents.KindCodex, Env: map[string]string{"CODEX_HOME": "/other"}})
 		}, words: "a login of its own"},
-		"clauth does not read":    {change: func(r *switchRig, _ *AccountPayload) { r.cl.err = errors.New("no file") }, words: "could not read the accounts"},
+		"clauth does not read":    {change: func(r *switchRig, _ *AccountPayload) { r.cl.err = errors.New("no file") }, words: "the accounts could not be read"},
 		"a click of long ago":     {change: func(r *switchRig, _ *AccountPayload) { r.advance(clickTTL + time.Second) }, words: "waited longer than"},
-		"the login does not read": {change: func(r *switchRig, _ *AccountPayload) { r.login.err = usage.ErrNoLogin }, words: "could not read the accounts"},
+		"the login does not read": {change: func(r *switchRig, _ *AccountPayload) { r.login.err = usage.ErrNoLogin }, words: "the accounts could not be read"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newSwitchRig(t, agents.KindCodex)

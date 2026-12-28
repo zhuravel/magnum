@@ -227,7 +227,7 @@ func (e *Engine) switchAccount(ctx context.Context, p AccountPayload, created ti
 func (e *Engine) claimSwitch(ctx context.Context, p AccountPayload, created time.Time) (AccountSwitch, error) {
 	unread := func(err error) (AccountSwitch, error) {
 		e.warnUnlessStopped(ctx, err, "a click for another account: nothing was done", "receipt", p.Receipt)
-		return AccountSwitch{}, errors.New("Magnum could not read the accounts: its log says why")
+		return AccountSwitch{}, errors.New("the accounts could not be read: the log of Magnum says why")
 	}
 	refuse := func(why string) (AccountSwitch, error) { return AccountSwitch{}, errors.New(why) }
 	x, now := *p.Expect, e.now()

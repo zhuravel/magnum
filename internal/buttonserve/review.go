@@ -19,7 +19,7 @@ import (
 // openMagnum opens magnum's registry, which it never creates and never migrates.
 func (s *Server) openMagnum(queryOnly bool) (*store.Store, error) {
 	return store.OpenWith(s.o.MagnumDB, store.Options{QueryOnly: queryOnly, MustExist: true, BeforeMigrate: func(from, to int) error {
-		return fmt.Errorf("Magnum's registry is at schema %d and this build reads %d", from, to)
+		return fmt.Errorf("the registry of Magnum is at schema %d and this build reads %d", from, to)
 	}})
 }
 
