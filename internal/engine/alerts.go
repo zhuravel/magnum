@@ -32,17 +32,20 @@ const kvAlertsSoftWindow = "alerts.codex_soft_window"
 
 // spool writes r (its time the engine's now when unset) unless this is a dry
 // run or the spool is off. A failed write is a warning: the spool is the
-// watcher's, and the daemon's work goes on without it.
-func (e *Engine) spool(r alertspool.Record) {
+// watcher's, and the daemon's work goes on without it. It reports whether
+// the record was written.
+func (e *Engine) spool(r alertspool.Record) bool {
 	if e.d.DryRun || !e.d.Alerts.On() {
-		return
+		return false
 	}
 	if r.At.IsZero() {
 		r.At = e.now()
 	}
 	if err := e.d.Alerts.WriteLogged(e.log, r); err != nil { // a failed prune alone is logged once there
 		e.log.Warn("alert spool: record not written", "kind", r.Kind, "err", err)
+		return false
 	}
+	return true
 }
 
 // spoolPR is spool of a record that names pr of the repository full, with
@@ -108,6 +111,40 @@ func (e *Engine) spoolSoftCap(ctx context.Context, level usage.Level, snap usage
 	}
 	e.setKV(ctx, kvAlertsSoftWindow, window)
 	e.spoolPause(alertspool.CodexBudget, agents.KindCodex, string(alertspool.ReasonSoft), w.ResetsAt, spoolPct(snap.Used()), spoolPct(soft))
+}
+
+// kvAlertsPhone is since when the phone channel fails, as the spool's
+// phone_failed says it: the spool has that record, and phone_recovered is
+// due when the channel takes a message again.
+const kvAlertsPhone = "alerts.phone_failed"
+
+// spoolPhone writes phone_failed when the phone channel ([herdr]
+// urgent_push) began to fail, whoever sent the message (the registry's
+// store.KVPhoneFailed: this daemon, the nudge job), and phone_recovered once
+// it took one again: the channel cannot say of itself that it is dead. Each
+// is written once per failure, also across a restart: what was said is kept
+// only once its record is written, so a failed write is made again at the
+// next tick. While the key is unset nothing is said, and what was said stays.
+func (e *Engine) spoolPhone(ctx context.Context) {
+	if e.d.DryRun || !e.d.Alerts.On() || !e.phoneOn() {
+		return
+	}
+	said, _, saidErr := e.st.GetKV(ctx, kvAlertsPhone)
+	v, _, err := e.st.GetKV(ctx, store.KVPhoneFailed)
+	if saidErr != nil || err != nil {
+		return // read again at the next tick
+	}
+	failure, fails := store.ParsePhoneFailure(v)
+	switch since := store.FormatTime(failure.Since); {
+	case fails && said != since:
+		if e.spool(alertspool.Record{Kind: alertspool.PhoneFailed, Reason: alertspool.ReasonOf(failure.Result)}) {
+			e.setKV(ctx, kvAlertsPhone, since)
+		}
+	case !fails && said != "":
+		if e.spool(alertspool.Record{Kind: alertspool.PhoneRecovered}) {
+			e.delKV(ctx, kvAlertsPhone)
+		}
+	}
 }
 
 // spoolBeat replaces the daemon's heartbeat at the end of a tick, with the

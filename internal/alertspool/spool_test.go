@@ -65,7 +65,7 @@ func TestEveryKindAndReasonOfTheContractIsAccepted(t *testing.T) {
 	if want := fmt.Sprintf("%d-review-%s.json", at.UnixNano(), Kinds()[0]); got[0] != want {
 		t.Errorf("first record named %s, want %s", got[0], want)
 	}
-	if len(Kinds()) != 18 || len(Reasons()) != 7 {
+	if len(Kinds()) != 20 || len(Reasons()) != 10 {
 		t.Errorf("contract v1 has 18 kinds and 7 reasons, the package %d and %d", len(Kinds()), len(Reasons()))
 	}
 }
@@ -431,6 +431,8 @@ var goldens = map[string]Record{
 	"self_approved.json":     {At: at, Kind: SelfApproved, PR: new(123)},
 	"round_overdue.json":     {At: at, Kind: RoundOverdue, PR: new(123), Count: new(2)},
 	"review_needs_you.json":  {At: at, Kind: ReviewNeedsYou, Count: new(2)},
+	"phone_failed.json":      {At: at, Kind: PhoneFailed, Reason: ReasonRefused},
+	"phone_recovered.json":   {At: at, Kind: PhoneRecovered},
 	"kind_paused-budget_cap.json": {At: at, Kind: KindPaused, Tool: "codex", Reason: ReasonBudgetCap,
 		Until: time.Date(2026, 1, 5, 0, 0, 0, 0, time.UTC), Pct: new(96.0), Cap: new(95.0)},
 }

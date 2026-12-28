@@ -5087,6 +5087,8 @@ const (
 	SelfApproved    Kind = "self_approved"     // magnum approved a PR as your own account (pr)
 	RoundOverdue    Kind = "round_overdue"     // a PR's review round is due and has not started past its bound (pr, count: whole hours since it was due)
 	ReviewNeedsYou  Kind = "review_needs_you"  // the number of the review daemon's waits on you changed (count)
+	PhoneFailed     Kind = "phone_failed"      // the phone channel takes no message (reason refused, timed_out or program_missing)
+	PhoneRecovered  Kind = "phone_recovered"   // and takes one again
 )
     The kinds of contract v1.
 
@@ -5157,6 +5159,12 @@ const (
 	ReasonHooksReview   Reason = "hooks_review"
 	ReasonSoft          Reason = "soft"
 	ReasonHard          Reason = "hard"
+	// How the last message to a phone channel that fails ended
+	// (PhoneFailed): its program or server said no (a pairing that was
+	// revoked, say), it gave no answer in time, or its program is not there.
+	ReasonRefused        Reason = "refused"
+	ReasonTimedOut       Reason = "timed_out"
+	ReasonProgramMissing Reason = "program_missing"
 )
     The reasons of contract v1.
 

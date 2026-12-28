@@ -30600,6 +30600,17 @@ skill versions); people add theirs to the sections before it, at the end of the 
   look the others up in, so `needs-<daemon>.json` holds up to 40 items in 64 KiB (5 in 16 KiB before). The order, the
   fields and contract v1 stay; the last items still go when the bytes run out, and `count` still says how many wait. A
   reader with the old bounds refuses a longer file and shows the count alone, so the reader is updated first.
+- **The alert spool says when the phone channel fails, and when it works again** (2026-12-28). A pairing that the
+  phone app's server revoked made every message fail for hours. Only the log and `magnum needs` said so: a channel
+  cannot say of itself that it is dead, and the machine's watcher sees a program that is not paired, not a pairing
+  that was refused. `phone_failed` (contract v1, additive) carries how the message that began the failure ended:
+  `refused`, `timed_out` or `program_missing`. `phone_recovered` follows when the server took one again. The review
+  daemon writes both at the end of a tick from the failure that the registry keeps (`store.KVPhoneFailed`), so the
+  messages of a nudge job on the same machine count too, and `alerts.phone_failed` keeps what it said across a
+  restart, set only once the record is written. Accepted: a failure that began and ended between two ticks, or while
+  the daemon was down, is not said, since the channel works. Rejected: a record
+  per failed message (the retries would page again and again), and the program's own error text (a record carries no
+  free text).
 
 ## The factory (2026-11-03)
 

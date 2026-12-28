@@ -84,13 +84,15 @@ const (
 	SelfApproved    Kind = "self_approved"     // magnum approved a PR as your own account (pr)
 	RoundOverdue    Kind = "round_overdue"     // a PR's review round is due and has not started past its bound (pr, count: whole hours since it was due)
 	ReviewNeedsYou  Kind = "review_needs_you"  // the number of the review daemon's waits on you changed (count)
+	PhoneFailed     Kind = "phone_failed"      // the phone channel takes no message (reason refused, timed_out or program_missing)
+	PhoneRecovered  Kind = "phone_recovered"   // and takes one again
 )
 
 // Kinds are the kinds of contract v1, in its order.
 func Kinds() []Kind {
 	return []Kind{KindPaused, KindResumed, CodexBudget, KindHeld, DaemonStalled, DaemonRecovered, PanesDown, PanesUp,
 		InfraPaused, ServiceDown, IdentityFailed, GitHubLow, MemoryCritical, DiskLow, FactoryNeedsYou, SelfApproved, RoundOverdue,
-		ReviewNeedsYou}
+		ReviewNeedsYou, PhoneFailed, PhoneRecovered}
 }
 
 // Reason is why a kind paused or a cap was crossed.
@@ -105,12 +107,18 @@ const (
 	ReasonHooksReview   Reason = "hooks_review"
 	ReasonSoft          Reason = "soft"
 	ReasonHard          Reason = "hard"
+	// How the last message to a phone channel that fails ended
+	// (PhoneFailed): its program or server said no (a pairing that was
+	// revoked, say), it gave no answer in time, or its program is not there.
+	ReasonRefused        Reason = "refused"
+	ReasonTimedOut       Reason = "timed_out"
+	ReasonProgramMissing Reason = "program_missing"
 )
 
 // Reasons are the reasons of contract v1, in its order.
 func Reasons() []Reason {
 	return []Reason{ReasonLoginRequired, ReasonUsageLimit, ReasonOverloaded, ReasonBudgetCap, ReasonHooksReview,
-		ReasonSoft, ReasonHard}
+		ReasonSoft, ReasonHard, ReasonRefused, ReasonTimedOut, ReasonProgramMissing}
 }
 
 // ReasonOf is s as a reason of the contract, or "" (null) for a reason it

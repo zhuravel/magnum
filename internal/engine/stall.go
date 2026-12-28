@@ -33,7 +33,8 @@ func (e *Engine) beat() { e.loopBeat.Beat(e.stallNow()) }
 func (e *Engine) endTick(ctx context.Context) {
 	e.setKV(ctx, store.KVDaemonTickEnded, store.FormatTime(e.now()))
 	e.loopBeat.End(e.stallNow())
-	e.spoolBeat() // alerts.go
+	e.spoolPhone(ctx) // alerts.go
+	e.spoolBeat()
 }
 
 // goStallWatch starts the watchdog on a goroutine of its own and returns

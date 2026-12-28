@@ -594,3 +594,68 @@ func newBudgetHarnessWith(t *testing.T, mods ...func(*harness)) (*harness, *fake
 	h := newHarness(t, append([]func(*harness){func(h *harness) { h.d.Usage, h.d.UsageAt = u.read, u.readAt }}, mods...)...)
 	return h, u
 }
+
+// The phone channel cannot say of itself that it is dead: the spool says once
+// that its messages fail, with how the last one ended, also after a restart,
+// and once that one was taken again. Nothing is said of a channel you
+// turned off.
+func TestTheSpoolSaysOnceThatThePhoneFails(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.phone()
+	try := func(result string, gaveUp bool) {
+		t.Helper()
+		if err := h.st.RecordPhoneTries(h.ctx, []store.PhoneTry{{Alert: "test", Key: "test", Try: 3, Result: result}}, gaveUp); err != nil {
+			t.Fatal(err)
+		}
+		h.e.spoolPhone(h.ctx)
+		h.e.spoolPhone(h.ctx)
+		h.clock.Add(time.Minute)
+	}
+	try("refused", false) // the first try alone: it is made again
+	try("refused", true)
+	try("timed_out", true) // the same failure goes on
+	try("accepted", false)
+	try("program_missing", true)
+	push := h.e.d.Notifier.UrgentPush
+	h.e.d.Notifier.UrgentPush = "" // turned off, then on again: a failure from then is said now
+	try("program_missing", true)
+	try("accepted", false)
+	try("refused", true)
+	if recs, _ := spooled(t, dir); len(recs) != 3 {
+		t.Fatalf("%d records with the channel turned off, want the 3 from before", len(recs))
+	}
+	h.e.d.Notifier.UrgentPush = push
+	try("refused", true)
+	recs, _ := spooled(t, dir)
+	if got, want := kinds(recs), []string{"phone_failed", "phone_recovered", "phone_failed", "phone_failed"}; !slices.Equal(got, want) {
+		t.Fatalf("records %v, want %v", got, want)
+	}
+	if a, b := str(recs[0].Reason), str(recs[2].Reason); a != "refused" || b != "program_missing" {
+		t.Fatalf("reasons %q and %q", a, b)
+	}
+}
+
+// A record that could not be written is made again at the next tick.
+func TestAPhoneRecordNotWrittenIsMadeAgain(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.phone()
+	if err := h.st.RecordPhoneTries(h.ctx, []store.PhoneTry{{Alert: "test", Key: "test", Try: 3, Result: "refused"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, nil, 0o600); err != nil { // no directory can be made there
+		t.Fatal(err)
+	}
+	h.e.spoolPhone(h.ctx)
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	h.e.spoolPhone(h.ctx)
+	h.e.spoolPhone(h.ctx)
+	recs, _ := spooled(t, dir)
+	if got, want := kinds(recs), []string{"phone_failed"}; !slices.Equal(got, want) {
+		t.Fatalf("records %v, want %v", got, want)
+	}
+}
