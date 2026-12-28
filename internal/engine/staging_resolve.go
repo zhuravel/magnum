@@ -68,6 +68,9 @@ const (
 	// resolveWaitFor bounds a job's wait for its turn and its slot: with
 	// resolveRunFor it stays under the deploy's own wait (2 hours).
 	resolveWaitFor = time.Hour
+	// resolveGemsFor bounds a job's install of gems (installGems), so that
+	// its agent has time left.
+	resolveGemsFor = 15 * time.Minute
 	// resolveKeep is how long an ended job's row stays: the deploy reads
 	// its Result while the effect is live, never 2 hours after its Start.
 	resolveKeep = 48 * time.Hour
@@ -329,11 +332,12 @@ var errResolveEnded = errors.New("the job ended meanwhile")
 
 // save writes job's row as the worker has it, keeping a Cancel that came
 // since the worker read it; a row that ended meanwhile is left as it is
-// (errResolveEnded), never brought back to life.
+// (errResolveEnded), never brought back to life. The row is read also when
+// ctx ended, as a Cancel's mark and the end of ctx come together.
 func (r *stagingResolver) save(ctx context.Context, e *Engine, job *resolveJob) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if cur, ok, err := e.resolveJob(ctx, job.ID); err == nil && ok {
+	if cur, ok, err := e.resolveJob(context.WithoutCancel(ctx), job.ID); err == nil && ok {
 		if !cur.live() {
 			return errResolveEnded
 		}
@@ -347,7 +351,7 @@ func (r *stagingResolver) save(ctx context.Context, e *Engine, job *resolveJob) 
 func (r *stagingResolver) end(ctx context.Context, e *Engine, job *resolveJob, state, why string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if cur, ok, err := e.resolveJob(ctx, job.ID); err == nil && ok && !cur.live() {
+	if cur, ok, err := e.resolveJob(context.WithoutCancel(ctx), job.ID); err == nil && ok && !cur.live() {
 		*job = cur
 		return nil
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -463,6 +464,47 @@ func (m *Manager) deps(ctx context.Context, slot store.Slot, pool config.Pool, t
 		return err
 	}
 	return m.d.Store.UpdateSlotFields(ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("lock_sha", lock) })
+}
+
+// shellJoins splits a command line into the commands it joins; the & of a
+// redirection (2>&1, &>file: shellRedirects) joins none.
+var (
+	shellJoins     = regexp.MustCompile(`[&;|\n]+`)
+	shellRedirects = strings.NewReplacer(">&", ">", "&>", ">")
+)
+
+// InstallGems runs those of pool.post_checkout's commands that install gems
+// in slot, for the lockfile of the tree it holds now, which no checkout step
+// put there (the tip of a staging branch, for the staging resolver). Bundler
+// only adds: the gems of the slot's own commit stay, so lock_sha still holds.
+// The other commands do not run, since one may replace a directory of the
+// checkout (node_modules) that its next user counts on. It refuses the
+// lockfiles deps refuses (lockHash).
+func (m *Manager) InstallGems(ctx context.Context, slot store.Slot, pool config.Pool) error {
+	commands := GemCommands(pool)
+	if slot.Kind != store.SlotKindPool || len(commands) == 0 {
+		return nil
+	}
+	if m.d.DryRun {
+		m.dryRun("install the gems of %s's checkout", slot.Name)
+		return nil
+	}
+	if _, err := lockHash(slot.Path, commands); err != nil {
+		return err
+	}
+	return m.runScripts(ctx, slot, pool.SlotEnv(slot.Name), commands, "gems", SlotLog(slot.Name), DepsTimeout)
+}
+
+// GemCommands are pool's post_checkout commands that InstallGems runs: the
+// lines that hold nothing but `bundle check` and `bundle install`. A line
+// that also runs another installer is left out whole.
+func GemCommands(pool config.Pool) []string {
+	return slices.DeleteFunc(slices.Clone(pool.PostCheckout), func(line string) bool {
+		return slices.ContainsFunc(shellJoins.Split(shellRedirects.Replace(line), -1), func(c string) bool {
+			f := strings.Fields(c)
+			return len(f) < 2 || f[0] != "bundle" || (f[1] != "check" && f[1] != "install")
+		})
+	})
 }
 
 // markSchema sets dirty_schema when HEAD changes pool.schema_paths relative to

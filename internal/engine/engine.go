@@ -305,6 +305,9 @@ type Slots interface {
 	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
 	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
+	// InstallGems adds the gems the tree the slot holds now locks, with the
+	// pool's own commands (the staging resolver's tip: installGems).
+	InstallGems(ctx context.Context, slot store.Slot, pool config.Pool) error
 	// PinTools gives the slots in use that still name a selector the versions
 	// their pool adopted; ToolCandidate and TryTool move a pool to a newer tool version once it
 	// passed a trial in one free slot (tool_trials.go).

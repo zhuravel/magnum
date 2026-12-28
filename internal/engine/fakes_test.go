@@ -2368,6 +2368,8 @@ type fakeSlots struct {
 	onRelease func(slot store.Slot)
 	// emptyErr is what EmptyDatabases fails with, after recording the call.
 	emptyErr error
+	gemsErr  error  // what InstallGems answers
+	onGems   func() // runs in InstallGems
 	// repairErr makes Repair fail with it as a failed setup step does: the
 	// slot is left provisioning with the error as its last error
 	// (slots.Manager.Repair revives the slot, then provisions it).
@@ -2697,6 +2699,18 @@ func (f *fakeSlots) EmptyDatabases(_ context.Context, slot store.Slot, pool conf
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.emptyErr
+}
+
+// InstallGems records an install of the gems the slot's tree locks; it
+// fails with gemsErr.
+func (f *fakeSlots) InstallGems(_ context.Context, slot store.Slot, _ config.Pool) error {
+	f.record("gems:" + slot.Name)
+	if f.onGems != nil {
+		f.onGems()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.gemsErr
 }
 
 // setSchema records fp loaded from sha on slot id ("" = unknown).

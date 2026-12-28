@@ -10627,6 +10627,10 @@ resolver takes your own PRs only, as the deploy does. The merge stays at
 the resolver cannot resolve (it gave up, a check failed, it ran over its time) fails the deploy with its why, and
 nothing is pushed.
 
+Before the merge, with the slot at the branch's tip, the job runs those of the pool's `post_checkout` commands that run
+`bundle check` or `bundle install` and nothing else, so the gems the staging branch locks are there when the agent
+starts; the agent installs nothing. An install that fails ends nothing: a `slot.gems_failed` warning on the slot says why.
+
 The deploy takes the resolver's merge into its mirror without a fetch: the mirror is treeless and holds hardly any
 file's content, so a fetch from the slot's full clone gets a pack it cannot unpack. It only reads the slot's clone:
 the merge commit, whose parents must be exactly [tip, head] before anything is written, and the mode and content of

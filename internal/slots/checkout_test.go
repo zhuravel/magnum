@@ -760,3 +760,42 @@ func TestCheckoutVerifyReportsAFailedReadOfTheAssignment(t *testing.T) {
 		t.Fatalf("Checkout with an unreadable assignment = %v, want the read's error", err)
 	}
 }
+
+// The staging resolver installs the gems of a staging branch in a PR's slot.
+// Bundler only adds, so the slot still holds the packages of its own commit:
+// no other command runs, and the next checkout of that commit installs
+// nothing.
+func TestInstallGemsLeavesTheSlotsOwnPackages(t *testing.T) {
+	h := newHarness(t)
+	const gems, node = "bundle check >/dev/null || bundle install --jobs 4", "yarn install --frozen-lockfile"
+	h.pool.PostCheckout = []string{gems, node, "yarn bundle"}
+	sl, pr := h.claimedCheckout(8, h.shaPR8)
+	ran := func() [3]int {
+		return [3]int{len(h.scriptCalls(gems)), len(h.scriptCalls(node)), len(h.scriptCalls("yarn bundle"))}
+	}
+	before := ran()
+	if err := h.m.InstallGems(h.ctx, sl, h.pool); err != nil {
+		t.Fatal(err)
+	}
+	want := [3]int{before[0] + 1, before[1], before[2]}
+	if got := ran(); got != want {
+		t.Fatalf("the commands ran %v times, want %v: the gems' once more alone", got, want)
+	}
+	if err := h.m.Checkout(h.ctx, h.slot(sl.Name), pr, h.pool, h.shaPR8); err != nil {
+		t.Fatal(err)
+	}
+	if got := ran(); got != want {
+		t.Errorf("after the next checkout the commands ran %v times, want %v still", got, want)
+	}
+}
+
+// A line that runs another installer beside Bundler would replace what the
+// slot's next user counts on, so it is left out whole.
+func TestGemCommandsAreTheLinesThatRunBundlerAlone(t *testing.T) {
+	want := []string{"bundle check >/dev/null 2>&1 || bundle install --jobs 4", "bundle  install", "bundle check &>/dev/null || bundle install"}
+	pool := config.Pool{PostCheckout: append(slices.Clone(want), "bundle install && npm ci", "yarn bundle install", "bundle install & npm ci", "bundle install --jobs 4& npm ci",
+		"bundle exec rake assets", "bundle", "")}
+	if got := GemCommands(pool); !slices.Equal(got, want) {
+		t.Errorf("GemCommands = %q, want %q", got, want)
+	}
+}

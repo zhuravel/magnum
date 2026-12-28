@@ -51329,6 +51329,23 @@ beside calls alone, and the raise's words come before the call's, so the raise h
   decided by time.
 - Tests: `fix_open_aside_test.go` (factory), `aside_test.go` (fixwork), `needs_ask_test.go` (cli).
 
+### The staging resolver installs the staging branch's gems before its agent starts (2026-12-29)
+
+- The failure: on 2026-12-28 two staging deploys of one PR ended with "the agent gave up: … Bundler::GemNotFound". The
+  staging branch locked newer gems than the review slot had, the resolver's prompt forbids its agent to install
+  anything, and nothing else installed them. Each later deploy would have ended the same way.
+- The change: with the slot at the staging branch's tip, before the merge, the job runs those of the pool's
+  `post_checkout` commands that run `bundle check` or `bundle install` alone (`slots.Manager.InstallGems`), for at most
+  15 minutes. A second resync drops what Bundler rewrote; then come the merge, the databases and the agent. An install
+  that fails ends no job: `slot.gems_failed` warns with the reason.
+- Rejected: all of `post_checkout`. `node_modules` lies in the checkout and an install replaces it, so the slot's next
+  round, fix job or `magnum open` would work with the staging branch's packages unless each installs its own again,
+  and an install when the job ends can lose the job's outcome to a restart. Bundler only adds gems, so the slot's own
+  stay. A conflict whose specs need newer npm packages than the slot's still makes the agent give up.
+- Rejected: installing for the merge itself. A `Gemfile.lock` in conflict holds markers, and the gems that only the PR
+  adds were installed for its review.
+- Rejected: letting the agent install. It would run commands of its own choice.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

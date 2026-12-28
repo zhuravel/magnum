@@ -17894,6 +17894,9 @@ type Slots interface {
 	// reset_db: emptyDatabases).
 	RecreateDatabases(ctx context.Context, slot store.Slot, pool config.Pool) error
 	EmptyDatabases(ctx context.Context, slot store.Slot, pool config.Pool, why string) error
+	// InstallGems adds the gems the tree the slot holds now locks, with the
+	// pool's own commands (the staging resolver's tip: installGems).
+	InstallGems(ctx context.Context, slot store.Slot, pool config.Pool) error
 	// PinTools gives the slots in use that still name a selector the versions
 	// their pool adopted; ToolCandidate and TryTool move a pool to a newer tool version once it
 	// passed a trial in one free slot (tool_trials.go).
@@ -47633,6 +47636,11 @@ func FreedPath(id int64, path string) string
     so gitx refuses it as a worktree or a clone, and IsFreedPath lets every
     reader of the slots' paths skip it.
 
+func GemCommands(pool config.Pool) []string
+    GemCommands are pool's post_checkout commands that InstallGems runs:
+    the lines that hold nothing but `bundle check` and `bundle install`.
+    A line that also runs another installer is left out whole.
+
 func IsFreedPath(path string) bool
     IsFreedPath reports whether path is a FreedPath.
 
@@ -48125,6 +48133,15 @@ func (m *Manager) HumanEvidence(ctx context.Context, sl store.Slot) (string, err
     last checkout. "" when nothing says so. Live evidence (a human's agent or
     process in the slot) is Guard's; read-only, for planners that want to show
     what a release or removal would hold on.
+
+func (m *Manager) InstallGems(ctx context.Context, slot store.Slot, pool config.Pool) error
+    InstallGems runs those of pool.post_checkout's commands that install gems in
+    slot, for the lockfile of the tree it holds now, which no checkout step put
+    there (the tip of a staging branch, for the staging resolver). Bundler only
+    adds: the gems of the slot's own commit stay, so lock_sha still holds. The
+    other commands do not run, since one may replace a directory of the checkout
+    (node_modules) that its next user counts on. It refuses the lockfiles deps
+    refuses (lockHash).
 
 func (m *Manager) MainClonePath(ctx context.Context, watch config.Watch, repo string) (mainClone string, found bool, err error)
     MainClonePath is where repo "owner/name" lives under the watch's clone_root:

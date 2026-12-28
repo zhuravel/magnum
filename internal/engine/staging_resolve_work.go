@@ -28,8 +28,9 @@ package engine
 // sides renamed apart: git leaves no marker there for the daemon's checks
 // to find), and `git merge --no-commit --no-ff <head>` leaves the same
 // conflicts in the work tree. The untracked files the slot holds before the
-// merge are noted, so the job's own are told apart. When the repository
-// configures load commands (resolveLoads: its prepare commands, else its
+// merge are noted, so the job's own are told apart. Before the merge the
+// pool's own commands add the gems the tip locks (installGems). When the
+// repository configures load commands (resolveLoads: its prepare commands, else its
 // pool's reset_db; offered only in a pool slot whose pool reloads on a
 // schema change), which the agent runs to load the merge's schema into the
 // slot's databases, the slot's recorded schema is forgotten and
@@ -422,10 +423,7 @@ func (w *resolveWork) prepare(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := e.d.Slots.Resync(ctx, slot, job.TargetTip); err != nil {
-		if _, held := slots.AsHold(err); held {
-			return resolveFail("slot %s cannot be put at %s: %s", slot.Name, textx.ShortSHA(job.TargetTip), oneLine(err.Error(), 200))
-		}
+	if err := w.toTip(ctx, slot); err != nil {
 		return err
 	}
 	if _, err := w.git.RevParse(ctx, slot.Path, job.Head+"^{commit}"); err != nil {
@@ -447,6 +445,9 @@ func (w *resolveWork) prepare(ctx context.Context) error {
 	if err := w.refuseConflicts(ctx, slot.Path); err != nil {
 		return err
 	}
+	if err := w.installGems(ctx, slot); err != nil {
+		return err
+	}
 	untracked, err := w.git.UntrackedFiles(ctx, slot.Path)
 	if err != nil {
 		return err
@@ -464,6 +465,47 @@ func (w *resolveWork) prepare(ctx context.Context) error {
 	}
 	job.MergeTree, job.Conflicts, job.Phase = tree, want, resolvePhaseAgent
 	return w.say(ctx, fmt.Sprintf("the merge conflicts in %s in slot %s; its agent starts", textx.Count(len(want), "path", "paths"), slot.Name))
+}
+
+// installGems adds the gems that the target's tip locks to those of slot,
+// the job's, which holds the tip (Slots.InstallGems): the agent may install
+// nothing, and without a gem the merge's Gemfile.lock names no command of
+// the repository starts, the schema's load first. Until 2026-12-29 every
+// deploy to a staging branch with newer gems than the slot's ended so. The
+// tip and not the merge: a Gemfile.lock in conflict holds markers, and the
+// gems that only the PR adds were installed for its review. What Bundler
+// rewrites of the lockfile goes with a second Resync. An install that fails
+// ends nothing: a slot.gems_failed warning says why, and the agent's own
+// commands show whether what it needs is there.
+func (w *resolveWork) installGems(ctx context.Context, slot store.Slot) error {
+	job, e := w.job, w.e
+	pool := e.cfg.PoolFor(job.Repo)
+	if pool == nil || slot.Kind != store.SlotKindPool || len(slots.GemCommands(*pool)) == 0 {
+		return nil
+	}
+	if err := w.say(ctx, fmt.Sprintf("installs the gems of %s in slot %s", job.Target, slot.Name)); err != nil {
+		return err
+	}
+	left := job.Began.Add(resolveRunFor).Sub(e.now())
+	gctx, cancel := context.WithTimeout(ctx, min(resolveGemsFor, left))
+	defer cancel()
+	if err := e.d.Slots.InstallGems(gctx, slot, *pool); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		e.event(ctx, "warn", "slot:"+slot.Name, "slot.gems_failed",
+			"the staging resolver of "+job.label()+" could not install the gems of "+job.Target+": "+oneLine(err.Error(), 300), nil)
+	}
+	return w.toTip(ctx, slot)
+}
+
+// toTip puts slot, the job's, at the target's tip.
+func (w *resolveWork) toTip(ctx context.Context, slot store.Slot) error {
+	err := w.e.d.Slots.Resync(ctx, slot, w.job.TargetTip)
+	if _, held := slots.AsHold(err); held {
+		return resolveFail("slot %s cannot be put at %s: %s", slot.Name, textx.ShortSHA(w.job.TargetTip), oneLine(err.Error(), 200))
+	}
+	return err
 }
 
 // offerLoad readies slot, the job's, for its agent's load of the merge's
@@ -965,11 +1007,8 @@ func (w *resolveWork) putSlotBack(ctx context.Context) string {
 			return strings.Join(append(notes, fmt.Sprintf("slot %s not put back at %s: %s", slot.Name, textx.ShortSHA(at), oneLine(err.Error(), 200))), "; ")
 		}
 	}
-	if len(notes) > 0 && !job.Claimed {
-		return strings.Join(notes, "; ")
-	}
 	if !job.Claimed {
-		return ""
+		return strings.Join(notes, "; ")
 	}
 	pool := e.cfg.PoolFor(slot.RepoFullName)
 	if pool == nil {
