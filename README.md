@@ -4447,8 +4447,9 @@ Every task is a role, so its model and effort live in its `[[role]]` block in yo
 there overrides the built-in role of the same name key by key, so it needs only the keys you change.
 `model` picks the model (else the kind's `default_model`, else the CLI's own), `effort` the reasoning
 effort of first reviews and `rereview_effort` that of re-reviews of new commits. Claude roles get both as
-`--model` and `--effort` at launch and on every resume, so a role without them runs at your own Claude
-Code `model` and `effortLevel` settings, and a resumed conversation keeps the model it started on. `codex-review` is a
+`--model` and `--effort` at launch and on every resume. A Claude role without a model runs `opus`, the
+`default_model` of `[kinds.claude]` (`""` there means your own Claude Code `model`), one without an effort at your
+own `effortLevel`, and a resumed conversation keeps the model it started on. `codex-review` is a
 shell role that runs `codex review`: its command passes the role's `model` as `-c model=…` (only when it
 has one; else Codex's own model) and its `effort` (`high` by default) as `-c model_reasoning_effort=…`,
 so it never runs at the effort of your global Codex config (it did, at `xhigh`, for 23% of the Codex
@@ -4554,7 +4555,7 @@ take the spend level the same way: their kind's level, else `[pipeline] spend`, 
 the built-in factory roles that your `[[factory.role]]` blocks do not set, and its `[spend.<level>]` table,
 which names a factory role as it names a review role (`fx-judge = { model = "fable" }`). The notch changes no
 model, so under `medium`, and under any level whose table names no factory role, each one runs the model
-config.defaults.toml gives it: `opus` for `fx-judge` and `fx-writer`, the CLI's default for the others.
+config.defaults.toml gives it: `opus` for the Claude roles, Codex's own default for the others.
 Under `high` every built-in factory role but `fx-history` runs at `xhigh` (`fx-judge` and `fx-critic` already
 do, and `fx-history` keeps `medium` at every level: a history summary gains little from more thought), so
 `magnum factory install` after a switch to `high` makes the factory's agents think longer. A level of your own
@@ -7221,7 +7222,7 @@ second_judge = "wide"                # after a clean round of a Codex judge, one
 left_blocks = false                  # true: P3 defects a round leaves open block the loop's exit as P2 ones do (default false)
 
 [factory.finding_verdict]            # one short model call judges the optional findings of your own PRs nobody works on
-command = ["claude", "-p", "--model", "opus", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"]
+command = ["claude", "-p", "--model", "opus", "--effort", "medium", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"]
                                      # the prompt arrives on stdin; give the model no tools ([] = no finding is judged)
 timeout = "4m"                       # a call past it posts nothing and is tried again
 prompt = "finding-verdict.md"

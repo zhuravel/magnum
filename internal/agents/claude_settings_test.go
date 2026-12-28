@@ -79,6 +79,7 @@ const userSettings = `{
 // new sessions: the file is byte for byte what it was.
 func TestSwitchModelRestoresTheUsersDefaultModel(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.started()
 	e.claudeScreen(false, "")
 	path := e.claudeSettings(userSettings)

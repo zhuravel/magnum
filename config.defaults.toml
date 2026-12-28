@@ -1029,7 +1029,8 @@ status_comment_note = ""          # a line of yours under the status comment whi
 # fallback_models = ["opus", "sonnet"]  # switched to in order, once each per run, then back after the limit ends;
 #                                     # a pane job (curator, retro, editor) starts again once on the first free one;
 #                                     # a role's own fallback_models replace this list
-# default_model = ""                  # the model of claude roles without their own `model` ("" = the CLI's)
+# default_model = "opus"              # the model of claude roles without their own `model`, so that none runs on the
+#                                     # default of the account the machine has ("" = the CLI's)
 # reset_model = "default"             # the switch_model argument back to the CLI's default (no model set)
 # exit_keys = ["/", "e", "x", "i", "t", "enter"]   # /exit, one key each (herdr's send-keys takes key combos,
 #                                     # no word): a hard park (a fresh start's second try, an abort's last) sends
@@ -1429,7 +1430,7 @@ enabled = true                    # false turns it off; `magnum heartbeat --dry-
 [factory.finding_verdict]         # on your own PR whose fix loop rests, one short model call judges the optional findings
                                   # (P3s, simplifications) nobody answered: worth a fix (the fixer takes them up, once a
                                   # PR), or not, with the reason and the risk posted in the thread
-command = ["claude", "-p", "--model", "opus", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"]
+command = ["claude", "-p", "--model", "opus", "--effort", "medium", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"]
                                   # the prompt arrives on stdin; the model must get no tools: the prompt holds the PR's
                                   # text. [] = none is judged, and none is answered without a fixer
 timeout = "4m"                    # a call that fails or runs out of time posts nothing and is tried again

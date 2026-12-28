@@ -30541,6 +30541,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
     agent on the server runs as the same user and can reach the socket, so the list must hold no page that acts by
     being opened.
   - A newer connection takes the socket over: one that hangs keeps nobody out.
+- **A Claude role without a model runs `opus` (2026-12-28).** Fourteen default roles named none and ran on the default
+  of the account they found: Opus on the laptop, Sonnet on the server, so the staging walks changed their model with
+  the machine. `[kinds.claude] default_model` is `opus` now, and `[factory.finding_verdict]`'s command names its effort
+  (`medium`). The kind has it, not each role: a role you move to another CLI must not take `opus` along.
 
 ## The factory (2026-11-03)
 

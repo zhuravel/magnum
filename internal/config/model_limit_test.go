@@ -379,8 +379,8 @@ func TestKindDefaultModel(t *testing.T) {
 	if review, ok := cfg.RoleByNameOrAlias(nil, RoleCodexReview); !ok || cfg.RoleModel(review) != "" {
 		t.Fatalf("a shell role keeps its own model only (codex review takes -c model=...): %q", cfg.RoleModel(review))
 	}
-	if claude, _ := cfg.KindSpec(KindClaude); claude.DefaultModel != "" {
-		t.Fatalf("claude default_model = %q, want none (the CLI's default)", claude.DefaultModel)
+	if claude, _ := cfg.KindSpec(KindClaude); claude.DefaultModel != "opus" {
+		t.Fatalf("claude default_model = %q, want opus (never the account's default)", claude.DefaultModel)
 	}
 }
 

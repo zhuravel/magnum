@@ -125,6 +125,7 @@ func TestASwitchCutShortBacksOutOfItsDialog(t *testing.T) {
 // status line already naming the new model, is recorded.
 func TestASwitchCutShortAfterItTookIsRecorded(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.started()
 	e.claudeScreen(true, "yes")
 	ctx, cancel := e.cancelOn()

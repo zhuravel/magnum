@@ -29,6 +29,7 @@ func (e *env) setRoleFallbacks(r Role, models ...string) {
 // never merge. ModelLimits has no role and names the kind's list.
 func TestARoleFallbackListWinsOverTheKindsInEveryPath(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.setRoleFallbacks(RoleClaude, "sonnet") // the kind's list is opus, sonnet
 	e.limitFable(e.clock.Now().Add(time.Hour))
 
@@ -95,6 +96,7 @@ func TestARoleFallbackListWinsOverTheKindsInEveryPath(t *testing.T) {
 // model: it has no other way to launch on one.
 func TestARoleFallbackListNeedsTheKindsSwitchModel(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.setRoleFallbacks(RoleClaude, "sonnet")
 	e.setKind(KindClaude, func(k *config.Kind) { k.SwitchModel = "" })
 	e.limitFable(e.clock.Now().Add(time.Hour))
@@ -130,6 +132,7 @@ func TestCopyModelLimitsSeedsAnotherRegistry(t *testing.T) {
 	}
 	// A role without a model runs the CLI's default, which the copy names.
 	role.Model = ""
+	e.claudeOnItsOwnModel()
 	if m, fb, _ := LaunchModel(e.ctx, scratch, e.cfg, role, now); m != "opus" || !fb {
 		t.Fatalf("LaunchModel for a role on the CLI default = %q %v, want opus", m, fb)
 	}

@@ -890,6 +890,13 @@ func (e *env) setKind(name string, edit func(k *config.Kind)) {
 	e.cfg.Kinds[name] = k
 }
 
+// claudeOnItsOwnModel leaves the claude roles without a model on the CLI's
+// own default, as [kinds.claude] default_model = "" does.
+func (e *env) claudeOnItsOwnModel() {
+	e.t.Helper()
+	e.setKind(KindClaude, func(k *config.Kind) { k.DefaultModel = "" })
+}
+
 // workspace creates the standard three-pane workspace.
 func (e *env) workspace() Workspace {
 	e.t.Helper()

@@ -96,7 +96,7 @@ func TestStartAgentLaunchesOverTheTerminalShim(t *testing.T) {
 	e, b := newShimEnv(t)
 	script(b, atRest, nil, nil)
 	ws := e.started()
-	want := `run: claude '--name' 'PR #11920 claude-review - talkable' '--effort' 'high' '--strict-mcp-config'`
+	want := `run: claude '--name' 'PR #11920 claude-review - talkable' '--model' 'opus' '--effort' 'high' '--strict-mcp-config'`
 	if typed := b.Typed(ws.Panes[RoleClaude]); len(typed) != 1 || typed[0] != want {
 		t.Fatalf("typed into the review's pane %q, want the launch line once: %q", typed, want)
 	}

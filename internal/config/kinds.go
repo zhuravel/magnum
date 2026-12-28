@@ -651,6 +651,7 @@ func DefaultKinds() map[string]Kind {
 			Name:       []string{"--name", PlaceholderTitle},
 			LoginCheck: "claude auth status", LoginOK: "json:loggedIn",
 			SwitchModel: "/model " + PlaceholderModel, FallbackModels: []string{"opus", "sonnet"}, ResetModel: "default",
+			DefaultModel: "opus", // never the default of the account the machine has
 			// Claude Code loads the checkout's .claude/settings.json (hooks,
 			// env, plugins), .mcp.json, skills, commands, agents, the
 			// CLAUDE.md of each directory and, where a project has no

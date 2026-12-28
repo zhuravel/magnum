@@ -37,7 +37,7 @@ func TestStartAgentFreshWrapperPassesOnlyExtras(t *testing.T) {
 	// operator's own Claude Code effortLevel; --strict-mcp-config keeps the
 	// operator's MCP servers out of it, a wrapper's session too.
 	if c.Name != "mg-11920-claude-review-5d01cf" || c.Kind != "claude" || c.PaneID != ws.Panes[RoleClaude] ||
-		!slices.Equal(c.Args, []string{"--name", "PR #11920 claude-review - talkable", "--effort", "high", "--strict-mcp-config"}) {
+		!slices.Equal(c.Args, []string{"--name", "PR #11920 claude-review - talkable", "--model", "opus", "--effort", "high", "--strict-mcp-config"}) {
 		t.Fatalf("claude start = %+v", c)
 	}
 	if got := e.h.callsWith("WaitIdleShell"); len(got) != 2 {
@@ -91,9 +91,9 @@ func TestStartAgentResumeArgs(t *testing.T) {
 		probeOutput string
 	}{
 		{"codex wrapper", "auto", RoleJudge, []string{"--x"}, "resume 01a0-uuid -c tui.resume_cwd=current -c model_reasoning_effort=xhigh -c agents.max_concurrent_threads_per_session=2 -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false", "codex: function"},
-		{"claude wrapper", "true", RoleClaude, []string{"--x"}, "--resume c1d2-id --name PR #11920 claude-review - talkable --effort high --strict-mcp-config", ""},
+		{"claude wrapper", "true", RoleClaude, []string{"--x"}, "--resume c1d2-id --name PR #11920 claude-review - talkable --model opus --effort high --strict-mcp-config", ""},
 		{"codex plain", "false", RoleJudge, []string{"--dangerously-bypass-approvals-and-sandbox", "--search"}, "resume 01a0-uuid -c tui.resume_cwd=current -c model_reasoning_effort=xhigh -c agents.max_concurrent_threads_per_session=2 -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --dangerously-bypass-approvals-and-sandbox --search", ""},
-		{"claude plain", "false", RoleClaude, []string{"--dangerously-skip-permissions"}, "--resume c1d2-id --name PR #11920 claude-review - talkable --effort high --strict-mcp-config --dangerously-skip-permissions", ""},
+		{"claude plain", "false", RoleClaude, []string{"--dangerously-skip-permissions"}, "--resume c1d2-id --name PR #11920 claude-review - talkable --model opus --effort high --strict-mcp-config --dangerously-skip-permissions", ""},
 		{"codex no function", "auto", RoleJudge, []string{"--search"}, "resume 01a0-uuid -c tui.resume_cwd=current -c model_reasoning_effort=xhigh -c agents.max_concurrent_threads_per_session=2 -c tool_output_token_limit=65536 -c features.apps=false -c skills.include_instructions=false --search", "codex: command"},
 	}
 	for _, tc := range cases {
@@ -355,7 +355,7 @@ func TestStartAgentSimplifyGetsName(t *testing.T) {
 	if err := e.m.StartAgent(e.ctx, e.pr, e.spec(RoleSimplify), ws.Panes[RoleSimplify], ""); err != nil {
 		t.Fatal(err)
 	}
-	if len(e.h.starts) != 1 || !slices.Equal(e.h.starts[0].Args, []string{"--name", "PR #11920 claude-simplify - talkable", "--strict-mcp-config"}) {
+	if len(e.h.starts) != 1 || !slices.Equal(e.h.starts[0].Args, []string{"--name", "PR #11920 claude-simplify - talkable", "--model", "opus", "--strict-mcp-config"}) {
 		t.Fatalf("simplify start = %+v", e.h.starts)
 	}
 }

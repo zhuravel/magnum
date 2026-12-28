@@ -1063,7 +1063,7 @@ func DefaultFactory() Factory {
 		LocalReview:    FactoryLocalReview{Cycles: 3, ExtraCycles: 2, CapGoOn: 2, MaxRounds: 8, LaterWithout: []string{RoleClaudeSimplify}, SecondJudge: FactorySecondJudgeWide},
 		Heartbeat:      FactoryHeartbeat{Enabled: true},
 		FindingVerdict: FactoryFindingVerdict{Timeout: Duration{4 * time.Minute}, Prompt: "finding-verdict.md",
-			Command: []string{"claude", "-p", "--model", "opus", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"}},
+			Command: []string{"claude", "-p", "--model", "opus", "--effort", "medium", "--tools", "", "--no-session-persistence", "--safe-mode", "--strict-mcp-config"}},
 		Roles: DefaultFactoryRoles(),
 		CodexFallback: map[string]string{"fx-cause": "fx-cause-claude", "fx-critic": "fx-critic-claude", "fx-critic-narrow": "fx-critic-claude",
 			"fx-points-codex": "fx-points"},

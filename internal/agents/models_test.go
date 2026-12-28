@@ -189,6 +189,7 @@ func (e *env) eventsOf(kind string) []store.Event {
 
 func TestNoteModelLimitRecordsLimitAndLearnsDefaultModel(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.started()
 	s := e.session(RoleClaude)
 	l, err := e.m.NoteModelLimit(e.ctx, s, ClassifyAt(fableLimitPane, e.clock.Now()))
@@ -230,6 +231,7 @@ func TestNoteModelLimitRecordsLimitAndLearnsDefaultModel(t *testing.T) {
 
 func TestFallbackModelSkipsLimitedTriedAndCurrent(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.started()
 	s := e.session(RoleClaude)
 	e.limitFable(e.clock.Now().Add(time.Hour))
@@ -249,6 +251,7 @@ func TestFallbackModelSkipsLimitedTriedAndCurrent(t *testing.T) {
 
 func TestSwitchModelTypesCommandWaitsAndRecords(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	ws := e.started()
 	s := e.session(RoleClaude)
 	e.h.reads["mg-11920-claude-review-5d01cf"] = "> /model opus\n  ⎿  Set model to Opus 5.5\n"
@@ -286,6 +289,7 @@ func TestSwitchModelTypesCommandWaitsAndRecords(t *testing.T) {
 
 func TestStartAgentWhileModelLimitedStartsOnFallback(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.limitFable(e.clock.Now().Add(time.Hour))
 	e.started()
 	var claudeArgs, judgeArgs []string
@@ -313,6 +317,7 @@ func TestStartAgentWhileModelLimitedStartsOnFallback(t *testing.T) {
 
 func TestSubmitSwitchesLimitedSessionFirstAndBackAfterExpiry(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	ws := e.started()
 	e.claudeScreen(false, "")
 	e.clock.Add(time.Minute)
@@ -459,6 +464,7 @@ func TestSubmitRebindsLostSessionWhoseAgentIsPresent(t *testing.T) {
 
 func TestSwitchModelConfirmsClaudeSwitchDialog(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel() // the switch is away from the CLI's own
 	e.started()
 	e.claudeScreen(true, "yes")
 	s := e.session(RoleClaude)

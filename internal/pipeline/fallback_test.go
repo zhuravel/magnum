@@ -100,11 +100,20 @@ func wantRun(t *testing.T, r store.Run, state, outcome string) {
 	}
 }
 
+// claudeOnItsOwnModel leaves the claude roles without a model on the CLI's
+// own default, as [kinds.claude] default_model = "" does.
+func (e *env) claudeOnItsOwnModel() {
+	k := e.cfg.Kinds["claude"]
+	k.DefaultModel = ""
+	e.cfg.Kinds["claude"] = k
+}
+
 // A reviewer whose model hit its own cap while the account still has usage
 // continues on the next fallback model: one switch, a "continue" run with the
 // model-fallback prompt, no pause, and the cap remembered for new sessions.
 func TestReviewerModelLimitContinuesOnFallbackModel(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	var limitAt time.Time
 	hit := hitsLimit(fableLimitPane)
 	e.ag.behaviors[agents.RoleClaude] = []behavior{
@@ -178,6 +187,7 @@ func TestReviewerModelLimitContinuesOnFallbackModel(t *testing.T) {
 // prompt counts.
 func TestReviewerSecondModelLimitMovesOnToNextFallback(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.ag.behaviors[agents.RoleClaude] = []behavior{
 		hitsLimit(fableLimitPane), hitsLimit(opusLimitPane), writeReport("## P2 something\n"),
 	}
@@ -238,6 +248,7 @@ func TestReviewerSecondModelLimitMovesOnToNextFallback(t *testing.T) {
 // no switch is made beyond the fallbacks the kind has.
 func TestReviewerModelLimitWithNoFallbackLeftIsAUsageLimit(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.ag.behaviors[agents.RoleClaude] = []behavior{
 		hitsLimit(fableLimitPane), hitsLimit(opusLimitPane), hitsLimit(sonnetLimitPane),
 	}
@@ -316,6 +327,7 @@ func TestReviewerModelLimitOnKindWithoutSwitchCommandIsAUsageLimit(t *testing.T)
 // the model.
 func TestReviewerModelSwitchFailureFallsBackToUsageLimit(t *testing.T) {
 	e := newEnv(t)
+	e.claudeOnItsOwnModel()
 	e.ag.switchErr = errors.New("agents: switch claude-review to opus: agent is \"working\": agent is busy")
 	e.ag.behaviors[agents.RoleClaude] = []behavior{hitsLimit(fableLimitPane)}
 	e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(705, "COMMENTED", "COMMENT").behavior(t)}

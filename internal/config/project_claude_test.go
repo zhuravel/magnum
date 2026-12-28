@@ -36,7 +36,7 @@ func TestClaudeStartsWithoutTheUsersMCPServers(t *testing.T) {
 	file := "/Users/x/.config/magnum/claude-mcp.json"
 	allowed := mustLoad(t, map[string]string{"config.toml": "[kinds.claude]\nmcp_strict = [\"--strict-mcp-config\", \"--mcp-config\", \"" + file + "\"]\n" + minimalConfig})
 	k, _ := allowed.KindSpec(KindClaude)
-	if got := k.Argv(LaunchArgs{Wrapper: true}); !slices.Equal(got, []string{"--strict-mcp-config", "--mcp-config", file}) {
+	if got := k.Argv(LaunchArgs{Wrapper: true}); !slices.Equal(got, []string{"--model", "opus", "--strict-mcp-config", "--mcp-config", file}) {
 		t.Fatalf("mcp_strict with a server file: argv = %q", got)
 	}
 
@@ -59,12 +59,12 @@ func TestClaudeLoadsOnlyTheUserSettingsForAChangedCheckout(t *testing.T) {
 	}
 	paths := []string{"/Users/x/Projects/talkable.review1", "/private/x/talkable.review1"}
 	got := claude.Argv(LaunchArgs{Session: "s-1", Title: "t", Effort: "high", Untrusted: paths})
-	want := []string{"--resume", "s-1", "--name", "t", "--effort", "high", "--strict-mcp-config", "--setting-sources", "user",
+	want := []string{"--resume", "s-1", "--name", "t", "--model", "opus", "--effort", "high", "--strict-mcp-config", "--setting-sources", "user",
 		"--dangerously-skip-permissions"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("argv = %q\nwant %q", got, want)
 	}
-	if got := claude.Argv(LaunchArgs{Effort: "high", Wrapper: true}); !slices.Equal(got, []string{"--effort", "high", "--strict-mcp-config"}) {
+	if got := claude.Argv(LaunchArgs{Effort: "high", Wrapper: true}); !slices.Equal(got, []string{"--model", "opus", "--effort", "high", "--strict-mcp-config"}) {
 		t.Fatalf("an unchanged checkout: argv = %q", got)
 	}
 	// {projects} is optional: a kind's args may keep the project out
