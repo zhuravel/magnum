@@ -180,6 +180,7 @@ type stagingPage struct {
 	status  int
 	console []string
 	text    string
+	expects int // the page's expected_status
 }
 
 // verdictOf writes run's pages (each its shot, its probe with the run's
@@ -206,7 +207,8 @@ func (r *stagingQARig) verdictOf(run stagingQARun, rows []QARow, summary string,
 			}
 		}
 		v.Pages = append(v.Pages, QAPage{ID: "P" + fmt.Sprint(i+1), Path: "/settings/security", State: "signed_in", Side: "after", Shot: shot,
-			Probe: probe, Console: console, Status: pg.status, Checks: []string{"A1"}})
+			Probe: probe, Console: console, Status: pg.status, Checks: []string{"A1"},
+			ExpectedStatus: pg.expects})
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -704,6 +706,80 @@ func TestAServerErrorIsCritical(t *testing.T) {
 	}
 	if got := r.env("void"); !strings.Contains(got.Why, "1 bug") {
 		t.Fatalf("void after a 5xx page: %q, want one bug", got.Why)
+	}
+}
+
+// A 404 that a passed check expects (an address that must be gone) is no
+// bug of a walk; one the page does not name as expected is, and so is any
+// 5xx.
+func TestA404APassedCheckExpectsIsNoBug(t *testing.T) {
+	row := QARow{Check: "A1", Result: QARowPass, Page: "P1", Why: "the address answers 404"}
+	for name, tc := range map[string]struct {
+		status, expects int
+		url             string // where the address led
+		class           string // the bug's class, "" for a pass
+	}{
+		"expected and passed":          {404, 404, voidPage.url, ""},
+		"not named expected":           {404, 0, voidPage.url, QAErrorPage},
+		"a redirect to a missing page": {404, 404, "https://void.example.com/login", QAErrorPage},
+		"a 5xx named expected":         {500, 500, voidPage.url, QAServerError},
+		"a 5xx where a 404 is":         {500, 404, voidPage.url, QAServerError},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newStagingQARig(t)
+			run := r.toWalk("void")
+			r.verdictOf(run, []QARow{row}, "", stagingPage{url: tc.url, status: tc.status, expects: tc.expects, text: "404 Not here"})
+			r.step()
+			got := r.env("void")
+			if tc.class == "" && got.State != StagingQAPassed {
+				t.Fatalf("void %s %q, want passed", got.State, got.Why)
+			}
+			if tc.class != "" && (!strings.Contains(got.Why, "1 bug") || !strings.Contains(got.Why, tc.class)) {
+				t.Fatalf("void %s %q, want one %s", got.State, got.Why, tc.class)
+			}
+		})
+	}
+}
+
+// What makes a 404 expected: the page's own address answered it, every
+// check the page shows passed, no other row names the page, and nothing
+// on it is an exception.
+func TestWhatMakesA404Expected(t *testing.T) {
+	const host = "https://void.example.com"
+	page := QAPage{ID: "P1", Path: "/orders?format=csv", ExpectedStatus: 404, Checks: []string{"A1"}}
+	probe := QAProbe{URL: host + "/orders?format=csv", Status: 404, Title: "404", Text: "The page cannot be found"}
+	pass := []QARow{{Check: "A1", Result: QARowPass, Page: "P1"}}
+	for name, tc := range map[string]struct {
+		change func(*QAPage, *QAProbe)
+		rows   []QARow
+		want   bool
+	}{
+		"the check passed":      {nil, pass, true},
+		"an empty page":         {func(_ *QAPage, p *QAProbe) { p.Title, p.Text = "", "" }, pass, true},
+		"the page has no check": {func(pg *QAPage, _ *QAProbe) { pg.Checks = nil }, pass, false},
+		"a check with no row":   {func(pg *QAPage, _ *QAProbe) { pg.Checks = []string{"A1", "A2"} }, pass, false},
+		"its check failed":      {nil, []QARow{{Check: "A1", Result: QARowFail, Page: "P1"}}, false},
+		"another row is blocked on the page": {nil, append(slices.Clone(pass),
+			QARow{Check: "A2", Result: QARowBlocked, Cause: QACauseApp, Page: "P1"}), false},
+		"a redirect to a missing page": {func(_ *QAPage, p *QAProbe) { p.URL = host + "/login" }, pass, false},
+		"a redirect to another query":  {func(_ *QAPage, p *QAProbe) { p.URL = host + "/orders?format=html" }, pass, false},
+		"a query the walker left out":  {func(pg *QAPage, _ *QAProbe) { pg.Path = "/orders" }, pass, true},
+		"a page the probe cut":         {func(_ *QAPage, p *QAProbe) { p.Truncated = true }, pass, false},
+		"an error's words hidden in an attribute": {func(_ *QAPage, p *QAProbe) {
+			p.HTML = `<main data-i18n="Unhandled Runtime Error"><pre>Not Found</pre></main>`
+		}, pass, true},
+		"an exception in its text": {func(_ *QAPage, p *QAProbe) { p.Text = "Unhandled Runtime Error" }, pass, false},
+		"a trace in a pre": {func(_ *QAPage, p *QAProbe) {
+			p.HTML = `<pre class="t"><span>Traceback</span> (most recent call last)</pre>`
+		}, pass, false},
+	} {
+		pg, p := page, probe
+		if tc.change != nil {
+			tc.change(&pg, &p)
+		}
+		if got := expected404(pg, p, tc.rows); got != tc.want {
+			t.Errorf("%s: expected %v, want %v", name, got, tc.want)
+		}
 	}
 }
 

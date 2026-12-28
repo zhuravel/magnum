@@ -23387,6 +23387,9 @@ type QAPage struct {
 	Console string   `json:"console"`
 	Status  int      `json:"status"`
 	Checks  []string `json:"checks"`
+	// ExpectedStatus is 404 on a staging walk's page whose checks prove that
+	// its address answers 404 (expected404), 0 on any other.
+	ExpectedStatus int `json:"expected_status,omitempty"`
 	// ProbePath is the path the page's probe read (qaProbePath), which the
 	// factory keeps in a run's result (QAResult.Walk) and matches a fixed
 	// defect's page by; a verdict's is never read.

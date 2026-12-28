@@ -51176,6 +51176,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Text that the docs already have is changed when it is touched, not in one sweep: thousands of lines name the command.
   Tests: TestTheTextsOfSlackNameTheProductMagnum (internal/buttonserve), TestANotificationNamesTheProductMagnum
   (internal/notify).
+- **A 404 that a passed check expects is no bug of a staging walk (2026-12-28).** A walk ended with four `error_page`
+  bugs, all false: the pages were CSV addresses that had to answer 404, and the walker's row for that check said PASS.
+  The factory counted every 404. A page of a staging verdict now has `expected_status`: with 404 there, a 404 of the
+  probe at the page's own address (no redirect), a PASS row for every check the page shows, no row on the page that did
+  not pass and no words of an exception in its text or a `<pre>`, `judgeWalk` drops the factory's `error_page` (`expected404`). A PASS
+  alone does not do it: a page that broke beside the one that proves the check would pass unseen. The row's `why` is
+  not read for it, since free text decides nothing here. A 5xx stays a bug whatever the page names, and so does an
+  `error_page` the walker itself reports. The local QA keeps its rule: its verdict has no rows.
 
 ## Learned rules
 

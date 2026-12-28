@@ -10288,7 +10288,8 @@ of P1 or P2 or of a blocking class, and a 5xx (`server_error`, P1, from the page
 written to `qa-bugs.json` beside the verdict and handed to the PR's fixer as a QA-only fix (it writes a failing spec
 first where one shows the bug, pushes with `magnum push`, and magnum re-reviews), at most 2 per env per task; the
 fixer's push is a new head, which needs a new deploy and a new walk. A 5xx page is one bug: its `server_error`
-stays, and the page's `error_page` (the factory's or the walker's) counts in it. A QA fix the fix lane drops before
+stays, and the page's `error_page` (the factory's or the walker's) counts in it. A 404 that a check expects (an address
+that must be gone) is no bug: the walker names it in the page's `expected_status`, and every check of the page passed. A QA fix the fix lane drops before
 its loop begins (no `[[watch]]`, the PR taken out of the fixes, a head that moved) counts toward none of the 2: the
 env needs you, naming the drop, and your retry walks again. A deployment of the env during the walk (its newest
 successful deployment moved, its tip or its time) disturbs it: nothing of it is handed, and the env is walked once

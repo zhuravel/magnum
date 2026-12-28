@@ -20,6 +20,7 @@ import (
 	"html"
 	"io"
 	"io/fs"
+	"net/http"
 	"net/url"
 	"os"
 	"path"
@@ -140,6 +141,9 @@ type QAPage struct {
 	Console string   `json:"console"`
 	Status  int      `json:"status"`
 	Checks  []string `json:"checks"`
+	// ExpectedStatus is 404 on a staging walk's page whose checks prove that
+	// its address answers 404 (expected404), 0 on any other.
+	ExpectedStatus int `json:"expected_status,omitempty"`
 	// ProbePath is the path the page's probe read (qaProbePath), which the
 	// factory keeps in a run's result (QAResult.Walk) and matches a fixed
 	// defect's page by; a verdict's is never read.
@@ -337,6 +341,8 @@ var (
 	qaEntityPattern  = regexp.MustCompile(`&(?:[A-Za-z][A-Za-z0-9]{1,31}|#\d{1,7}|#[xX][0-9A-Fa-f]{1,6});`)
 	qaI18nText       = regexp.MustCompile(`(?i)translation missing|\[missing "[^"\n]{1,200}" translation\]`)
 	qaI18nHTML       = regexp.MustCompile(`class\s*=\s*["'][^"']*\btranslation_missing\b`)
+	qaPrePattern     = regexp.MustCompile(`(?is)<pre\b[^>]*>.*?</pre>`)
+	qaAnyTag         = regexp.MustCompile(`<[^>]*>`)
 	errQAOutside     = errors.New("is outside the run folder")
 	errQAProbeFormat = errors.New("is not the JSON the probe returns")
 )
@@ -349,7 +355,8 @@ var (
 //     `[missing "…" translation]` in the text, or an element of class
 //     translation_missing in the HTML;
 //   - error_page (P2): a status of 500 or more, or 404, or the words of an
-//     error page in the title or the text (errorPageSigns);
+//     error page in the title or the text (errorPageSigns); a staging walk
+//     drops the one of a 404 its passed checks expect (expected404);
 //   - console_error (P3): console lines that start with [error];
 //   - broken_layout (P3): a page that scrolls sideways.
 //
@@ -429,6 +436,58 @@ func errorPage(p QAProbe) string {
 		}
 	}
 	return ""
+}
+
+// expected404 reports whether p is the 404 a staging walk's page pg was to
+// show: the walker names 404 as its expected status, the address that
+// answered is the page's own (sameAddress: no redirect to another), each
+// check the page shows (one at least) has a PASS row in rows, no row that
+// did not pass names the page, and nothing it shows is an exception, a
+// trace in a <pre> included, which the probe's text leaves out; a page the
+// probe cut proves none of that. A 5xx is never expected.
+func expected404(pg QAPage, p QAProbe, rows []QARow) bool {
+	if p.Status != http.StatusNotFound || pg.ExpectedStatus != p.Status || len(pg.Checks) == 0 ||
+		p.Truncated || !sameAddress(pg.Path, p.URL) {
+		return false
+	}
+	passed := map[string]bool{}
+	for _, r := range rows {
+		passed[r.Check] = r.Result == QARowPass
+		if r.Page == pg.ID && !passed[r.Check] {
+			return false
+		}
+	}
+	for _, c := range pg.Checks {
+		if !passed[c] {
+			return false
+		}
+	}
+	shown := p.Text
+	for _, pre := range qaPrePattern.FindAllString(p.HTML, -1) {
+		shown += "\n" + html.UnescapeString(qaAnyTag.ReplaceAllString(pre, ""))
+	}
+	return errorPage(QAProbe{Title: p.Title, Text: shown}) == ""
+}
+
+// sameAddress reports whether the URL a probe read is the address a page
+// names: the same path, and each query value the page's path names. A query
+// the walker left out of the path is no difference.
+func sameAddress(named, read string) bool {
+	n, err := url.Parse(named)
+	if err != nil {
+		return false
+	}
+	r, err := url.Parse(read)
+	if err != nil || qaProbePath(named) != qaProbePath(read) {
+		return false
+	}
+	got := r.Query()
+	for k, v := range n.Query() {
+		if !slices.Equal(v, got[k]) {
+			return false
+		}
+	}
+	return true
 }
 
 // signText is s as errorPage matches signs in it: its whitespace runs one

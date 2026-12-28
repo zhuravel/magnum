@@ -1641,6 +1641,9 @@ func (e *Engine) judgeWalk(dir string, env config.FactoryStaging, run *stagingQA
 			serverErr[pg.ID] = true // a 5xx is one bug: its server_error (P1) stays, the page's error_page goes
 			ds = append(slices.DeleteFunc(ds, func(d QADefect) bool { return d.Class == QAErrorPage }), se...)
 		}
+		if expected404(pages[pg.ID], probe, v.Rows) { // the page as the walker names it, its own path
+			ds = slices.DeleteFunc(ds, func(d QADefect) bool { return d.Class == QAErrorPage })
+		}
 		found = append(found, ds...)
 	}
 	walker := slices.DeleteFunc(slices.Clone(v.Defects), func(d QADefect) bool { // the walker's own word for that 5xx counts in it
