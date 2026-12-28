@@ -210,7 +210,7 @@ func actionBlocks(r *record, id string) []block {
 			els = els[n:]
 		}
 	}
-	if len(answers) == 0 {
+	if len(answers) == 0 && !strings.Contains(strings.ToLower(w.Context), strings.ToLower("in Magnum")) { // a decision's context says it, with why
 		out = append([]block{section("Answer this one in Magnum.")}, out...)
 	}
 	return out

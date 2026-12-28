@@ -378,7 +378,7 @@ func TestAQuestionThatDecidesTakesNoAnswerFromSlack(t *testing.T) {
 			}
 			if _, err := h.e.answerRequest(h.ctx, typed(q, "form", "The merchant has two currencies")); err == nil {
 				t.Error("the form answered it")
-			} else if !strings.Contains(err.Error(), "this answer is a decision: answer in magnum") {
+			} else if !strings.Contains(err.Error(), "this answer is a decision: answer in Magnum") {
 				t.Errorf("the form got %q, want it sent to magnum", err)
 			}
 			if got := h.newestQuestions(q.TaskID)[0]; got.State != registry.QuestionOpen {
@@ -437,7 +437,7 @@ func TestAFindingWithTheTitleOfAQuestionAnsweredInSlackIsAskedForItself(t *testi
 	}
 	r.mustAnswer(AnswerPayload{TaskID: task.ID, Revision: 2, Answers: map[int]string{0: keepIt}})
 	if verdicts, err := r.e.answeredQuestions(r.ctx, got); err != nil || verdicts[QuestionKey(refundQuestion.Title)] != keepIt {
-		t.Errorf("the findings' verdicts are %q, %v; want your answer in magnum", verdicts, err)
+		t.Errorf("the findings' verdicts are %q, %v; want your answer in Magnum", verdicts, err)
 	}
 	if got := r.reload(task.ID); got.QuestionRev != 2 {
 		t.Errorf("questions at revision %d after your answer, want the finding asked once", got.QuestionRev)

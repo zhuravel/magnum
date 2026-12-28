@@ -16,7 +16,7 @@ func TestTheTextsOfSlackNameTheProductMagnum(t *testing.T) {
 	t.Parallel()
 	program := regexp.MustCompile("`magnum [^`]*`|\\bmagnum-slack\\b|\\bmagnum buttons serve\\b|/magnum/")
 	product := regexp.MustCompile(`\bmagnum\b`)
-	files := []string{"../engine/clicks.go", "../engine/review_click.go", "../engine/account_switch.go", "../factory/go_on_slack.go"}
+	files := []string{"../engine/clicks.go", "../engine/review_click.go", "../engine/account_switch.go", "../factory/go_on_slack.go", "../factory/answers_slack.go"}
 	for _, dir := range []string{".", "../slackbridge", "../waitact"} {
 		found, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil || len(found) == 0 {

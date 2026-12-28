@@ -76,7 +76,7 @@ func notFromSlack(q registry.Request) error {
 	// An answer and a retry check their own, and a payload that does not
 	// parse is its handler's to refuse.
 	if q.Kind != ReqAnswer && q.Kind != ReqRetry && json.Unmarshal(q.Payload, &p) == nil && p.Surface == SurfaceSlack {
-		return fmt.Errorf("a %s request is not taken from Slack: do it in magnum", q.Kind)
+		return fmt.Errorf("a %s request is not taken from Slack: do it in Magnum", q.Kind)
 	}
 	return nil
 }
@@ -115,7 +115,7 @@ func (e *Engine) mayClick(by AnswerBy) error {
 	b := e.cfg.Buttons
 	switch {
 	case !b.Enabled:
-		return errors.New("clicks in Slack are off ([buttons] enabled): do it in magnum")
+		return errors.New("clicks in Slack are off ([buttons] enabled): do it in Magnum")
 	case b.SlackTeam == "" || b.SlackUser == "" || by.Team != b.SlackTeam || by.User != b.SlackUser:
 		return errors.New("only the Slack user of [buttons] may click")
 	}
@@ -130,7 +130,7 @@ func (e *Engine) mayAnswer(ctx context.Context, p AnswerPayload, o registry.Answ
 		return err
 	}
 	if effect := wordsEffect(o.Answer); effect != registry.OptionText {
-		return fmt.Errorf("these words decide more than an answer (%s): answer in magnum", effect)
+		return fmt.Errorf("these words decide more than an answer (%s): answer in Magnum", effect)
 	}
 	if err := e.offerHoldsPush(ctx, o); err != nil {
 		return e.offerRefused(ctx, p, err)
@@ -221,11 +221,11 @@ func (e *Engine) offerRefused(ctx context.Context, p AnswerPayload, err error) e
 	}
 	switch {
 	case errors.Is(err, registry.ErrNotOrdinary):
-		return errors.New("this answer is a decision: answer in magnum")
+		return errors.New("this answer is a decision: answer in Magnum")
 	case errors.Is(err, registry.ErrOfferExpired):
 		return errors.New(expiredPrefix + shortAge(requestTTL))
 	case errors.Is(err, registry.ErrSameLabels):
-		return errors.New("two options of the question have this label: answer in magnum")
+		return errors.New("two options of the question have this label: answer in Magnum")
 	case errors.Is(err, registry.ErrReceiptUsed):
 		return errors.New("this click did something else before: nothing was sent")
 	case errors.Is(err, registry.ErrStaleRevision):

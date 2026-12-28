@@ -1530,7 +1530,7 @@ func (e *Engine) tendCodexMarks(ctx context.Context, marked []registry.PRWork, f
 			e.log.Warn("codex flag: record magnum's refusal of a flag", "work", w.ID, "err", err)
 			continue
 		}
-		what := fmt.Sprintf("%s: Magnum did not flag the PR (%s): the factory's mark keeps %s off its work; flag it with `magnum codex-flag set %s`",
+		what := fmt.Sprintf("%s: magnum did not flag the PR (%s): the factory's mark keeps %s off its work; flag it with `magnum codex-flag set %s`",
 			workKey(w), m.Refused, agents.KindName(m.Kind), workKey(w))
 		e.event(ctx, w.TaskID, "fix.codex_mark", registry.PhaseFail, what)
 		e.alert(ctx, w.TaskID, what)

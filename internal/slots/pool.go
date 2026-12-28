@@ -361,6 +361,9 @@ func (m *Manager) addPoolWorktree(ctx context.Context, sl store.Slot, pool confi
 func verifyMarker(dir, want string, pool config.Pool) error {
 	got, err := ReadMarker(dir)
 	if errors.Is(err, fs.ErrNotExist) && len(pool.Databases) == 0 {
+		if _, err := os.Stat(dir); err != nil { // the marker is missing because the checkout is
+			return fmt.Errorf("%w: %w", ErrVerify, err)
+		}
 		return nil
 	}
 	if err != nil {

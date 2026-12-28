@@ -293,7 +293,7 @@ func TestOnlyTheStagesBeforeTheFirstReviewTakeAGoOn(t *testing.T) {
 			if p := h.goOnClick(task, "click "+task.JiraKey); may && w != *p.Expect {
 				t.Errorf("%s at %s: the offer is %+v, want %+v", name, st.Name, w, *p.Expect)
 			} else if !may && st.Name != "" {
-				h.refusedGoOn(p, "in magnum")
+				h.refusedGoOn(p, "in Magnum")
 			}
 		}
 	}
@@ -358,7 +358,7 @@ func TestAGoOnIsNotOfferedWhereItWouldDecideSomething(t *testing.T) {
 			[]registry.Question{stop(9)}, ""},
 		"no review ahead":         {task, stages(coding, ready), []registry.Span{now}, nil, "no review"},
 		"a review after the card": {task, stages(coding, ready, review), []registry.Span{now}, nil, "no review"},
-		"no known kind":           {task, config.FactoryKind{}, []registry.Span{now}, nil, "in magnum"},
+		"no known kind":           {task, config.FactoryKind{}, []registry.Span{now}, nil, "in Magnum"},
 	} {
 		w, err := GoOnOffer(tc.task, tc.kind, tc.spans, tc.qs)
 		switch {

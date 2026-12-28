@@ -51158,7 +51158,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
     asked nothing now. With no Jira tracker on any factory repository the question stays, as the [jira] site is then
     the only one there is.
   - The question recommended a released issue. A finished one (Jira's category "done", whatever the status's name) comes
-    after the open ones and is never recommended. It stays an option: work on it can go on.
+    after the open ones and is never recommended. It stays an option: work on it can go on. Keys that your own words name
+    are offered as before, finished or not and in any repository: you wrote them.
   - A copy of a repository without databases was always broken, for the slug marker was asked of every setup, and of none.
     It names databases, so it is needed only with them; one that is there must still match. Databases without a setup are
     a warning of `magnum config` and `magnum doctor`, not an error: a running config must keep loading.

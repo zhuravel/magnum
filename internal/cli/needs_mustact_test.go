@@ -145,7 +145,7 @@ func TestANudgePassPushesWhatOnlyYouCanEndToThePhone(t *testing.T) {
 	h.ctx.preset.Nudge.OnCallCommand = []string{"on-call"}
 	h.items = []needyou.Item{stuck(7, h.now.Add(-40*time.Minute)), talkable(9, "Topic", h.now)}
 	h.loop(t).pass(t.Context())
-	const want = "notify --error --strict --source magnum --title magnum needs you -- talkable#7 needs you: its judge is blocked, for 40 minutes"
+	const want = "notify --error --strict --source magnum --title Magnum needs you -- talkable#7 needs you: its judge is blocked, for 40 minutes"
 	if got := pushed(); !slices.Equal(got, []string{want}) {
 		t.Fatalf("pushed %q\nwant   %q", got, want)
 	}
@@ -419,7 +419,7 @@ func TestTheNudgeJobTellsThePhoneOfADaemonThatStoppedOrStandsStill(t *testing.T)
 			}
 			i := strings.LastIndex(c.want, " ")
 			title, alert := c.want[:i], c.want[i+1:]
-			if len(got) != 1 || !strings.HasPrefix(got[0], "notify --error --strict --source magnum --title magnum: "+title+" -- the ") {
+			if len(got) != 1 || !strings.HasPrefix(got[0], "notify --error --strict --source magnum --title Magnum: "+title+" -- the ") {
 				t.Fatalf("pushed %q, want one %q", got, title)
 			}
 			if ev, want := events(), []string{"info phone.alert " + alert + "/1/accepted"}; !slices.Equal(ev, want) {

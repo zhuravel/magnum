@@ -344,6 +344,26 @@ func TestAPoolWithoutDatabasesNeedsNoMarker(t *testing.T) {
 			}
 		})
 	}
+	t.Run("adopted", func(t *testing.T) {
+		h := newHarness(t)
+		h.pool.Databases, h.pool.Setup = nil, nil
+		sl := h.provisioned(1)
+		if err := h.m.d.Store.TransitionSlot(h.ctx, sl.ID, []string{store.SlotFree}, store.SlotRemoved, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(sl.Path, sl.Path+".moved"); err != nil { // git still lists the worktree
+			t.Fatal(err)
+		}
+		if _, err := h.m.Adopt(h.ctx, h.pool, sl.Path); !errors.Is(err, ErrVerify) {
+			t.Fatalf("a checkout that is gone: %v, want ErrVerify", err)
+		}
+		if err := os.Rename(sl.Path+".moved", sl.Path); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.m.Adopt(h.ctx, h.pool, sl.Path); err != nil {
+			t.Fatalf("Adopt: %v", err)
+		}
+	})
 	t.Run("another slot's marker", func(t *testing.T) {
 		h := newHarness(t)
 		h.pool.Databases = nil

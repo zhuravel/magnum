@@ -184,7 +184,7 @@ type standingAlert struct {
 // paused by a leak and each open PR in needs_attention. What does not read
 // is left out: its own row, if any, goes on.
 func (e *Engine) standing(ctx context.Context) (out []standingAlert) {
-	const title = "magnum needs you"
+	const title = "Magnum needs you"
 	add := func(a phoneAlert, since func() time.Time) {
 		if a.Title == "" {
 			a.Title = title

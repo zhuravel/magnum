@@ -607,9 +607,9 @@ func (e *Engine) endCIFix(ctx context.Context, w registry.PRWork, l fixLoop) {
 	msg := ciFixEndsLead + "the CI fix found " + fixwork.CICannotWords(cmp.Or(why, "unfixed"))
 	switch {
 	case merged != "" && why != "":
-		msg += ", on Magnum's merge of the parent " + textx.ShortSHA(merged)
+		msg += ", on magnum's merge of the parent " + textx.ShortSHA(merged)
 	case merged != "":
-		msg = ciFixEndsLead + "Magnum merged the parent, and CI runs on the merge " + textx.ShortSHA(merged)
+		msg = ciFixEndsLead + "magnum merged the parent, and CI runs on the merge " + textx.ShortSHA(merged)
 	}
 	e.endFixLoop(ctx, w, loopEnding{kind: "fix.ended", msg: msg})
 	e.alert(ctx, w.TaskID, workKey(w)+": "+msg)

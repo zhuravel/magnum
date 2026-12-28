@@ -560,7 +560,11 @@ func TestEachOptionIsABlockOfItsOwnAndOnlyInMagnumIsSaidOnce(t *testing.T) {
 	if got, want := texts(all), []string{"1. EX-1 the export (recommended)", "2. EX-2 the import", "Answer this one in Magnum."}; !slices.Equal(got, want) {
 		t.Errorf("all options only in Magnum: %q, want %q", got, want)
 	}
-	all.Offers = aWait().Offers[2:]
+	all.Context = "Answer in Magnum: this decides more than an answer."
+	if got, want := texts(all), []string{"1. EX-1 the export (recommended)", "2. EX-2 the import"}; !slices.Equal(got, want) {
+		t.Errorf("its context says where to answer already: %q, want %q", got, want)
+	}
+	all.Offers, all.Context = aWait().Offers[2:], ""
 	if got, want := texts(all), []string{"1. EX-1 the export (recommended)", "2. EX-2 the import", "These options are only in Magnum."}; !slices.Equal(got, want) {
 		t.Errorf("all options only in Magnum, with the form: %q, want %q", got, want)
 	}

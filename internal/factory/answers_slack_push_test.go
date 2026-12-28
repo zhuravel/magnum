@@ -89,8 +89,8 @@ func TestAClickNeverLiftsTheHoldOfAPush(t *testing.T) {
 			}
 			r.cardOf(task)
 			held("before the click")
-			r.refusedClick(click(q, "click", q.Options[0].Label), "this answer is a decision: answer in magnum")
-			r.refusedClick(typed(q, "form", "The paused ones too"), "this answer is a decision: answer in magnum")
+			r.refusedClick(click(q, "click", q.Options[0].Label), "this answer is a decision: answer in Magnum")
+			r.refusedClick(typed(q, "form", "The paused ones too"), "this answer is a decision: answer in Magnum")
 			r.run(4, nil)
 			held("after the clicks")
 			if got := r.newestQuestions(task.ID)[0]; got.State != registry.QuestionOpen {
@@ -214,7 +214,7 @@ func TestNoQuestionPastTheLastReviewTakesAnAnswerFromSlack(t *testing.T) {
 			h.askRevision(task.ID, 2, toQuestion(whenQuestion, "fx-judge"))
 			q := h.newestQuestions(task.ID)[0]
 			_, err := h.e.answerRequest(h.ctx, click(q, "click", q.Options[0].Label))
-			if refused := err != nil && strings.Contains(err.Error(), "this answer is a decision: answer in magnum"); refused != (want == pushHold) {
+			if refused := err != nil && strings.Contains(err.Error(), "this answer is a decision: answer in Magnum"); refused != (want == pushHold) {
 				t.Errorf("a click at %s: %v", stage, err)
 			}
 		})
@@ -231,7 +231,7 @@ func TestARecordOfAnOlderBuildHoldsThePushInCoding(t *testing.T) {
 	q := h.newestQuestions(task.ID)[0]
 	h.recordOf(task.ID, q)
 	if _, err := h.e.answerRequest(h.ctx, click(q, "click", "skip them")); err == nil ||
-		!strings.Contains(err.Error(), "this answer is a decision: answer in magnum") {
+		!strings.Contains(err.Error(), "this answer is a decision: answer in Magnum") {
 		t.Errorf("the click: %v, want it refused", err)
 	}
 	if got := h.newestQuestions(task.ID)[0]; got.State != registry.QuestionOpen {
