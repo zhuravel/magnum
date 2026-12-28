@@ -363,7 +363,7 @@ func TestTheGoldenFixturesAreTheWritersOutput(t *testing.T) {
 			}
 			continue
 		}
-		if strings.HasPrefix(name, "needs-") { // needs_test.go
+		if strings.HasPrefix(name, "needs-") || strings.HasPrefix(name, "prs-") { // needs_test.go, prs_test.go
 			continue
 		}
 		if err := Check(want); err != nil {

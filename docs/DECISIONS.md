@@ -30545,6 +30545,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   of the account they found: Opus on the laptop, Sonnet on the server, so the staging walks changed their model with
   the machine. `[kinds.claude] default_model` is `opus` now, and `[factory.finding_verdict]`'s command names its effort
   (`medium`). The kind has it, not each role: a role you move to another CLI must not take `opus` along.
+- **An alert that names a PR says which one: `prs-<daemon>.json`** (2026-12-28). A `self_approved` or `round_overdue`
+  record holds a PR's number alone, which two repositories can share, so a page could name no title, no author and no
+  reason. The records stay without free text, as for the needs files, and contract v1 stays: the text has a file of its
+  own (`internal/alertspool/prs.go`), whose item carries the number in its record's file name.
+  - **The text is written first, on the same call.** A reader that sees the record finds the text. A text that fails
+    never holds the record back: a card with a number is better than none.
+  - **`why` claims what the gates read.** The approval's sentence names the checks only when auto-approval's own checks
+    gate just read them: a green state also holds for a head with no check, so it says that none failed, not that they
+    passed. An approval found on GitHub after a restart names the review alone.
+  - **No command's output.** A stall's words can quote a retry's error or a slot's hold, so those have fixed words
+    (`overduePageWhy`), as a pause has in the needs file.
+  - The needs files also have a PR item's `author`.
 
 ## The factory (2026-11-03)
 

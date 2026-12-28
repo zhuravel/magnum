@@ -137,6 +137,10 @@ type autoRefusal struct {
 	// classes are the files refusal's classes fixed for the head, each with
 	// its files (AutoApproveRefused.Classes); none for any other refusal.
 	classes []RefusedClass
+	// ci is the CI state autoGateRefusal's last gate decided by
+	// (pipeline.CIGreen, ...), "" when an earlier one refused: why an
+	// approval went ahead (approvedWhy).
+	ci string
 }
 
 // fingerprint is what noteAutoRefused compares a refusal recorded for the

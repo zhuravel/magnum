@@ -64,11 +64,14 @@ func failureKind(err error) string {
 // in place, whether the prune after it worked or not. A prune that failed
 // (ErrNotPruned) is logged on log once for every writer of s until a prune
 // works again (Failing), since every record prunes.
-func (s *Spool) WriteLogged(log *slog.Logger, r Record) error {
+func (s *Spool) WriteLogged(log *slog.Logger, r Record) error { return s.writeLogged(log, r, nil) }
+
+// writeLogged is WriteLogged of a record that about runs before (write).
+func (s *Spool) writeLogged(log *slog.Logger, r Record, about func(n int64, r Record)) error {
 	if !s.On() {
 		return nil
 	}
-	err := s.Write(r)
+	err := s.write(r, about)
 	if err != nil && !errors.Is(err, ErrNotPruned) {
 		return err // nothing written, nothing pruned
 	}

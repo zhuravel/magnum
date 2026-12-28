@@ -38,6 +38,7 @@ import (
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/factoryread"
 	"github.com/zhuravel/magnum/internal/fixwork"
+	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/prview"
 	"github.com/zhuravel/magnum/internal/staging"
@@ -730,7 +731,7 @@ func (m *magnumRegistry) readPR(ctx context.Context, st *store.Store, v *PRState
 func (m *magnumRegistry) fillPR(ctx context.Context, st *store.Store, v *PRState, repo store.Repo, pr store.PR, pass *magnumPass) error {
 	v.Found, v.ID, v.Title, v.URL = true, pr.ID, store.Deref(pr.Title), pr.URL
 	v.GHState, v.MergedAt, v.ClosedAt, v.Draft, v.Muted, v.Forced = pr.GHState, pr.MergedAt, pr.ClosedAt, pr.IsDraft, pr.Muted, pr.Forced
-	v.Head, v.ReviewedSHA, v.State, v.AuthorLogin = pr.HeadSHA, store.Deref(pr.ReviewedSHA), pr.State, store.Deref(pr.AuthorLogin)
+	v.Head, v.ReviewedSHA, v.State, v.AuthorLogin = pr.HeadSHA, store.Deref(pr.ReviewedSHA), pr.State, github.Account(store.Deref(pr.AuthorLogin), store.Deref(pr.AuthorType))
 	v.SkipReason, v.UpdatedAt = store.Deref(pr.SkipReason), pr.UpdatedAt
 	v.Approved = pr.ReviewGate != nil && pr.ReviewGate.Decision == "APPROVED"
 	v.HeadRef, v.BaseRef, v.HeadChangedAt, v.CreatedAt = store.Deref(pr.HeadRef), store.Deref(pr.BaseRef), pr.HeadChangedAt, pr.CreatedAt

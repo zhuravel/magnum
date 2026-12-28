@@ -7,7 +7,8 @@ package engine
 // change (the call sites below decide it where the toast or the event of the
 // change is decided), whatever [herdr] notify, the quiet hours and the
 // screens' focus, and never in a dry run. It carries no free text: a kind's
-// name, an enum, numbers and times. A spool that is off (the default) writes
+// name, an enum, numbers and times; what a record that names a PR is about
+// is in a file beside it (spoolPR). A spool that is off (the default) writes
 // nothing.
 
 import (
@@ -18,6 +19,9 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/alertspool"
+	"github.com/zhuravel/magnum/internal/github"
+	"github.com/zhuravel/magnum/internal/scrub"
+	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/usage"
 )
 
@@ -37,6 +41,26 @@ func (e *Engine) spool(r alertspool.Record) {
 		r.At = e.now()
 	}
 	if err := e.d.Alerts.WriteLogged(e.log, r); err != nil { // a failed prune alone is logged once there
+		e.log.Warn("alert spool: record not written", "kind", r.Kind, "err", err)
+	}
+}
+
+// spoolPR is spool of a record that names pr of the repository full, with
+// what a page says of it (alertspool.PRText): its title, author and page,
+// and why the record was written, one sentence with no error's text. The
+// texts are cleaned, then scrubbed: a character that shows nothing would
+// split a secret the scrub looks for.
+func (e *Engine) spoolPR(r alertspool.Record, full string, pr store.PR, why string) {
+	if e.d.DryRun || !e.d.Alerts.On() {
+		return
+	}
+	r.PR = new(pr.Number)
+	if r.At.IsZero() {
+		r.At = e.now()
+	}
+	clean := func(s string) string { return scrub.Text(alertspool.Clean(s)) }
+	if err := e.d.Alerts.WriteAbout(e.log, r, alertspool.PRText{Repo: full, Title: clean(deref(pr.Title)),
+		Author: github.Account(deref(pr.AuthorLogin), deref(pr.AuthorType)), URL: pr.URL, Why: clean(why)}); err != nil {
 		e.log.Warn("alert spool: record not written", "kind", r.Kind, "err", err)
 	}
 }

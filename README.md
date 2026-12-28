@@ -7154,6 +7154,7 @@ file is one line):
   or `magnum tui --goto 'example/shop#7'` (`magnum goto` shows the item in a window of the pane server
   instead). A pause of the review daemon, which no screen opens on, has `magnum needs`, and an item whose key a
   shell line cannot safely carry has the screen alone.
+- `author` is the author of an item's PR, a GitHub login.
 - The title, the question and the options come from tickets, PRs and agents: **untrusted plain text, not
   escaped**. magnum puts each on one line, drops control, bidirectional and zero-width characters, then takes
   secrets and the machine's own paths out and cuts it (title 120 characters, question 300, an option 60, at most 6 options; the file 16
@@ -7166,6 +7167,26 @@ file is one line):
   `question_id` and `question_revision` with the daemon first. Writing this file never holds a tick: it runs beside
   the daemon's loop, the newest state wins, and a daemon that stops waits at most 5 seconds for the last one. The
   tick itself still writes the records and the heartbeat, and reads the registry.
+
+A second file with text says which PR a record names, since a number alone names one in each repository. The
+review daemon writes `prs-review.json` right before each `self_approved` and `round_overdue` record, so a reader
+that sees the record finds its text (here over several lines; the file is one line):
+
+```json
+{"v":1,"written_at":"2026-01-02T03:04:06Z","daemon":"review","items":[
+  {"record":"1767323046000000000","kind":"self_approved","repo":"example/shop","pr":83,
+   "title":"Add a switch to the settings","author":"alice","url":"https://github.com/example/shop/pull/83",
+   "why":"Magnum's review found nothing that must be fixed (the approval is of 1a2b3c4), and no check that counts failed or still ran."}]}
+```
+
+- `record` is the number the record's file name starts with, a string: match on it, `kind` and `pr`.
+- `record`, `kind`, `repo` and `pr` are always there; `title` (120 characters), `author` (a GitHub login), `url` and
+  `why` (200 characters) are left out when unknown. `why` is what allowed the approval, or what holds the round; the
+  output of a failed command is never in it.
+- The items are the newest first, at most 20, and the file at most 16 KiB. A write drops those older
+  than 7 days.
+- The text follows the rules of the needs files: untrusted, cleaned, scrubbed and **not escaped**. When the file cannot
+  be written, the record goes out without it (a warning in the log), and a reader shows what the record says.
 
 Each daemon also replaces `heartbeat-review.json` or `heartbeat-factory.json` at the end of each tick
 (`{"v":1,"at":"…","daemon":"review","tick":42}`), so the watcher can page a loop that stopped ticking while

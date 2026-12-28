@@ -40,6 +40,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/notify"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -518,7 +519,7 @@ func (e *Engine) considerAutoApproval(ctx context.Context, c store.RepoPR, sum *
 		return
 	}
 	if gh, ok := e.operatorAllows(ctx, c, *sum, id, hold, priorPtr); ok {
-		e.postAutoApproval(ctx, repoOf(c.Repo), pr, id, *sum, priorPtr, gh)
+		e.postAutoApproval(ctx, repoOf(c.Repo), pr, id, *sum, priorPtr, gh, refusal.ci)
 	}
 }
 
@@ -613,9 +614,10 @@ func (e *Engine) operatorAllows(ctx context.Context, c store.RepoPR, sum store.R
 // (notePostFailed). The post is pending
 // (kvAutoApprovePending) from before it goes until its outcome is known, is
 // work in flight a restart waits for, and a stop gives it its grace
-// (writeContext); a stop starts none.
+// (writeContext); a stop starts none. ci is the state of the head's checks
+// that the gates let through (approvedWhy).
 func (e *Engine) postAutoApproval(ctx context.Context, repo store.Repo, pr store.PR, id *config.Identity, sum store.ReviewSummary,
-	prior *store.AutoApproval, gh GitHub) {
+	prior *store.AutoApproval, gh GitHub, ci string) {
 	subject := prSubject(repo, pr.Number)
 	full := repo.FullName()
 	body, err := config.RenderAutoApproveBody(e.cfg.AutoApproveBodyFor(full), config.AutoApproveData{SHA: pr.HeadSHA,
@@ -703,16 +705,16 @@ func (e *Engine) postAutoApproval(ctx context.Context, repo store.Repo, pr store
 			textx.ShortSHA(pr.HeadSHA), id.Login, err, again), data)
 		return
 	}
-	e.autoPosted(ctx, repo, pr, a, rev.ID, rev.HTMLURL, e.now(), data, "", ignored)
+	e.autoPosted(ctx, repo, pr, a, rev.ID, rev.HTMLURL, e.now(), data, "", ignored, approvedWhy(a.HeadSHA, ci, ignored != ""))
 }
 
 // autoPosted records approval a posted as GitHub's review reviewID (url) at
 // at, with review.auto_approved and a toast, and drops its post's pending
 // record; how says how it was found ("" = its post answered), and note ends
 // the event's message ("; ignored 1 failing check outside required_checks:
-// ...", or "").
+// ...", or ""); why is what allowed it, for a page (approvedWhy).
 func (e *Engine) autoPosted(ctx context.Context, repo store.Repo, pr store.PR, a store.AutoApproval, reviewID int64, url string, at time.Time,
-	data map[string]any, how, note string) {
+	data map[string]any, how, note, why string) {
 	if err := e.st.TransitionAutoApproval(ctx, a.ID, []string{store.AutoPosting}, store.AutoStanding, func(u *store.AutoApprovalUpdate) {
 		u.Set("review_id", reviewID)
 		u.Set("review_url", url)
@@ -723,7 +725,7 @@ func (e *Engine) autoPosted(ctx context.Context, repo store.Repo, pr store.PR, a
 		return
 	}
 	e.dropPending(ctx, kvAutoApprovePending(pr.ID), a.HeadSHA)
-	e.spool(alertspool.Record{Kind: alertspool.SelfApproved, PR: new(pr.Number)}) // alerts.go: an approval as your own account
+	e.spoolPR(alertspool.Record{Kind: alertspool.SelfApproved}, repo.FullName(), pr, why) // alerts.go: an approval as your own account
 	data["review_id"] = reviewID
 	e.event(ctx, "info", prSubject(repo, pr.Number), "review.auto_approved", fmt.Sprintf("approved %s as %s (review %d)%s: %s%s",
 		textx.ShortSHA(a.HeadSHA), a.Login, reviewID, how, url, note), data)
@@ -732,6 +734,28 @@ func (e *Engine) autoPosted(ctx context.Context, repo store.Repo, pr store.PR, a
 		Body: fmt.Sprintf("%s\nMagnum's review of %s found nothing to fix (`magnum unapprove %s` withdraws it).", pr.URL,
 			textx.ShortSHA(a.HeadSHA), label),
 		Line: "approved as you: " + label + " " + pr.URL, Kind: kindAutoApproved, Window: autoToastWindow})
+}
+
+// approvedWhy is what allowed magnum's approval of head, one sentence for a
+// page: its review (of head, or of a commit before it whose review a small
+// push carried forward), and the head's checks as the gates read them right
+// before (ci, a pipeline.CI* state). It claims no more than they said: ""
+// (an approval found on GitHub later) and a state never read name no check,
+// and a green state holds for a head with no check, or a skipped one, too. ignored says that
+// required_checks left a failing check out.
+func approvedWhy(head, ci string, ignored bool) string {
+	s := "Magnum's review found nothing that must be fixed (the approval is of " + textx.ShortSHA(head) + ")"
+	switch {
+	case ci == pipeline.CIGreen && ignored:
+		return s + ", and no required check failed or still ran (a check that is not required failed)."
+	case ci == pipeline.CIRedLikeBase && ignored:
+		return s + ", and each required check that failed also fails on the base branch (a check that is not required failed too)."
+	case ci == pipeline.CIGreen:
+		return s + ", and no check that counts failed or still ran."
+	case ci == pipeline.CIRedLikeBase:
+		return s + ", and each check that failed and counts also fails on the base branch."
+	}
+	return s + "."
 }
 
 // adoptAutoApproval records r, an approval of the head GitHub has with
@@ -765,7 +789,7 @@ func (e *Engine) adoptAutoApproval(ctx context.Context, repo store.Repo, pr stor
 	if lost {
 		how, data["answer_lost"] = lostAnswer, true
 	}
-	e.autoPosted(ctx, repo, pr, a, r.DatabaseID, r.URL, at, data, how, "")
+	e.autoPosted(ctx, repo, pr, a, r.DatabaseID, r.URL, at, data, how, "", approvedWhy(a.HeadSHA, "", false))
 }
 
 // stopAutoApproval stops auto-approval of pr for good (until `magnum
@@ -857,7 +881,8 @@ func (e *Engine) resumeAutoPost(ctx context.Context, repo store.Repo, a store.Au
 		if pending == a.HeadSHA {
 			how, data["answer_lost"] = lostAnswer, true
 		}
-		e.autoPosted(ctx, repo, a.PR, a.AutoApproval, w.approved.DatabaseID, w.approved.URL, w.approved.SubmittedAt, data, how, "")
+		e.autoPosted(ctx, repo, a.PR, a.AutoApproval, w.approved.DatabaseID, w.approved.URL, w.approved.SubmittedAt, data, how, "",
+			approvedWhy(a.HeadSHA, "", false))
 		return
 	}
 	if !complete {

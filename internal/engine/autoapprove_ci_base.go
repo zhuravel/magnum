@@ -89,7 +89,7 @@ type ciAnswer struct {
 // checks that run or have not run (ciRunsRefusal, ciMissingRefusal) or fail
 // (ciFailsRefusal).
 func (a ciAnswer) refusal() autoRefusal {
-	r := autoRefusal{why: a.why, waits: a.waits}
+	r := autoRefusal{why: a.why, waits: a.waits, ci: a.state}
 	if a.why == ciMissingRefusal && len(a.missing) > 0 {
 		r.missing = missingWhat(a.missing)
 	}

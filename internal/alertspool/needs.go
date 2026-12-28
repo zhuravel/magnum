@@ -71,10 +71,13 @@ type Need struct {
 	Wait  string // its short wait: "questions", "your call"
 	Key   string // the name you know it by: "PR-12345", "example/shop#7"
 	Title string
-	Task  int64  // the factory task's id
-	Repo  string // owner/name
-	PR    int
-	Since time.Time // when the wait began
+	// Author is the PR's author, a GitHub login (an App's ends in "[bot]");
+	// "" for no PR or an author magnum does not know.
+	Author string
+	Task   int64  // the factory task's id
+	Repo   string // owner/name
+	PR     int
+	Since  time.Time // when the wait began
 
 	// Question is the first question that waits for your answer, Questions
 	// how many do. QuestionID is the factory's id of a task's question, or
@@ -140,6 +143,7 @@ type needWire struct {
 	Wait             string   `json:"wait,omitempty"`
 	Key              string   `json:"key"`
 	Title            string   `json:"title,omitempty"`
+	Author           string   `json:"author,omitempty"`
 	Task             int64    `json:"task,omitempty"`
 	Repo             string   `json:"repo,omitempty"`
 	PR               int      `json:"pr,omitempty"`
@@ -221,6 +225,9 @@ func (n Need) wire() needWire {
 	}
 	if n.PR >= 1 && n.PR <= 9999999 {
 		w.PR = n.PR
+	}
+	if w.PR > 0 && authorRE.MatchString(n.Author) {
+		w.Author = n.Author
 	}
 	if validTime(n.Since) {
 		w.Since = stamp(n.Since)
@@ -458,14 +465,17 @@ func CheckNeeds(data []byte) error {
 
 // needFields are the names of an item's fields, which a reader compares
 // with their case (encoding/json alone does not).
-var needFields = func() map[string]bool {
+var needFields = fieldNames(reflect.TypeFor[needWire]())
+
+// fieldNames are the JSON names of the fields of t, a struct.
+func fieldNames(t reflect.Type) map[string]bool {
 	out := map[string]bool{}
-	for f := range reflect.TypeFor[needWire]().Fields() {
+	for f := range t.Fields() {
 		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		out[name] = true
 	}
 	return out
-}()
+}
 
 // checkNeed holds one item to the contract.
 func checkNeed(raw json.RawMessage) error {
@@ -518,8 +528,8 @@ func (w needWire) checkValues() error {
 		return refuse("key_id is not printable ASCII, is too long or holds a path")
 	case !commandRE.MatchString(w.Command):
 		return refuse("command is none that opens a wait")
-	case bad(w.Repo, needRepoRE), bad(w.URL, needURLRE), len(w.URL) > maxURL:
-		return refuse("repo or url is none")
+	case bad(w.Repo, needRepoRE), bad(w.URL, needURLRE), len(w.URL) > maxURL, bad(w.Author, authorRE), len(w.Author) > maxAuthor:
+		return refuse("repo, url or author is none")
 	case w.Task < 0, w.PR < 0, w.PR > 9999999, w.QuestionID < 0, w.QuestionRevision < 0, w.Questions < 0, w.Questions > 10000:
 		return refuse("a number is out of its range")
 	case len(w.Options) > MaxOptions, w.Recommended != nil && (*w.Recommended < 0 || *w.Recommended >= len(w.Options)):

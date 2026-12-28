@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/eligibility"
@@ -155,6 +156,24 @@ func overdueWhy(w Wait) string {
 	return "nothing holds it, yet no dispatch started it"
 }
 
+// overduePageWhy is stall o at now, whose wait is w, in one sentence for a
+// page of the alert spool: what holds it as the board says it, but for the
+// waits whose words can hold a command's output (a retry's error, a slot's
+// hold, what follows ": " in any other), which have words of their own.
+func overduePageWhy(o Overdue, w Wait, now time.Time) string {
+	switch w.Reason {
+	case WaitRetry:
+		o.Why = "its last try failed"
+	case WaitSlot:
+		o.Why = "its review slot cannot be used now"
+	default:
+		o.Why, _, _ = strings.Cut(o.Why, ": ")
+	}
+	s := []rune(o.Sentence(now) + ".")
+	s[0] = unicode.ToUpper(s[0])
+	return string(s)
+}
+
 // overdueKind is the round w waits for in words, "forced" when it is.
 func overdueKind(w Wait) string {
 	if w.Forced {
@@ -216,7 +235,7 @@ func (e *Engine) noteOverdue(ctx context.Context, waits []prWait, now time.Time)
 		next.Kind, next.Why = overdueKind(w), overdueWhy(w)
 		if next.Alerted.IsZero() && eligibility.OutsideQuietHours(e.cfg.Daemon.QuietHours, next.Since.Local(), now.Local()) >= bound {
 			next.Alerted = now
-			e.alarmOverdue(ctx, pr, next, now)
+			e.alarmOverdue(ctx, pr, next, overduePageWhy(next, w, now), now)
 		}
 		if !has || next != o {
 			if b, err := json.Marshal(next); err == nil {
@@ -262,8 +281,8 @@ func roundPastStart(state string) bool {
 // alarmOverdue sets off the alarm of pr's stall o: a pr.round_overdue event,
 // an urgent toast keyed by the stall's start, and a round_overdue record of
 // the alert spool with the PR's number and the whole hours since the round
-// came due.
-func (e *Engine) alarmOverdue(ctx context.Context, pr store.PR, o Overdue, now time.Time) {
+// came due, with why (overduePageWhy) for the page.
+func (e *Engine) alarmOverdue(ctx context.Context, pr store.PR, o Overdue, why string, now time.Time) {
 	repo, err := e.st.RepoByID(ctx, pr.RepoID)
 	if err != nil {
 		e.warnUnlessStopped(ctx, err, "round alarm: repo", "pr", pr.ID)
@@ -275,7 +294,7 @@ func (e *Engine) alarmOverdue(ctx context.Context, pr store.PR, o Overdue, now t
 	label := fmt.Sprintf("%s#%d", repo.Name, pr.Number)
 	e.urgent(fmt.Sprintf("round-overdue:%d:%d", pr.ID, o.Since.Unix()), "Magnum: "+label+": "+o.Kind+" overdue",
 		sentence+"\n"+pr.URL, overdueToastWindow)
-	e.spool(alertspool.Record{Kind: alertspool.RoundOverdue, PR: new(pr.Number), Count: new(min(int(now.Sub(o.Since)/time.Hour), 10000))})
+	e.spoolPR(alertspool.Record{Kind: alertspool.RoundOverdue, Count: new(min(int(now.Sub(o.Since)/time.Hour), 10000))}, repo.FullName(), pr, why)
 }
 
 // endOverdue ends pr's stall o (why: in words), with a pr.round_overdue_ended

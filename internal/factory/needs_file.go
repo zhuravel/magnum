@@ -121,6 +121,9 @@ func (e *Engine) spoolNeed(ctx context.Context, byID map[int64]registry.Task, pr
 	if n.Questions == 0 && pr != "" && slices.ContainsFunc(append([]string{it.Key}, it.Keys...), func(k string) bool { return strings.EqualFold(k, pr) }) {
 		CallNeed(fixerWait(prs[pr], prWait{}).calls, &n) // its fix lane's wait, alone or beside the task's
 	}
+	if pr != "" {
+		n.Author = prs[pr].AuthorLogin
+	}
 	if n.URL == "" && pr != "" {
 		n.URL = fmt.Sprintf("https://github.com/%s/pull/%d", it.Repo, it.PR)
 	}

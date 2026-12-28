@@ -4920,9 +4920,11 @@ beside the records does hold text, needs-<daemon>.json (needs.go, PutNeeds):
 what waits on you, with titles and questions, so that a page can say which task
 asks what. Its text comes from tickets, PRs and agents, so it is untrusted,
 plain and unescaped: each reader escapes it for where it shows it, and a watcher
-that does not read it loses nothing of the records. The package's one read
-(Unresumed) is a daemon's own pauses that no resume followed, for the factory,
-whose pauses a restart drops. It imports the standard library and fsx alone.
+that does not read it loses nothing of the records. prs-<daemon>.json (prs.go,
+WriteAbout) says in the same way which PR a record names and why it was written.
+The package's one read (Unresumed) is a daemon's own pauses that no resume
+followed, for the factory, whose pauses a restart drops. It imports the standard
+library and fsx alone.
 
 CONSTANTS
 
@@ -4948,6 +4950,12 @@ const (
 	ScreenBoard   = "tui"     // `magnum tui`, the PR board
 )
     The screens OpenCommand opens.
+
+const (
+	MaxPRsBytes = 16 << 10
+	MaxPRs      = 20
+)
+    The bounds of prs-<daemon>.json: the file's bytes and its items.
 
 const (
 	KeepFor = 7 * 24 * time.Hour
@@ -4992,6 +5000,12 @@ func CheckNeeds(data []byte) error
     within its length and with no character that hides (cleanText), the command
     one of OpenCommand's, the link https. It is the golden fixtures' test.
 
+func CheckPRs(data []byte) error
+    CheckPRs validates prs-<daemon>.json's bytes as a reader must: at most
+    MaxPRsBytes and MaxPRs items, exactly the contract's fields, each of its
+    type, within its length and with no character that hides (cleanText),
+    no record twice. It is the golden fixture's test.
+
 func Clean(s string) string
     Clean is s on one line, its invisible characters gone (a tab or a line's end
     is a space). A producer scrubs a text's secrets after it.
@@ -5008,6 +5022,9 @@ func OpenCommand(screen, key string) string
     row (`magnum factory --goto 13`), quoted for a shell. It is not `magnum
     goto`, which shows a screen in the pane server's own window. A key a shell
     line cannot safely carry opens the screen alone.
+
+func PRsName(d Daemon) string
+    PRsName is the name of daemon d's file of the PRs its records name.
 
 func ToolOf(name string) string
     ToolOf is name as a record's tool, lowercased ("MySQL" is "mysql"), or ""
@@ -5081,10 +5098,13 @@ type Need struct {
 	Wait  string // its short wait: "questions", "your call"
 	Key   string // the name you know it by: "PR-12345", "example/shop#7"
 	Title string
-	Task  int64  // the factory task's id
-	Repo  string // owner/name
-	PR    int
-	Since time.Time // when the wait began
+	// Author is the PR's author, a GitHub login (an App's ends in "[bot]");
+	// "" for no PR or an author magnum does not know.
+	Author string
+	Task   int64  // the factory task's id
+	Repo   string // owner/name
+	PR     int
+	Since  time.Time // when the wait began
 
 	// Question is the first question that waits for your answer, Questions
 	// how many do. QuestionID is the factory's id of a task's question, or
@@ -5113,6 +5133,13 @@ type Needs struct {
     (Count, the number the count record carries) and the first MaxNeeds of them
     in the daemon's own order (mostly the oldest wait first), as they were at At
     (written_at).
+
+type PRText struct {
+	Repo, Title, Author, URL, Why string
+}
+    PRText is what prs-<daemon>.json says of the PR a record names: its
+    repository (owner/name, required), title, author's login, page, and why the
+    record was written, in one sentence. The daemon scrubs its texts.
 
 type Reason string
     Reason is why a kind paused or a cap was crossed.
@@ -5208,6 +5235,13 @@ func (s *Spool) Write(r Record) error
     0755 when it is missing; then it prunes (KeepFor, KeepMax). A record the
     contract refuses writes nothing. A prune that fails after the record is in
     place is ErrNotPruned.
+
+func (s *Spool) WriteAbout(log *slog.Logger, r Record, p PRText) error
+    WriteAbout is WriteLogged of a record that names a PR, with p, what a page
+    says of that PR, in prs-<daemon>.json first: a reader that sees the record
+    finds its text. Text that cannot be written, or that the contract refuses,
+    never holds the record back; it is logged on log once while it keeps failing
+    (Failing).
 
 func (s *Spool) WriteLogged(log *slog.Logger, r Record) error
     WriteLogged is Write, its error the write's alone: nil once the record is

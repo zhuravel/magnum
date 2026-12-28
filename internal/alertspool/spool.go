@@ -10,7 +10,9 @@
 // titles and questions, so that a page can say which task asks what. Its
 // text comes from tickets, PRs and agents, so it is untrusted, plain and
 // unescaped: each reader escapes it for where it shows it, and a watcher
-// that does not read it loses nothing of the records. The package's one
+// that does not read it loses nothing of the records. prs-<daemon>.json
+// (prs.go, WriteAbout) says in the same way which PR a record names and
+// why it was written. The package's one
 // read (Unresumed) is a daemon's own pauses that no resume followed, for
 // the factory, whose pauses a restart drops. It imports the standard library and fsx alone.
 package alertspool
@@ -264,9 +266,10 @@ type Spool struct {
 
 	needs needsFile // PutNeeds, under a lock of its own (needs.go)
 
-	mu      sync.Mutex
-	last    int64   // the newest record's name time, so two records never share a name
-	pruning Failing // the prunes' warnings, which every writer of the spool shares (WriteLogged)
+	mu        sync.Mutex
+	last      int64   // the newest record's name time, so two records never share a name
+	pruning   Failing // the prunes' warnings, which every writer of the spool shares (WriteLogged)
+	prFailing Failing // the warnings of the file of the PRs the records name (WriteAbout)
 }
 
 // New is the spool of daemon in dir, nil (off) when dir is empty.
@@ -286,7 +289,11 @@ func (s *Spool) On() bool { return s != nil && s.Dir != "" }
 // the directory 0755 when it is missing; then it prunes (KeepFor,
 // KeepMax). A record the contract refuses writes nothing. A prune that
 // fails after the record is in place is ErrNotPruned.
-func (s *Spool) Write(r Record) error {
+func (s *Spool) Write(r Record) error { return s.write(r, nil) }
+
+// write is Write; about, when set, runs right before the record is written,
+// with the number its name starts with (WriteAbout).
+func (s *Spool) write(r Record, about func(n int64, r Record)) error {
 	if !s.On() {
 		return nil
 	}
@@ -301,6 +308,9 @@ func (s *Spool) Write(r Record) error {
 	defer s.mu.Unlock()
 	n := max(r.At.UnixNano(), s.last+1)
 	s.last = n
+	if about != nil {
+		about(n, r)
+	}
 	return s.put(r.At, strconv.FormatInt(n, 10)+"-"+string(s.Daemon)+"-"+string(r.Kind)+".json", data)
 }
 

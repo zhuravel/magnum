@@ -33,7 +33,7 @@ func TestTheReviewDaemonsNeedsNameThePRAndItsCommand(t *testing.T) {
 	}
 	it := n.Items[0]
 	if it.KeyID != "talkable/talkable#11970" || it.Key != it.KeyID || it.Title != "Add Tailwind tokens to the theme" || it.Wait == "" || it.Since.IsZero() ||
-		it.URL != "https://github.com/talkable/talkable/pull/11970" || it.Command != "magnum tui --goto 'talkable/talkable#11970'" {
+		it.URL != "https://github.com/talkable/talkable/pull/11970" || it.Command != "magnum tui --goto 'talkable/talkable#11970'" || it.Author != "dev" {
 		t.Fatalf("the item %+v", it)
 	}
 }

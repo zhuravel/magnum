@@ -42,7 +42,7 @@ func reviewNeed(cfg *config.Config, it needyou.Item, rows []tui.PRBoardRow, call
 		n.Command = alertspool.OpenCommand(gotoScreenCmd[gotoKind(cfg, it, true, rows)], it.Key)
 		i := slices.IndexFunc(rows, func(r tui.PRBoardRow) bool { return needyou.PRKey(r.Owner+"/"+r.Repo, r.Number) == pr })
 		if i >= 0 {
-			n.Title = cmp.Or(needyou.Title(rows[i].Title, rows[i].Issue), n.Title)
+			n.Title, n.Author = cmp.Or(needyou.Title(rows[i].Title, rows[i].Issue), n.Title), rows[i].Author
 		}
 		factory.CallNeed(calls[pr], &n)
 	}

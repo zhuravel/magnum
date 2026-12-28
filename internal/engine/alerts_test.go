@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,6 +20,8 @@ import (
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/services"
+	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // spoolRec is a record of the alert spool as the watcher reads it.
@@ -63,7 +66,7 @@ func spooled(t *testing.T, dir string) (recs []spoolRec, raw []byte) {
 	}
 	var names []string
 	for _, e := range ents {
-		if !e.IsDir() && !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), "needs-") && !strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() && !strings.HasPrefix(e.Name(), "heartbeat-") && !strings.HasPrefix(e.Name(), "needs-") && !strings.HasPrefix(e.Name(), "prs-") && !strings.HasPrefix(e.Name(), ".") {
 			names = append(names, e.Name())
 		}
 	}
@@ -504,6 +507,83 @@ func TestAnAutoApprovalWritesOneSelfApprovedRecord(t *testing.T) {
 	}
 	if len(approved) != 1 || approved[0].PR == nil || *approved[0].PR != 2 {
 		t.Fatalf("self_approved records %+v (all %v)", approved, kinds(recs))
+	}
+	pr := h.pr(2)
+	want := prText{Kind: "self_approved", Repo: "talkable/talkable", PR: 2, Title: deref(pr.Title), Author: deref(pr.AuthorLogin), URL: pr.URL,
+		Why: "Magnum's review found nothing that must be fixed (the approval is of " + textx.ShortSHA(pr.HeadSHA) + "), and no check that counts failed or still ran."}
+	if got := spooledPRs(t, dir); len(got) != 1 || got[0] != want {
+		t.Fatalf("the PR's text %+v, want %+v", got, want)
+	}
+}
+
+// prText is an item of prs-review.json, its record's number aside.
+type prText struct {
+	Kind, Repo, Title, Author, URL, Why string
+	PR                                  int
+}
+
+// spooledPRs are the items of prs-review.json in dir, checked against the
+// contract, each with its record in the spool: the same number, kind and PR.
+func spooledPRs(t *testing.T, dir string) []prText {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, alertspool.PRsName(alertspool.Review)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := alertspool.CheckPRs(b); err != nil {
+		t.Fatalf("%v: %s", err, b)
+	}
+	var w struct {
+		Items []struct {
+			Record string
+			prText
+		}
+	}
+	if err := json.Unmarshal(b, &w); err != nil {
+		t.Fatal(err)
+	}
+	var out []prText
+	for _, it := range w.Items {
+		rec, err := os.ReadFile(filepath.Join(dir, it.Record+"-review-"+it.Kind+".json"))
+		if err != nil || !bytes.Contains(rec, fmt.Appendf(nil, `"pr":%d}`, it.PR)) {
+			t.Fatalf("item %+v: its record %s (%v)", it, rec, err)
+		}
+		out = append(out, it.prText)
+	}
+	return out
+}
+
+// What allowed an approval says no more than the gates read.
+func TestApprovedWhySaysWhatTheGatesRead(t *testing.T) {
+	const review = "Magnum's review found nothing that must be fixed (the approval is of a1b2c3d)"
+	for _, tc := range []struct {
+		ci      string
+		ignored bool
+		want    string
+	}{
+		{pipeline.CIGreen, false, review + ", and no check that counts failed or still ran."},
+		{pipeline.CIGreen, true, review + ", and no required check failed or still ran (a check that is not required failed)."},
+		{pipeline.CIRedLikeBase, true, review + ", and each required check that failed also fails on the base branch (a check that is not required failed too)."},
+		{pipeline.CIRedLikeBase, false, review + ", and each check that failed and counts also fails on the base branch."},
+		{pipeline.CIUnknown, false, review + "."},
+		{"", false, review + "."},
+	} {
+		if got := approvedWhy("a1b2c3d4e5f6", tc.ci, tc.ignored); got != tc.want {
+			t.Errorf("%q, ignored %v: %q, want %q", tc.ci, tc.ignored, got, tc.want)
+		}
+	}
+}
+
+// A secret in a PR's title never reaches the spool, one split by a
+// character that shows nothing included.
+func TestTheTextOfAPRIsScrubbed(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	pr := store.PR{Number: 7, URL: "https://github.com/example/shop/pull/7", Title: new("use " + token[:9] + "\u200b" + token[9:])}
+	h.e.spoolPR(alertspool.Record{Kind: alertspool.SelfApproved}, "example/shop", pr, "it passed")
+	got := spooledPRs(t, dir)
+	if len(got) != 1 || !strings.HasPrefix(got[0].Title, "use ") || strings.Contains(got[0].Title, "a1B2") || got[0].Author != "" {
+		t.Fatalf("the PR's text %+v", got)
 	}
 }
 

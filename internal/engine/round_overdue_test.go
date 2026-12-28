@@ -106,6 +106,10 @@ func TestARoundDueButHeldByABusyAgentAlarmsOnceAfterTwoHoursAndEndsWhenTheRoundS
 	if n, hours := overdueRecords(t, dir, 2); n != 1 || hours != 2 {
 		t.Fatalf("round_overdue records = %d (count %d), want one of 2 hours", n, hours)
 	}
+	if got := spooledPRs(t, dir); len(got) != 1 || got[0].Kind != "round_overdue" || got[0].PR != 2 || got[0].URL != pr.URL ||
+		got[0].Why != "Re-review due 2h ago and not started: an agent of the PR is working or blocked." {
+		t.Fatalf("the PR's text %+v", got)
+	}
 	if o, _ := overdueOf(h, 2); !o.Since.Equal(due) || !o.Alerted.Equal(h.clock.Now()) {
 		t.Fatalf("stall after the alarm = %+v", o)
 	}
@@ -440,6 +444,26 @@ func TestTheRoundAlarmSaysTheRoundHowLongAndTheBoardsReason(t *testing.T) {
 		o := Overdue{Since: now.Add(-tc.since), Kind: overdueKind(tc.wait), Why: overdueWhy(tc.wait)}
 		if got := o.Sentence(now); got != tc.want {
 			t.Errorf("sentence = %q, want %q", got, tc.want)
+		}
+	}
+}
+
+// The page's words of a stall never hold a command's output: a retry's
+// error, a slot's hold and what a gate quotes after ": " stay out.
+func TestThePageOfAnOverdueRoundQuotesNoError(t *testing.T) {
+	now := time.Date(2026, 1, 2, 5, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		w    Wait
+		want string
+	}{
+		{Wait{Reason: WaitRetry, Detail: "a retry (attempt 2) after: exit status 1: secret"}, "its last try failed"},
+		{Wait{Reason: WaitSlot, Detail: "slot a is broken: exit status 1: secret"}, "its review slot cannot be used now"},
+		{Wait{Reason: WaitOther, Detail: "waits for git's check of the base merge: secret"}, "waits for git's check of the base merge"},
+		{Wait{Reason: WaitNext}, "nothing holds it, yet no dispatch started it"},
+	} {
+		o := Overdue{Since: now.Add(-2 * time.Hour), Kind: "re-review", Why: overdueWhy(tc.w)}
+		if got, want := overduePageWhy(o, tc.w, now), "Re-review due 2h ago and not started: "+tc.want+"."; got != want {
+			t.Errorf("%s: %q, want %q", tc.w.Reason, got, want)
 		}
 	}
 }

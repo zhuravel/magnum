@@ -29,7 +29,7 @@ var goldenNeeds = map[Daemon]Needs{
 	}},
 	Review: {At: at.Add(time.Second), Count: 2, Items: []Need{
 		{KeyID: "pause:claude", Kind: NeedPause, Key: "claude", Title: "its login expired: log in to it", Since: at, Command: "magnum needs"},
-		{KeyID: "example/shop#9", Kind: NeedPR, Wait: "approve", Key: "example/shop#9", Title: "Add a switch to the settings", Repo: "example/shop",
+		{KeyID: "example/shop#9", Kind: NeedPR, Wait: "approve", Key: "example/shop#9", Title: "Add a switch to the settings", Author: "alice", Repo: "example/shop",
 			PR: 9, Since: at, URL: "https://github.com/example/shop/pull/9", Command: OpenCommand(ScreenBoard, "example/shop#9")},
 	}},
 }
@@ -173,6 +173,7 @@ func TestCheckNeedsRefusesWhatAReaderDrops(t *testing.T) {
 		"recommended none":    {`"recommended":0`, `"recommended":2`},
 		"since":               {`"since":"2026`, `"since":"x026`},
 		"command":             {`magnum factory --goto 13`, `magnum factory --goto 13; id`},
+		"author":              {`"task":13`, `"task":13,"author":"alice <b>"`},
 		"url":                 {`https://jira.example.com/`, `http://jira.example.com/`},
 		"not an object":       {string(good), `[]`},
 		"trailing bytes":      {string(good), string(good) + `{}`},
