@@ -321,3 +321,11 @@ func TestAPausedAgentCLIWithNoOtherAccountSaysSoWithoutAButton(t *testing.T) {
 		t.Errorf("the card is %+v", a)
 	}
 }
+
+func TestAPausedAgentCLISaysThatOnlyClauthCanPickAnAccountWithRoom(t *testing.T) {
+	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	a := SwitchAccount("{}", "codex", clauth.Choice{Active: "work", UsedUp: 1, Unnamed: 1}, at, at.Add(time.Hour), func(time.Time) string { return "x" })
+	if len(a.Choices) != 0 || !strings.Contains(a.Context, "Another account has room, and only clauth can pick it") || strings.Contains(a.Context, "does not help") {
+		t.Errorf("the card is %+v", a)
+	}
+}

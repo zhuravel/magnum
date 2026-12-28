@@ -35,7 +35,7 @@ func (f *fakeClauth) Status(context.Context) (clauth.Status, error) {
 	f.reads++
 	s, at := clauth.Status{Schema: 2}, time.Now()
 	for _, name := range []string{"work", "spare", "third"} {
-		s.Profiles = append(s.Profiles, clauth.Profile{Name: name, Harness: "claude", Active: name == f.active, AuthStatus: "ok", FetchedAt: &at,
+		s.Profiles = append(s.Profiles, clauth.Profile{Name: name, Harness: "claude", Active: name == f.active, AuthStatus: "ok", FetchStatus: "Fresh", FetchedAt: &at,
 			Windows: []clauth.Window{{Label: "7d", Used: f.used[name]}}})
 	}
 	return s, f.err

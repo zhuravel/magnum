@@ -11,7 +11,9 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/clauth"
+	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
+	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/usage"
@@ -35,7 +37,7 @@ func (f *fakeClauth) Status(context.Context) (clauth.Status, error) {
 	s := clauth.Status{Schema: 2}
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, name := range []string{"work", "spare", "third"} {
-		s.Profiles = append(s.Profiles, clauth.Profile{Name: name, Harness: f.harness, Active: name == f.active, AuthStatus: "ok", FetchedAt: &at,
+		s.Profiles = append(s.Profiles, clauth.Profile{Name: name, Harness: f.harness, Active: name == f.active, AuthStatus: "ok", FetchStatus: "Fresh", FetchedAt: &at,
 			Windows: []clauth.Window{{Label: "7d", Used: f.used[name]}}})
 	}
 	return s, f.err
@@ -167,6 +169,8 @@ func TestAClickSwitchesTheCodexAccountAndLiftsItsPause(t *testing.T) {
 	r.pause()
 	r.advance(5 * time.Second)
 	at := r.clock.Now()
+	made := r.cl.sw
+	r.cl.sw = func(f *fakeClauth, name string) error { r.advance(10 * time.Second); return made(f, name) }
 	id := r.enqueue(ReqSwitchAccount, r.asks("r1"))
 	r.wants(id, store.RequestDone, "Codex uses the account “spare” now, and its pause is lifted.")
 	r.switched("spare")
@@ -260,10 +264,14 @@ func TestAClickForAnAccountIsRefusedWhenItsPauseOrTheAccountsChanged(t *testing.
 		"a pause of the cap": {change: func(r *switchRig, _ *AccountPayload) {
 			r.e.setKV(r.ctx, store.KVToolPausedReason(r.kind), BudgetPauseReason)
 		}, words: "that pause is over"},
-		"switched by hand":        {change: func(r *switchRig, _ *AccountPayload) { r.cl.active = "spare" }, words: "the active account is “spare” now"},
-		"another account":         {change: func(r *switchRig, _ *AccountPayload) { r.cl.active = "third" }, words: "the active account is “third” now"},
-		"no room any more":        {change: func(r *switchRig, _ *AccountPayload) { r.cl.used["spare"] = 95 }, words: "has room now"},
-		"an account it has not":   {change: func(_ *switchRig, p *AccountPayload) { p.Expect.To = "-h" }, words: "has room now"},
+		"switched by hand":       {change: func(r *switchRig, _ *AccountPayload) { r.cl.active = "spare" }, words: "the active account is “spare” now"},
+		"another account":        {change: func(r *switchRig, _ *AccountPayload) { r.cl.active = "third" }, words: "the active account is “third” now"},
+		"no room any more":       {change: func(r *switchRig, _ *AccountPayload) { r.cl.used["spare"] = 95 }, words: "has room now"},
+		"an account it has not":  {change: func(_ *switchRig, p *AccountPayload) { p.Expect.To = "-h" }, words: "has room now"},
+		"clauth names no active": {change: func(r *switchRig, _ *AccountPayload) { r.cl.active = "" }, words: "could not read the accounts"},
+		"a role's own login": {change: func(r *switchRig, _ *AccountPayload) {
+			r.cfg.Factory.Roles = append(r.cfg.Factory.Roles, config.Role{Name: "x", Kind: agents.KindCodex, Env: map[string]string{"CODEX_HOME": "/other"}})
+		}, words: "a login of its own"},
 		"clauth does not read":    {change: func(r *switchRig, _ *AccountPayload) { r.cl.err = errors.New("no file") }, words: "could not read the accounts"},
 		"a click of long ago":     {change: func(r *switchRig, _ *AccountPayload) { r.advance(clickTTL + time.Second) }, words: "waited longer than"},
 		"the login does not read": {change: func(r *switchRig, _ *AccountPayload) { r.login.err = usage.ErrNoLogin }, words: "could not read the accounts"},
@@ -466,4 +474,199 @@ func TestADryRunSwitchesNoAccount(t *testing.T) {
 	r.e.d.Clauth = nil
 	r.wants(r.enqueue(ReqSwitchAccount, r.asks("r1")), store.RequestFailed, "this magnum does not switch accounts")
 	r.switched()
+}
+
+// What a status that does not read or an ended switch leaves to do is a look
+// alone: clauth runs once for a click, whatever the daemon sees after it.
+func TestAClickRunsClauthOnceAlsoWhenTheOldAccountIsActiveAgain(t *testing.T) {
+	r := newSwitchRig(t, agents.KindCodex)
+	r.pause()
+	made := r.cl.sw
+	r.cl.sw = func(f *fakeClauth, name string) error { f.err = errors.New("no file"); return made(f, name) }
+	id := r.enqueue(ReqSwitchAccount, r.asks("r1"))
+	if state, result := r.ended(id); state != "" {
+		t.Fatalf("the click ended %s: %s", state, result)
+	}
+	r.cl.is(func() { r.cl.active, r.cl.err = "work", nil }) // you, by hand
+	r.e = New(r.d)
+	r.wants(id, store.RequestFailed, "The switch began, but the active account is “work” now.")
+	r.switched("spare")
+}
+
+// The other account is looked at again right before clauth runs, also by the
+// daemon that finishes the claim of an earlier one.
+func TestAnAccountThatFilledUpSinceTheClaimIsNotSwitchedTo(t *testing.T) {
+	r := newSwitchRig(t, agents.KindCodex)
+	r.pause()
+	id := r.claimed("r1", "work")
+	r.cl.used["spare"] = 95
+	r.wants(id, store.RequestFailed, "magnum cannot tell that the other account has room now: the account is the same")
+	r.switched()
+}
+
+// clauth lists no account when it cannot read its own list: no change of the
+// active one, so the daemon looks again.
+func TestAStatusWithoutAnActiveAccountIsLookedAtAgain(t *testing.T) {
+	r := newSwitchRig(t, agents.KindCodex)
+	r.pause()
+	id := r.claimed("r1", "")
+	if state, result := r.ended(id); state != "" {
+		t.Fatalf("the click ended %s: %s", state, result)
+	}
+	r.switched()
+	r.cl.active = "work"
+	r.wants(id, store.RequestDone, "uses the account “spare” now")
+	r.switched("spare")
+}
+
+// The time of a switch is the moment before clauth ran, which can wait on the
+// network after it switched, also when only a later daemon sees the outcome;
+// and what Codex reported since then is the new account's.
+func TestTheTimeOfASwitchIsBeforeClauthRan(t *testing.T) {
+	storetest.Parallel(t)
+	for name, reported := range map[string]time.Duration{"an older reading": -time.Second, "a newer reading": 2 * time.Second} {
+		t.Run(name, func(t *testing.T) {
+			r := newSwitchRig(t, agents.KindCodex)
+			r.pause()
+			r.advance(time.Second)
+			at := r.clock.Now()
+			ctx, stop := context.WithCancel(r.ctx)
+			made := r.cl.sw
+			r.cl.sw = func(f *fakeClauth, name string) error { // the daemon stops while clauth waits
+				defer stop()
+				r.advance(10 * time.Second)
+				return made(f, name)
+			}
+			p := r.asks("r1")
+			id := r.enqueue(ReqSwitchAccount, p)
+			if _, err := r.e.switchAccount(ctx, p, at); !errors.Is(err, context.Canceled) {
+				t.Fatalf("the first daemon ended with %v", err)
+			}
+			r.advance(time.Minute)
+			r.e = New(r.d)
+			r.e.usageSnap = &usage.Snapshot{Window: usage.Window{UsedPercent: 99}, At: at.Add(reported)}
+			r.wants(id, store.RequestDone, "uses the account “spare” now")
+			r.switched("spare")
+			for _, key := range []string{KVCodexLoginAt, store.KVToolSwitchedAt(r.kind)} {
+				if v, _ := kvValue(r.harness, key); v != store.FormatTime(at) {
+					t.Errorf("%s = %s, want the moment before clauth ran, %s", key, v, store.FormatTime(at))
+				}
+			}
+			if _, overruled := kvValue(r.harness, KVUsageCodexOverruledAt); overruled != (reported < 0) || r.e.usageOverruled.IsZero() == overruled {
+				t.Errorf("the reading is overruled: %v", overruled)
+			}
+		})
+	}
+}
+
+// The minute check of the logins leaves a switch that runs to it: the new
+// login lifts nothing before the switch says so.
+func TestTheMinuteCheckLeavesARunningSwitchAlone(t *testing.T) {
+	for _, kind := range []string{agents.KindCodex, agents.KindClaude} {
+		r := newSwitchRig(t, kind)
+		r.e.checkCodexLogin(r.ctx)
+		r.e.checkClaudeLogin(r.ctx)
+		r.pause()
+		made := r.cl.sw
+		r.cl.sw = func(f *fakeClauth, name string) error {
+			_ = made(f, name)
+			r.login.set(loginNew, time.Time{})
+			r.advance(2 * time.Minute)
+			r.e.checkCodexLogin(r.ctx)
+			r.e.checkClaudeLogin(r.ctx)
+			return nil
+		}
+		r.wants(r.enqueue(ReqSwitchAccount, r.asks("r1")), store.RequestDone, "and its pause is lifted")
+		if evs := r.events(kind + ".login_changed"); len(evs) != 0 {
+			t.Errorf("%s: the minute check took the switch for its own: %+v", kind, evs)
+		}
+	}
+}
+
+// A Claude process of the old account can write its login once more before
+// the new one shows.
+func TestTheOldClaudeLoginOnceMoreForgetsNoSwitch(t *testing.T) {
+	r := newSwitchRig(t, agents.KindClaude)
+	r.e.checkClaudeLogin(r.ctx)
+	r.pause()
+	r.wants(r.enqueue(ReqSwitchAccount, r.asks("r1")), store.RequestDone, "and its pause is lifted")
+	r.advance(2 * time.Minute)
+	r.pause() // the new account's
+	for _, login := range []string{loginOld, loginNew} {
+		r.login.set(login, time.Time{})
+		r.e.checkClaudeLogin(r.ctx)
+		r.advance(2 * time.Minute)
+	}
+	if !r.paused() {
+		t.Error("the new account's pause is over")
+	}
+}
+
+// A pause that begins after an earlier one ran out is another one, also while
+// no look cleared the earlier; a longer end of a live pause is not.
+func TestAPauseAfterAnExpiredOneHasItsOwnStart(t *testing.T) {
+	r := newSwitchRig(t, agents.KindCodex)
+	limit := func(until time.Duration) time.Time {
+		r.e.pauseTool(r.ctx, pipeline.Pause{Tool: r.kind, Kind: string(agents.HealthUsageLimit), Until: r.clock.Now().Add(until)})
+		return r.asks("r1").Expect.Since
+	}
+	first := limit(time.Hour)
+	r.advance(30 * time.Minute)
+	if longer := limit(2 * time.Hour); !longer.Equal(first) {
+		t.Errorf("the pause began at %s, and its longer end says %s", first, longer)
+	}
+	r.advance(3 * time.Hour)
+	if next := limit(time.Hour); !next.Equal(r.clock.Now()) {
+		t.Errorf("the pause after it began at %s, want now, %s", next, r.clock.Now())
+	}
+}
+
+// A role with a config directory of its own has a login that clauth does not
+// switch: its kind has no pause that a click ends.
+func TestAKindWithALoginOfItsOwnIsOfferedNoAccount(t *testing.T) {
+	storetest.Parallel(t)
+	for name, c := range map[string]struct {
+		kind, key, value string
+		own              bool
+	}{
+		"Claude":              {agents.KindClaude, "CLAUDE_CONFIG_DIR", "~/.claude-other", true},
+		"Codex":               {agents.KindCodex, "CODEX_HOME", "/other", true},
+		"Codex's usual":       {agents.KindCodex, "CODEX_HOME", usage.DefaultCodexHome() + "/", false},
+		"another CLI's":       {agents.KindCodex, "CLAUDE_CONFIG_DIR", "/other", false},
+		"another kind's role": {"", "CODEX_HOME", "/other", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kind := c.kind
+			if kind == "" {
+				kind = agents.KindCodex
+			}
+			r := newSwitchRig(t, kind)
+			r.pause()
+			role := config.Role{Name: "x", Kind: kind, Env: map[string]string{c.key: c.value}}
+			if c.kind == "" {
+				role.Kind = agents.KindClaude
+			}
+			r.cfg.Factory.Roles = append(r.cfg.Factory.Roles, role)
+			pauses, err := AccountPauses(r.ctx, r.st, r.cfg, r.clock.Now())
+			if err != nil || (len(pauses) == 0) != c.own {
+				t.Errorf("the pauses are %+v, %v", pauses, err)
+			}
+		})
+	}
+}
+
+// The heavy worker looks at a switch while the tick polls: they share no map
+// (run with -race).
+func TestAnUnknownSwitchSharesNothingWithTheTick(t *testing.T) {
+	r := newSwitchRig(t, agents.KindCodex)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 200 {
+			_, _ = r.e.switchUnknown(r.ctx, AccountSwitch{Receipt: "r", At: r.clock.Now()}, errors.New(strings.Repeat("x", i%2)))
+		}
+	})
+	for i := range 200 {
+		r.e.changed("pr", strings.Repeat("x", i%2))
+	}
+	wg.Wait()
 }

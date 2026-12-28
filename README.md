@@ -7053,13 +7053,19 @@ release of a slot too.
   not for magnum alone. The daemon first compares the pause and the active account with the button's, and looks again
   that the account's login is good, its reading fresh, and no window of it at 95 % or more. If not, nothing is done and
   the message says why.
+  - A reading is fresh when clauth calls it `Fresh`, or `Cached` and it is at most 5 minutes old.
+  - It is refused, and no card offers it, when a role of that CLI, magnum's or the factory's, has a `CLAUDE_CONFIG_DIR`
+    of its own, or a `CODEX_HOME` other than the usual one: clauth does not switch that login.
+  - clauth keeps a login that none of its profiles held yet, without a question, as it does when you switch by hand.
   - Only `clauth status` read after the switch says that it worked. For Codex, the login in `[usage] codex_home` must
     have changed too. Then the pause is lifted. magnum's sessions with the old account restart after their turn, as after
-    a switch by hand, and Codex's budget reading from before the switch counts no more. A pause that began since stays.
+    a switch by hand, and Codex's budget reading from before the switch counts no more. The time of the switch is the
+    moment before clauth ran: a pause or a reading that began after it stays.
   - magnum answers no to every question of clauth. When clauth has one, the message says "run `clauth switch` in a
     terminal".
   - A daemon that stops in between finishes the switch at its next start. While clauth's status does not read, the
     message says that the switch began, and the daemon looks again for an hour. Then look at `clauth status` yourself.
+    Once clauth's switch returned, it never runs again for the same click.
   - The factory lifts its own older usage-limit pause of that CLI within a minute or so. Which of its sessions restart
     is as before: the idle Codex ones, once their login changed. Its Claude sessions keep the account they started with.
   - There is no command for this: in a terminal, run `clauth switch` itself.
@@ -12887,7 +12893,7 @@ the click counts.
   five other clauth accounts, the least used first, such as "Switch to spare (7d 2%)". One press switches at once. An
   account gets a button only when its reading is fresh, its login is good and no window is at 95 % or more. The card
   counts the others: used up, not known, or "more: use clauth" for a sixth one and for one whose name is an email
-  address or belongs to two accounts. When no account has room, the card says so and when the first one is free again.
+  address or belongs to two accounts. When no account has room, the card says so and when the first one is free again; when only an account without a button has room, it says that.
   The card ends when the pause is over. When the active account becomes another one and the pause stands, that is a new message.
   A pause of `[usage]`'s own cap, a pause that only the factory has, and one without clauth get no card.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:

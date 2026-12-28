@@ -1732,9 +1732,19 @@ func (m *magnumRegistry) CodexOverrule(ctx context.Context) (time.Time, error) {
 
 // AccountSwitched is when a click in Slack last switched the account of
 // kind's CLI (store.KVToolSwitchedAt, written by the review daemon), zero for
-// never, read as CodexOverrule is.
-func (m *magnumRegistry) AccountSwitched(ctx context.Context, kind string) (time.Time, error) {
-	return m.kvTime(ctx, store.KVToolSwitchedAt(kind))
+// never, read as CodexOverrule is; runs: another switch of it is not over.
+func (m *magnumRegistry) AccountSwitched(ctx context.Context, kind string) (at time.Time, runs bool, err error) {
+	st, err := m.open()
+	if st == nil || err != nil {
+		return time.Time{}, false, err
+	}
+	defer st.Close()
+	last, err := engine.LastAccountSwitch(ctx, st) // before the time, which is written before its end
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	at, err = m.kvTime(ctx, store.KVToolSwitchedAt(kind))
+	return at, last.Kind == kind && last.Runs(m.now()), err
 }
 
 func (m *magnumRegistry) kvTime(ctx context.Context, key string) (time.Time, error) {

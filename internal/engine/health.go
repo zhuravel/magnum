@@ -338,8 +338,9 @@ func (e *Engine) pauseTool(ctx context.Context, p pipeline.Pause) {
 		}
 	}
 	// A new pause holds on its own proof: a stamp an earlier pause left
-	// (`magnum resume` keeps it) is not this one's.
-	e.delKV(ctx, store.KVToolPausedLogin(tool), kvToolPausedLoginAt(tool))
+	// (`magnum resume` keeps it) is not this one's. Nor is the start of one
+	// that ran out and has the same reason (KVSince).
+	e.delKV(ctx, store.KVToolPausedLogin(tool), kvToolPausedLoginAt(tool), store.KVToolPausedReason(tool))
 	e.setToolPause(ctx, tool, p.Kind, p.Detail, until)
 	if proven {
 		e.stampLogin(ctx, tool, p.ProvenAt)

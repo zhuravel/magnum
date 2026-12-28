@@ -179,9 +179,15 @@ func (r *Runtime) Paused(kind string) *WaitError { return r.paused(kind) }
 
 // lift ends agent kind's pauses of the kinds in whos.
 func (r *Runtime) lift(kind, why string, whos ...string) {
+	r.liftBefore(kind, why, time.Time{}, whos...)
+}
+
+// liftBefore is lift, but a usage pause stays unless it is from before at;
+// a zero at lifts it whatever its age.
+func (r *Runtime) liftBefore(kind, why string, at time.Time, whos ...string) {
 	r.mu.Lock()
 	p := r.pauses[kind]
-	if p == nil || !slices.Contains(whos, p.who) {
+	if p == nil || !slices.Contains(whos, p.who) || p.who == pauseUsage && !at.IsZero() && !p.since.Before(at) {
 		r.mu.Unlock()
 		return
 	}
@@ -875,19 +881,16 @@ func (r *Runtime) checkLogin(ctx context.Context) {
 		}
 	}
 	r.checkSwitched(ctx)
-	r.checkClaudeLogin()
+	r.checkClaudeLogin(ctx)
 	login, err := r.s.login()
 	if err != nil {
 		return
 	}
-	r.mu.Lock()
-	prev := r.loginFP
-	r.loginFP = login.Fingerprint
-	r.mu.Unlock()
-	if prev == "" || prev == login.Fingerprint {
+	since, changed := r.loginChanged(ctx, agents.KindCodex, login.Fingerprint, &r.loginFP)
+	if !changed {
 		return
 	}
-	r.lift(agents.KindCodex, "the Codex login changed", pauseLogin, pauseUsage)
+	r.liftBefore(agents.KindCodex, "the Codex login changed", since, pauseLogin, pauseUsage)
 	r.mu.Lock()
 	r.codexRestart = true
 	r.mu.Unlock()
@@ -895,31 +898,52 @@ func (r *Runtime) checkLogin(ctx context.Context) {
 }
 
 // checkSwitched, with checkLogin: a usage pause that is older than the last
-// switch of its CLI's account which a click in Slack had magnum make
-// (Deps.AccountSwitched) lifts. The new login shows by itself only once a new
-// Claude process starts, which the pause prevents. No session restarts for it.
+// switch of its CLI's account which a click in Slack had magnum make lifts.
+// The new login shows by itself only once a new Claude process starts, which
+// the pause prevents. No session restarts for it.
 func (r *Runtime) checkSwitched(ctx context.Context) {
-	if r.d.AccountSwitched == nil {
-		return
-	}
-	since := map[string]time.Time{}
-	r.mu.Lock()
-	for kind, p := range r.pauses {
-		if p.who == pauseUsage {
-			since[kind] = p.since
-		}
-	}
-	r.mu.Unlock()
-	for kind, began := range since {
-		at, err := r.d.AccountSwitched(ctx, kind)
-		if err != nil {
-			r.log.Warn("whether the account of a paused agent kind was switched", "kind", kind, "err", err)
+	for _, kind := range []string{agents.KindClaude, agents.KindCodex} {
+		if r.paused(kind) == nil {
 			continue
 		}
-		if at.After(began) {
-			r.lift(kind, "a click in Slack switched its account", pauseUsage)
+		if at, _ := r.switched(ctx, kind); !at.IsZero() {
+			r.liftBefore(kind, "a click in Slack switched its account", at, pauseUsage)
 		}
 	}
+}
+
+// switched is Deps.AccountSwitched, zero for a read that fails.
+func (r *Runtime) switched(ctx context.Context, kind string) (at time.Time, runs bool) {
+	if r.d.AccountSwitched == nil {
+		return at, false
+	}
+	at, runs, err := r.d.AccountSwitched(ctx, kind)
+	if err != nil {
+		r.log.Warn("whether the account of an agent kind was switched", "kind", kind, "err", err)
+		return time.Time{}, false
+	}
+	return at, runs
+}
+
+// loginChanged keeps fingerprint as kind's login in kept and reports whether
+// it is another one than before. The first change after a switch from Slack is
+// that switch, made at since; any other has none. While one runs nothing is
+// kept: the next look tells the two apart.
+func (r *Runtime) loginChanged(ctx context.Context, kind, fingerprint string, kept *string) (since time.Time, changed bool) {
+	at, runs := r.switched(ctx, kind)
+	if runs {
+		return since, false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prev := *kept
+	if *kept = fingerprint; prev == fingerprint {
+		return since, false
+	}
+	if at.After(r.switchSeen[kind]) {
+		since, r.switchSeen[kind] = at, at
+	}
+	return since, prev != ""
 }
 
 // checkClaudeLogin, with checkLogin: a Claude login whose account changed
@@ -929,17 +953,13 @@ func (r *Runtime) checkSwitched(ctx context.Context) {
 // the pane named. No factory session restarts for it (the review daemon's
 // do, engine/claude_login.go): one that hits the old account's limit again
 // pauses the kind again, until the next change.
-func (r *Runtime) checkClaudeLogin() {
+func (r *Runtime) checkClaudeLogin(ctx context.Context) {
 	login, err := r.s.claudeLogin()
 	if err != nil {
 		return
 	}
-	r.mu.Lock()
-	prev := r.claudeFP
-	r.claudeFP = login.Fingerprint
-	r.mu.Unlock()
-	if prev != "" && prev != login.Fingerprint {
-		r.lift(agents.KindClaude, "the Claude login changed", pauseLogin, pauseUsage)
+	if since, changed := r.loginChanged(ctx, agents.KindClaude, login.Fingerprint, &r.claudeFP); changed {
+		r.liftBefore(agents.KindClaude, "the Claude login changed", since, pauseLogin, pauseUsage)
 	}
 }
 

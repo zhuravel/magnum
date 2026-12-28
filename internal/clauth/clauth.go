@@ -24,6 +24,9 @@ const (
 	schema = 2
 	// full is the use of a window, in percent, from which its account is used up.
 	full = 95
+	// recent is how old a reading that clauth calls Cached may be. It calls one so as soon as a poll is late or fails,
+	// and it polls at least this often when polls fail.
+	recent = 5 * time.Minute
 
 	statusTimeout = 20 * time.Second
 	switchTimeout = 2 * time.Minute // it may refresh the account's login over the network
@@ -107,6 +110,7 @@ type Profile struct {
 	Disabled     bool       `json:"disabled"`
 	AuthStatus   string     `json:"auth_status"`
 	Stale        bool       `json:"stale"`
+	FetchStatus  string     `json:"fetch_status"`
 	FetchedAt    *time.Time `json:"fetched_at"`
 	CreditCapped bool       `json:"credit_capped"`
 	Windows      []Window   `json:"windows"`
@@ -161,6 +165,11 @@ func (s Status) Choice(harness string, now time.Time) Choice {
 	return c
 }
 
+// Has says that a switch may go to the account name.
+func (c Choice) Has(name string) bool {
+	return slices.ContainsFunc(c.Usable, func(a Account) bool { return a.Name == name })
+}
+
 func (c *Choice) count(p Profile, shown bool, now time.Time) {
 	usedUp, free := p.usedUp(now)
 	switch {
@@ -169,7 +178,7 @@ func (c *Choice) count(p Profile, shown bool, now time.Time) {
 		if !free.IsZero() && (c.FreeAt.IsZero() || free.Before(c.FreeAt)) {
 			c.FreeAt = free
 		}
-	case p.AuthStatus != "ok" || p.Stale || p.FetchedAt == nil || len(p.Windows) == 0:
+	case p.AuthStatus != "ok" || !p.fresh(now) || len(p.Windows) == 0:
 		c.Unknown++
 	case !shown:
 		c.Unnamed++
@@ -177,6 +186,14 @@ func (c *Choice) count(p Profile, shown bool, now time.Time) {
 		w := p.longest()
 		c.Usable = append(c.Usable, Account{Name: p.Name, Window: w.Label, Used: w.Used})
 	}
+}
+
+// fresh says that p's reading is of now. Stale is never set for a Codex account, whatever its age.
+func (p Profile) fresh(now time.Time) bool {
+	if p.Stale || p.FetchedAt == nil {
+		return false
+	}
+	return p.FetchStatus == "Fresh" || p.FetchStatus == "Cached" && now.Sub(*p.FetchedAt) <= recent
 }
 
 // usedUp says that a window of p has no room before it resets, or its credit none, and when all have room again (zero:

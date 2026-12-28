@@ -64,6 +64,9 @@ func (e *Engine) checkCodexLogin(ctx context.Context) {
 	if !e.codexLoginRead.IsZero() && now.Sub(e.codexLoginRead) < usageEvery {
 		return
 	}
+	if e.switching(ctx, agents.KindCodex) {
+		return
+	}
 	e.codexLoginRead = now
 	login, err := e.d.CodexLogin(e.cfg.Usage.CodexHome)
 	switch {

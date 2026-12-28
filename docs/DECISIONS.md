@@ -30477,12 +30477,23 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - **Claim first.** Before clauth runs, the daemon writes the click, the pause, both accounts and the time in one kv row
     (`account_switch.claim`), in a transaction that compares the pause. Only that claim lets a later try or a later daemon
     finish: the new account is active, finish; the old one, run again while the pause stands; another one, end. An active
-    account that is already the new one without a claim is somebody else's switch, and the click is refused.
+    account that is already the new one without a claim is somebody else's switch, and the click is refused. The new
+    account must have room again right before each run. Once clauth's switch returned (`ran`), the daemon only looks: when
+    the old account is active then, it says so and leaves it.
   - **Only clauth's status says that it worked,** never its exit code: it can end well without a switch and badly after
     one. Codex must also read another login. While the status does not read, the request stays open and the daemon looks
-    again, for an hour. No result then says "nothing was done".
+    again, for an hour. No result then says "nothing was done". A status that names no active account did not read.
   - **A pause is named by the start of its reason** (`store.KVSince`), not by its end, which magnum moves. The lift
-    compares it in the transaction that deletes it (`store.ChangeKVWhile`), so a newer pause stays.
+    compares it in the transaction that deletes it (`store.ChangeKVWhile`), so a newer pause stays. A pause after one that
+    ran out gets a start of its own, also with the same reason.
+  - **One time for all: the moment before clauth ran** (`began`), stored before it runs, since clauth can wait on the
+    network after it switched. A pause or a budget reading from after it is the new account's and stays, in the daemon and
+    in the factory. While a switch runs, the minute checks of the logins wait for it, and the factory takes the first new
+    login after a switch for the switch's.
+  - **No offer for a login that clauth does not switch:** a role of the kind with its own `CLAUDE_CONFIG_DIR` or
+    `CODEX_HOME` (`ownLogin`). The kind has one pause for all its roles, so one such role is enough.
+  - **A reading counts for 5 minutes** when clauth calls it `Cached`. Its `stale` is never set for Codex, and it calls a
+    reading `Cached` as soon as one poll is late, so `Fresh` alone would take buttons away at random.
   - **It reuses what follows a changed login:** the login's time is the switch's, older sessions restart after their
     turn, and a budget reading from before is overruled. clauth empties the account in `.claude.json` until a Claude Code
     process starts, so the minute check would later see a second change and restart the new sessions. A mark
@@ -30496,6 +30507,8 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - **Accepted: a switch by clauth itself in the last moment.** clauth has its own chain of accounts and no
     compare-and-switch. When it switches between the daemon's last look and `clauth switch`, the click goes over it.
   - Accepted: after a switch by hand the pause can stand for up to a minute, and in it the card for the new account shows.
+  - Accepted: the daemon's own log names the file of a login that does not read, and clauth keeps a login that no profile
+    held yet, as after a switch by hand.
   - Rejected: `clauth limit-reset` and a login from Slack (they spend or change something of the account), and a switch
     by magnum itself without a click.
   Tests: `internal/clauth/clauth_test.go`, `internal/engine/account_switch_test.go`,

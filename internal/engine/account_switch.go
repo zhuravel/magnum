@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -22,7 +23,9 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/clauth"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/usage"
 )
 
 // ReqSwitchAccount switches the clauth account of a paused agent kind
@@ -44,8 +47,12 @@ const (
 	switchBegan = "The switch began, but "
 )
 
-// errLookAgain leaves a request on the heavy worker pending for the next tick.
-var errLookAgain = errors.New("not over yet")
+var (
+	// errLookAgain leaves a request on the heavy worker pending for the next tick.
+	errLookAgain = errors.New("not over yet")
+	// errNoActive is a status that did not read: clauth lists no account when it cannot read its own list.
+	errNoActive = errors.New("clauth names no active account")
+)
 
 // AccountExpect is what a button for another account is made for: the pause
 // of Kind that began at Since, while From is active (clauth.Choice.Active).
@@ -69,7 +76,8 @@ type AccountSwitch struct {
 	Receipt string    `json:"receipt"`
 	At      time.Time `json:"at"`
 	Login   string    `json:"login,omitempty"` // the CLI's login before (usage.Login), "" when it named none
-	Ran     time.Time `json:"ran,omitzero"`    // when clauth's switch returned
+	Began   time.Time `json:"began,omitzero"`  // right before clauth ran: the time of the switch for all that compares one
+	Ran     time.Time `json:"ran,omitzero"`    // when clauth's switch returned: it never runs again for this claim
 	Result  string    `json:"result,omitempty"`
 	Failed  bool      `json:"failed,omitempty"`
 }
@@ -105,7 +113,8 @@ type AccountPause struct {
 // AccountPauses are the usage-limit pauses in force of the agent kinds
 // whose CLI clauth switches (its harnesses have the kinds' names). A pause
 // of magnum's own cap ([usage]) is none: another account ends it only after
-// a new reading.
+// a new reading; one of a kind whose login clauth does not switch is none
+// (ownLogin).
 func AccountPauses(ctx context.Context, st *store.Store, cfg *config.Config, now time.Time) ([]AccountPause, error) {
 	var out []AccountPause
 	for _, kind := range slices.Concat(ClaudeKinds(cfg), BudgetKinds(cfg)) {
@@ -114,7 +123,7 @@ func AccountPauses(ctx context.Context, st *store.Store, cfg *config.Config, now
 		if err != nil {
 			return nil, err
 		}
-		if reason[key].Value != string(agents.HealthUsageLimit) {
+		if reason[key].Value != string(agents.HealthUsageLimit) || ownLogin(cfg, kind) {
 			continue
 		}
 		raw, _, err := st.GetKV(ctx, store.KVToolPausedUntil(kind))
@@ -126,6 +135,23 @@ func AccountPauses(ctx context.Context, st *store.Store, cfg *config.Config, now
 		}
 	}
 	return out, nil
+}
+
+// ownLogin reports whether a role of kind, the review's or the factory's,
+// runs with a config directory of its own: its login is then not the one that
+// clauth switches. For Codex the home that magnum and clauth take is none.
+func ownLogin(cfg *config.Config, kind string) bool {
+	return slices.ContainsFunc(slices.Concat(cfg.AllRoles(), cfg.Factory.Roles), func(r config.Role) bool {
+		env := cfg.RoleEnv(r)
+		home := env["CODEX_HOME"]
+		switch {
+		case r.AgentKind() != kind:
+			return false
+		case kind == agents.KindClaude:
+			return env["CLAUDE_CONFIG_DIR"] != ""
+		}
+		return home != "" && filepath.Clean(paths.Expand(home)) != filepath.Clean(usage.DefaultCodexHome())
+	})
 }
 
 // requestSwitchAccount answers a click for another account, on the heavy
@@ -156,25 +182,32 @@ func (e *Engine) switchAccount(ctx context.Context, p AccountPayload, created ti
 	}
 	for ran := false; ; ran = true {
 		st, err := e.d.Clauth.Status(ctx)
-		if err != nil {
+		choice := st.Choice(c.Kind, e.now())
+		switch {
+		case err != nil:
 			return e.switchUnknown(ctx, c, err)
-		}
-		switch active := st.Choice(c.Kind, e.now()).Active; active {
-		case c.To:
+		case choice.Active == "":
+			return e.switchUnknown(ctx, c, errNoActive)
+		case choice.Active == c.To:
 			return e.accountSwitched(ctx, c)
-		case c.From:
-			switch stands, err := e.accountPaused(ctx, c.AccountExpect); {
-			case ran:
-				return e.endSwitch(ctx, c, "clauth needs you: run `clauth switch` in a terminal")
-			case !c.Runs(e.now()):
-				return e.endSwitch(ctx, c, "it was not made in time: the account is the same")
-			case err != nil:
-				return e.switchUnknown(ctx, c, err)
-			case !stands:
-				return e.endSwitch(ctx, c, "the pause was over first: the account is the same")
-			}
-		default:
-			return e.endSwitch(ctx, c, "the active account is "+clauth.Words(active)+" now")
+		case ran && choice.Active == c.From:
+			return e.endSwitch(ctx, c, "clauth needs you: run `clauth switch` in a terminal")
+		case choice.Active != c.From || !c.Ran.IsZero():
+			return e.endSwitch(ctx, c, "the active account is "+clauth.Words(choice.Active)+" now")
+		}
+		switch stands, err := e.accountPaused(ctx, c.AccountExpect); {
+		case !c.Runs(e.now()):
+			return e.endSwitch(ctx, c, "it was not made in time: the account is the same")
+		case err != nil:
+			return e.switchUnknown(ctx, c, err)
+		case !stands:
+			return e.endSwitch(ctx, c, "the pause was over first: the account is the same")
+		case !choice.Has(c.To):
+			return e.endSwitch(ctx, c, "magnum cannot tell that the other account has room now: the account is the same")
+		}
+		c.Began = e.now()
+		if err := e.storeSwitch(ctx, c); err != nil {
+			return e.switchUnknown(ctx, c, err)
 		}
 		if err := e.d.Clauth.Switch(ctx, c.To); err != nil {
 			e.warnUnlessStopped(ctx, err, "switch the account; clauth's status says what became of it", "tool", c.Kind)
@@ -214,6 +247,8 @@ func (e *Engine) claimSwitch(ctx context.Context, p AccountPayload, created time
 		return refuse("another switch of an account is not over yet: try again later")
 	case e.d.Clauth == nil || e.d.DryRun:
 		return refuse("this magnum does not switch accounts")
+	case ownLogin(e.cfg, x.Kind):
+		return refuse("a role of " + x.Kind + " has a login of its own, which clauth does not switch")
 	}
 	if stands, err := e.accountPaused(ctx, x); err != nil {
 		return unread(err)
@@ -226,9 +261,11 @@ func (e *Engine) claimSwitch(ctx context.Context, p AccountPayload, created time
 	}
 	choice := st.Choice(x.Kind, now)
 	switch {
-	case choice.Active != x.From || x.From == "":
+	case choice.Active == "":
+		return unread(errNoActive)
+	case choice.Active != x.From:
 		return refuse("the active account is " + clauth.Words(choice.Active) + " now")
-	case !slices.ContainsFunc(choice.Usable, func(a clauth.Account) bool { return a.Name == x.To }):
+	case !choice.Has(x.To):
 		return refuse("magnum cannot tell that the account has room now")
 	}
 	c := AccountSwitch{AccountExpect: x, Receipt: p.Receipt, At: now}
@@ -280,9 +317,9 @@ func (e *Engine) whilePaused(ctx context.Context, x AccountExpect, set map[strin
 // run again after a restart.
 func (e *Engine) accountSwitched(ctx context.Context, c AccountSwitch) (string, error) {
 	login, err := e.loginNow(c.Kind)
-	at := c.Ran
-	if at.IsZero() { // clauth ran, and the daemon stopped before it wrote that down
-		at = e.now()
+	at := c.Began
+	if at.IsZero() { // another one switched to it after the claim
+		at = c.At
 	}
 	stamp := store.FormatTime(at)
 	why := restartClaudeLoginChanged
@@ -335,7 +372,8 @@ func (e *Engine) accountSwitched(ctx context.Context, c AccountSwitch) (string, 
 // switchUnknown is a claim whose outcome could not be read (err): the daemon
 // looks again at the next tick, and gives up after switchLookFor.
 func (e *Engine) switchUnknown(ctx context.Context, c AccountSwitch, err error) (string, error) {
-	if e.changed("account_switch", c.Receipt+err.Error()) {
+	if said := c.Receipt + err.Error(); e.switchTrouble != said { // not changed: that is the tick's
+		e.switchTrouble = said
 		e.warnUnlessStopped(ctx, err, "whether the account was switched is not known yet", "tool", c.Kind)
 	}
 	if ctx.Err() == nil && !c.Runs(e.now()) {
@@ -359,10 +397,25 @@ func (c AccountSwitch) answer() (string, error) {
 }
 
 func (e *Engine) keepSwitch(ctx context.Context, c AccountSwitch) {
+	if err := e.storeSwitch(ctx, c); err != nil {
+		e.warnUnlessStopped(ctx, err, "keep the switch of an account")
+	}
+}
+
+func (e *Engine) storeSwitch(ctx context.Context, c AccountSwitch) error {
 	raw, err := json.Marshal(c)
 	if err != nil {
-		e.warnUnlessStopped(ctx, err, "keep the switch of an account")
-		return
+		return err
 	}
-	e.setKV(ctx, kvAccountSwitch, string(raw))
+	return e.st.SetKV(ctx, kvAccountSwitch, string(raw))
+}
+
+// switching reports whether a click's switch of kind's account runs: the
+// minute checks of the logins leave the login to it meanwhile.
+func (e *Engine) switching(ctx context.Context, kind string) bool {
+	c, err := LastAccountSwitch(ctx, e.st)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "whether an account is switched now")
+	}
+	return c.Kind == kind && c.Runs(e.now())
 }

@@ -40,7 +40,7 @@ func TestAChangedClaudeLoginLiftsTheFactorysClaudeUsagePause(t *testing.T) {
 func TestASwitchFromSlackLiftsTheFactorysOlderUsagePauseAlone(t *testing.T) {
 	g := newRig(t)
 	switched, fails := map[string]time.Time{}, errors.New("no registry")
-	g.r.d.AccountSwitched = func(_ context.Context, kind string) (time.Time, error) { return switched[kind], fails }
+	g.r.d.AccountSwitched = func(_ context.Context, kind string) (time.Time, bool, error) { return switched[kind], false, fails }
 	look := func() (claude, codex bool) {
 		g.clock.Add(loginEvery)
 		g.r.checkLogin(g.ctx)
@@ -66,5 +66,48 @@ func TestASwitchFromSlackLiftsTheFactorysOlderUsagePauseAlone(t *testing.T) {
 	g.r.checkSwitched(g.ctx)
 	if g.r.paused(agents.KindClaude) == nil {
 		t.Error("a switch lifted a login hold")
+	}
+}
+
+// The login that shows after a switch from Slack is the switch's: it lifts
+// only a usage pause from before it, and while the switch runs none. The next
+// change is somebody's own, and lifts whatever pause there is.
+func TestTheLoginOfASwitchFromSlackLiftsNoNewerPause(t *testing.T) {
+	for _, kind := range []string{agents.KindClaude, agents.KindCodex} {
+		g := newRig(t)
+		var at time.Time
+		runs := false
+		g.r.d.AccountSwitched = func(_ context.Context, k string) (time.Time, bool, error) {
+			if k != kind {
+				return time.Time{}, false, nil
+			}
+			return at, runs, nil
+		}
+		look := func(login string) bool {
+			g.mu.Lock()
+			g.claudeFP, g.loginFP = login, login
+			g.mu.Unlock()
+			g.clock.Add(loginEvery)
+			g.r.checkLogin(g.ctx)
+			return g.r.paused(kind) != nil
+		}
+		look("acct-a")
+		runs = true
+		g.clock.Add(time.Minute)
+		began := g.clock.Now()
+		g.clock.Add(time.Second)
+		g.r.pause(g.ctx, kind, pauseUsage, g.clock.Now().Add(72*time.Hour)) // the new account's, while clauth still works
+		if !look("acct-b") {
+			t.Errorf("%s: a login lifted the pause while the switch runs", kind)
+		}
+		at, runs = began, false
+		for range 2 {
+			if !look("acct-b") {
+				t.Errorf("%s: the switch's login lifted the pause that began after it", kind)
+			}
+		}
+		if look("acct-c") {
+			t.Errorf("%s: another account later left the pause", kind)
+		}
 	}
 }

@@ -842,6 +842,7 @@ type Engine struct {
 	starts        starter
 	dryRounds     int // rounds a dry run planned this tick
 	lastSeen      map[string]string
+	switchTrouble string              // account_switch.go: the last failed look, the heavy worker's alone
 	cleanupTried  map[int64]time.Time // close-grace cleanup attempts per PR
 	// deltaLooked is, by PR, the head whose small delta dispatch (or, for a
 	// draft that was left out, measureMissedPush) measured

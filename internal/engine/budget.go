@@ -211,11 +211,15 @@ func (e *Engine) budgetLevel() (usage.Level, usage.Snapshot) {
 // CLI's offline resume (loadBudgetOverrule).
 func (e *Engine) overruleBudget(ctx context.Context) { e.overruleBudgetAt(ctx, e.now()) }
 
-// overruleBudgetAt overrules only a snapshot from before at.
+// overruleBudgetAt overrules only a snapshot from before at: nothing when
+// Codex reported since.
 func (e *Engine) overruleBudgetAt(ctx context.Context, at time.Time) {
 	e.usageMu.Lock()
+	defer e.usageMu.Unlock()
+	if e.usageSnap != nil && e.usageSnap.At.After(at) {
+		return
+	}
 	e.usageOverruled = at
-	e.usageMu.Unlock()
 	e.setKV(ctx, KVUsageCodexOverruledAt, store.FormatTime(at))
 	e.forgetSend(ctx, budgetToastKey)
 }

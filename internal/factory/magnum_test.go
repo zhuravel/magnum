@@ -1395,9 +1395,13 @@ func TestTheFactoryReadsASwitchOfAnAccountInMagnumsRegistry(t *testing.T) {
 	at := time.Date(2026, 12, 28, 11, 3, 0, 0, time.UTC)
 	setKV(t, st, store.KVToolSwitchedAt("claude"), store.FormatTime(at))
 	m := NewMagnum(l, config.Defaults())
-	for kind, want := range map[string]time.Time{"claude": at, "codex": {}} {
-		if got, err := m.AccountSwitched(t.Context(), kind); err != nil || !got.Equal(want) {
-			t.Errorf("%s: %v, %v; want %v", kind, got, err, want)
+	for i, result := range []string{"", `,"result":"over"`} {
+		setKV(t, st, "account_switch.claim", `{"kind":"codex","receipt":"r","at":"`+store.FormatTime(time.Now())+`"`+result+`}`)
+		for kind, want := range map[string]time.Time{"claude": at, "codex": {}} {
+			got, runs, err := m.AccountSwitched(t.Context(), kind)
+			if err != nil || !got.Equal(want) || runs != (kind == "codex" && i == 0) {
+				t.Errorf("%s: %v, %v, %v; want %v", kind, got, runs, err, want)
+			}
 		}
 	}
 }

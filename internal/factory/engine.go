@@ -392,7 +392,7 @@ type Magnum interface {
 	FixRecords(ctx context.Context, refs []PRRef) (map[PRRef]FixRecord, error)
 	FirstPostedRound(ctx context.Context, ref PRRef, since time.Time) (PostedRound, bool, error)
 	CodexOverrule(ctx context.Context) (time.Time, error)
-	AccountSwitched(ctx context.Context, kind string) (time.Time, error)
+	AccountSwitched(ctx context.Context, kind string) (at time.Time, runs bool, err error)
 	CodexFlags(ctx context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error)
 }
 

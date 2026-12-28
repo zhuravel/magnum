@@ -158,7 +158,8 @@ func (w *WaitError) Error() string { return w.Who + ": " + w.What }
 // magnum's registry (`magnum resume --tool codex`: the time, zero for none),
 // which the gate honors (CodexOverrule.Covers); nil reads none.
 // AccountSwitched reads there when a click in Slack switched the account of
-// an agent kind's CLI (zero for never; checkSwitched); nil reads none. Clock nil
+// an agent kind's CLI (zero for never; checkSwitched), and whether another
+// switch of it is not over; nil reads none. Clock nil
 // is time.Now; Log nil discards.
 type Deps struct {
 	Config          *config.Config
@@ -173,7 +174,7 @@ type Deps struct {
 	IdentityEnv     func(name string) (map[string]string, error)
 	FixerEnv        func(identity string) map[string]string
 	CodexOverrule   func(ctx context.Context) (time.Time, error)
-	AccountSwitched func(ctx context.Context, kind string) (time.Time, error)
+	AccountSwitched func(ctx context.Context, kind string) (at time.Time, runs bool, err error)
 	Clock           func() time.Time
 	Log             *slog.Logger
 	// OperatorEnv is the gh selection of the panes of a task in repo that
@@ -321,7 +322,9 @@ type Runtime struct {
 	idleSeen  map[int64]time.Time      // liaison session -> the pass that first saw it idle with no time to tell (liaisonIdleSince)
 	loginFP   string
 	claudeFP  string // the Claude login's fingerprint (checkLogin), "" before the first read
-	loginRead time.Time
+	// switchSeen is, by agent kind, the switch from Slack whose new login was seen (loginChanged).
+	switchSeen map[string]time.Time
+	loginRead  time.Time
 	// codexRestart: a Codex login changed while a drain for a reboot held
 	// new prompts, so the idle Codex sessions' restart waits for its lift.
 	codexRestart bool
@@ -466,7 +469,7 @@ func newWith(d Deps, s seams) (*Runtime, error) {
 	}
 	r := &Runtime{d: d, cfg: &cfg, st: d.Store, reg: d.Registry, log: log, s: s, overrule: &CodexOverrule{Read: d.CodexOverrule, Log: log},
 		keys: map[int64]string{}, roles: map[roleKey]*roleState{}, loops: map[loopKey]*loopState{},
-		pauses: map[string]*pause{}, misses: map[int64]time.Time{}, shifts: map[string]time.Duration{},
+		pauses: map[string]*pause{}, switchSeen: map[string]time.Time{}, misses: map[int64]time.Time{}, shifts: map[string]time.Duration{},
 		once: map[string]bool{}, checked: map[int64]time.Time{}, refused: map[int64]bool{}, versions: map[string]cliVersion{},
 		seen: map[string]fileMark{}, youAt: map[int64][]time.Time{}, idleSeen: map[int64]time.Time{}, heals: map[int64]*heal{},
 		marks:    map[string]string{},

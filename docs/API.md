@@ -6823,6 +6823,9 @@ type Choice struct {
 }
     Choice is what a harness could switch to at a moment.
 
+func (c Choice) Has(name string) bool
+    Has says that a switch may go to the account name.
+
 type Client interface {
 	Status(ctx context.Context) (Status, error)
 	// Switch asks clauth to make name the active account. Only a Status read after it says whether it is, whatever the
@@ -6838,6 +6841,7 @@ type Profile struct {
 	Disabled     bool       `json:"disabled"`
 	AuthStatus   string     `json:"auth_status"`
 	Stale        bool       `json:"stale"`
+	FetchStatus  string     `json:"fetch_status"`
 	FetchedAt    *time.Time `json:"fetched_at"`
 	CreditCapped bool       `json:"credit_capped"`
 	Windows      []Window   `json:"windows"`
@@ -14794,10 +14798,11 @@ type AccountPause struct {
     account may help: Since, when it began, names it.
 
 func AccountPauses(ctx context.Context, st *store.Store, cfg *config.Config, now time.Time) ([]AccountPause, error)
-    AccountPauses are the usage-limit pauses in force of the agent kinds whose
-    CLI clauth switches (its harnesses have the kinds' names). A pause of
-    magnum's own cap (usage) is none: another account ends it only after a new
-    reading.
+    AccountPauses are the usage-limit pauses in force of the agent kinds
+    whose CLI clauth switches (its harnesses have the kinds' names). A pause
+    of magnum's own cap (usage) is none: another account ends it only after
+    a new reading; one of a kind whose login clauth does not switch is none
+    (ownLogin).
 
 type AccountPayload struct {
 	Click
@@ -14810,7 +14815,8 @@ type AccountSwitch struct {
 	Receipt string    `json:"receipt"`
 	At      time.Time `json:"at"`
 	Login   string    `json:"login,omitempty"` // the CLI's login before (usage.Login), "" when it named none
-	Ran     time.Time `json:"ran,omitzero"`    // when clauth's switch returned
+	Began   time.Time `json:"began,omitzero"`  // right before clauth ran: the time of the switch for all that compares one
+	Ran     time.Time `json:"ran,omitzero"`    // when clauth's switch returned: it never runs again for this claim
 	Result  string    `json:"result,omitempty"`
 	Failed  bool      `json:"failed,omitempty"`
 }
@@ -22451,7 +22457,7 @@ type Magnum interface {
 	FixRecords(ctx context.Context, refs []PRRef) (map[PRRef]FixRecord, error)
 	FirstPostedRound(ctx context.Context, ref PRRef, since time.Time) (PostedRound, bool, error)
 	CodexOverrule(ctx context.Context) (time.Time, error)
-	AccountSwitched(ctx context.Context, kind string) (time.Time, error)
+	AccountSwitched(ctx context.Context, kind string) (at time.Time, runs bool, err error)
 	CodexFlags(ctx context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error)
 }
     Magnum is the review daemon as the factory sees it: busy while its real
@@ -26602,7 +26608,7 @@ type Deps struct {
 	IdentityEnv     func(name string) (map[string]string, error)
 	FixerEnv        func(identity string) map[string]string
 	CodexOverrule   func(ctx context.Context) (time.Time, error)
-	AccountSwitched func(ctx context.Context, kind string) (time.Time, error)
+	AccountSwitched func(ctx context.Context, kind string) (at time.Time, runs bool, err error)
 	Clock           func() time.Time
 	Log             *slog.Logger
 	// OperatorEnv is the gh selection of the panes of a task in repo that
@@ -26656,15 +26662,16 @@ type Deps struct {
     of WaitIdentity to whatever starts or prompts a role with an identity) and
     FixerEnv the git env a fix role's pane gets beside it (identity.FixerEnv):
     the factory's fixer (config.FactoryFixerRole, the only factory role that
-    carries an identity, its watch's fix identity: Config.FactoryFixerFor) acts
-    as that identity, and its pane carries that identity's token and no other
-    (onlyIdentityToken); nil for either gives none, and a fixer's start then
-    fails, as magnum's does when its identity does not resolve. CodexOverrule
-    reads your overrule of Codex's reading in magnum's registry (`magnum
-    resume --tool codex`: the time, zero for none), which the gate honors
-    (CodexOverrule.Covers); nil reads none. AccountSwitched reads there when a
-    click in Slack switched the account of an agent kind's CLI (zero for never;
-    checkSwitched); nil reads none. Clock nil is time.Now; Log nil discards.
+    carries an identity, its watch's fix identity: Config.FactoryFixerFor)
+    acts as that identity, and its pane carries that identity's token and
+    no other (onlyIdentityToken); nil for either gives none, and a fixer's
+    start then fails, as magnum's does when its identity does not resolve.
+    CodexOverrule reads your overrule of Codex's reading in magnum's registry
+    (`magnum resume --tool codex`: the time, zero for none), which the gate
+    honors (CodexOverrule.Covers); nil reads none. AccountSwitched reads there
+    when a click in Slack switched the account of an agent kind's CLI (zero
+    for never; checkSwitched), and whether another switch of it is not over;
+    nil reads none. Clock nil is time.Now; Log nil discards.
 
 type Event struct {
 	TaskID  int64

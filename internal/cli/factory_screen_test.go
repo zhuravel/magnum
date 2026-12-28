@@ -249,8 +249,8 @@ func (m ownOnlyMagnum) FirstPostedRound(context.Context, factory.PRRef, time.Tim
 }
 
 func (m ownOnlyMagnum) CodexOverrule(context.Context) (time.Time, error) { return time.Time{}, nil }
-func (m ownOnlyMagnum) AccountSwitched(context.Context, string) (time.Time, error) {
-	return time.Time{}, nil
+func (m ownOnlyMagnum) AccountSwitched(context.Context, string) (time.Time, bool, error) {
+	return time.Time{}, false, nil
 }
 
 func (m ownOnlyMagnum) CodexFlags(context.Context, []factory.PRRef) (map[factory.PRRef]engine.CodexFlag, error) {

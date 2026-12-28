@@ -170,6 +170,8 @@ func SwitchAccount(expect, kind string, c clauth.Choice, since, until time.Time,
 	parts := []string{"Paused since " + clock(since) + ", until " + clock(until) + "."}
 	if len(c.Usable) > 0 {
 		parts = append(parts, "One press switches at once, for all that uses this account on the machine of magnum.")
+	} else if c.Unnamed > 0 {
+		parts = append(parts, "Another account has room, and only clauth can pick it: run `clauth switch` in a terminal.")
 	} else {
 		none := "A switch does not help now: no other account is known to have room."
 		if !c.FreeAt.IsZero() {

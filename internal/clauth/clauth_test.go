@@ -15,7 +15,7 @@ var now = time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
 
 // profile is one account of `clauth status --json`, with a fresh reading of a week's window used by used percent.
 func profile(name, harness string, used float64, more string) string {
-	return fmt.Sprintf(`{"name":%q,"harness":%q,"auth_status":"ok","stale":false,"fetched_at":"2026-12-28T09:59:00Z",
+	return fmt.Sprintf(`{"name":%q,"harness":%q,"auth_status":"ok","stale":false,"fetch_status":"Fresh","fetched_at":"2026-12-28T09:59:00Z",
 		"windows":[{"label":"5h","utilization_pct":1.5,"resets_at":"2026-12-28T12:00:00Z"},{"label":"7d","utilization_pct":%g,"resets_at":"2026-12-30T10:00:00Z"}],
 		"email":"nobody@example.com"%s}`, name, harness, used, more)
 }
@@ -44,7 +44,7 @@ func TestAChoiceHasTheAccountsWithRoomTheLeastUsedFirst(t *testing.T) {
 // Nothing that is not known to have room gets a button, and each is counted for what it is.
 func TestAnAccountWithoutAProvenRoomIsOnlyCounted(t *testing.T) {
 	used := func(windows string, more string) string {
-		return `{"name":"spare","harness":"claude","auth_status":"ok","fetched_at":"2026-12-28T09:59:00Z","windows":[` + windows + `]` + more + `}`
+		return `{"name":"spare","harness":"claude","auth_status":"ok","fetch_status":"Fresh","fetched_at":"2026-12-28T09:59:00Z","windows":[` + windows + `]` + more + `}`
 	}
 	free := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
 	for name, c := range map[string]struct {
@@ -54,6 +54,9 @@ func TestAnAccountWithoutAProvenRoomIsOnlyCounted(t *testing.T) {
 		"stale":            {profile("spare", "claude", 2, `,"stale":true`), Choice{Unknown: 1}},
 		"a bad login":      {strings.Replace(profile("spare", "claude", 2, ""), `"ok"`, `"expired"`, 1), Choice{Unknown: 1}},
 		"never read":       {strings.Replace(profile("spare", "claude", 2, ""), `"2026-12-28T09:59:00Z"`, `null`, 1), Choice{Unknown: 1}},
+		"cached long ago":  {strings.NewReplacer("Fresh", "Cached", "09:59:00", "09:54:59").Replace(profile("spare", "claude", 2, "")), Choice{Unknown: 1}},
+		"cached just now":  {strings.NewReplacer("Fresh", "Cached", "09:59:00", "09:55:00").Replace(profile("spare", "claude", 2, "")), Choice{Usable: []Account{{"spare", "7d", 2}}}},
+		"a refused key":    {strings.Replace(profile("spare", "claude", 2, ""), "Fresh", "AuthExpired", 1), Choice{Unknown: 1}},
 		"no window":        {used("", ""), Choice{Unknown: 1}},
 		"at 95":            {used(`{"label":"5h","utilization_pct":95,"resets_at":"2026-12-29T00:00:00Z"},{"label":"7d","utilization_pct":3}`, ""), Choice{UsedUp: 1, FreeAt: free}},
 		"no reset":         {used(`{"label":"7d","utilization_pct":100}`, ""), Choice{UsedUp: 1}},

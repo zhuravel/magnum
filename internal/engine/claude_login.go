@@ -75,6 +75,9 @@ func (e *Engine) checkClaudeLogin(ctx context.Context) {
 	if !e.claudeLoginRead.IsZero() && now.Sub(e.claudeLoginRead) < usageEvery {
 		return
 	}
+	if e.switching(ctx, agents.KindClaude) {
+		return
+	}
 	e.claudeLoginRead = now
 	login, err := e.d.ClaudeLogin()
 	switch {
@@ -88,11 +91,12 @@ func (e *Engine) checkClaudeLogin(ctx context.Context) {
 		return
 	}
 	kept, had := e.getKV(ctx, KVClaudeLogin)
-	_, switched := e.getKV(ctx, kvClaudeSwitched)
-	if switched {
+	same := had && kept == login.Fingerprint
+	at, switched := e.kvTime(ctx, kvClaudeSwitched)
+	if switched && (!same || now.Sub(at) > switchLookFor) { // an old process may write the old account once more
 		e.delKV(ctx, kvClaudeSwitched)
 	}
-	if had && kept == login.Fingerprint {
+	if same {
 		return
 	}
 	if switched { // account_switch.go did the rest at the switch, whose time stays the login's
