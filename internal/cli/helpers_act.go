@@ -848,7 +848,9 @@ func actResumeArgv(cfg *config.Config, s store.Session) []string {
 	}
 	// A person resuming by hand keeps their own MCP servers and their own
 	// tool output limit: the line is theirs to run, not a process magnum starts.
-	k.MCPOff, k.ToolOutputLimit = false, 0
+	// The conversation keeps its own model too: the kind's default would
+	// change that of a role with another.
+	k.MCPOff, k.ToolOutputLimit, k.DefaultModel = false, 0, ""
 	return append([]string{kind}, k.Argv(config.LaunchArgs{Session: id, Wrapper: true})...)
 }
 

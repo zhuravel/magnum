@@ -238,7 +238,7 @@ func rolesRender(w io.Writer, cfg *config.Config, groups []rolesGroup, factory b
 			if r.MaxSessionRounds > 0 {
 				session = textx.Count(r.MaxSessionRounds, "round", "rounds")
 			}
-			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, kind, inspOrDash(r.Runs), inspOrDash(r.Model), inspOrDash(r.Effort),
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, kind, inspOrDash(r.Runs), inspOrDash(cfg.RoleModel(r)), inspOrDash(r.Effort),
 				inspOrDash(session), r.Capture, r.ReportFile(), prompt, inspOrDash(strings.Join(r.After, ",")), inspOrDash(judge), inspOrDash(strings.Join(r.Aliases, ",")))
 			if r.IsShell() && r.Command != "" {
 				commands = append(commands, fmt.Sprintf("  %s runs: %s", r.Name, strings.Join(append([]string{r.Command}, r.Args...), " ")))
@@ -271,7 +271,7 @@ func rolesFactoryRender(w io.Writer, cfg *config.Config) {
 		if src != "" {
 			prompt += " (" + src + ")"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Kind, inspOrDash(r.Model), inspOrDash(r.Effort), prompt, inspOrDash(r.Doing))
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Kind, inspOrDash(cfg.RoleModel(r)), inspOrDash(r.Effort), prompt, inspOrDash(r.Doing))
 	}
 	tw.Flush()
 }

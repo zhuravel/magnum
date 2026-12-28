@@ -562,8 +562,8 @@ func TestApprovedWhySaysWhatTheGatesRead(t *testing.T) {
 		want    string
 	}{
 		{pipeline.CIGreen, false, review + ", and no check that counts failed or still ran."},
-		{pipeline.CIGreen, true, review + ", and no required check failed or still ran (a check that is not required failed)."},
-		{pipeline.CIRedLikeBase, true, review + ", and each required check that failed also fails on the base branch (a check that is not required failed too)."},
+		{pipeline.CIGreen, true, review + ", and none of the checks set as required in Magnum failed or still ran (another check failed)."},
+		{pipeline.CIRedLikeBase, true, review + ", and each check set as required in Magnum that failed also fails on the base branch (another check failed too)."},
 		{pipeline.CIRedLikeBase, false, review + ", and each check that failed and counts also fails on the base branch."},
 		{pipeline.CIUnknown, false, review + "."},
 		{"", false, review + "."},

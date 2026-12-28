@@ -705,7 +705,7 @@ func (e *Engine) postAutoApproval(ctx context.Context, repo store.Repo, pr store
 			textx.ShortSHA(pr.HeadSHA), id.Login, err, again), data)
 		return
 	}
-	e.autoPosted(ctx, repo, pr, a, rev.ID, rev.HTMLURL, e.now(), data, "", ignored, approvedWhy(a.HeadSHA, ci, ignored != ""))
+	e.autoPosted(ctx, repo, pr, a, rev.ID, rev.HTMLURL, e.now(), data, "", ignored, approvedWhy(pr.HeadSHA, ci, ignored != "")) // pr's head: a retry can be of a later one than its row
 }
 
 // autoPosted records approval a posted as GitHub's review reviewID (url) at
@@ -739,23 +739,30 @@ func (e *Engine) autoPosted(ctx context.Context, repo store.Repo, pr store.PR, a
 // approvedWhy is what allowed magnum's approval of head, one sentence for a
 // page: its review (of head, or of a commit before it whose review a small
 // push carried forward), and the head's checks as the gates read them right
-// before (ci, a pipeline.CI* state). It claims no more than they said: ""
-// (an approval found on GitHub later) and a state never read name no check,
-// and a green state holds for a head with no check, or a skipped one, too. ignored says that
-// required_checks left a failing check out.
+// before (ci, a pipeline.CI* state). It claims no more than they said: a
+// state never read names no check, and a green state holds for a head with
+// no check, or a skipped one, too. ignored says that required_checks left a
+// failing check out, which the branch's own rules may still ask for.
 func approvedWhy(head, ci string, ignored bool) string {
 	s := "Magnum's review found nothing that must be fixed (the approval is of " + textx.ShortSHA(head) + ")"
 	switch {
 	case ci == pipeline.CIGreen && ignored:
-		return s + ", and no required check failed or still ran (a check that is not required failed)."
+		return s + ", and none of the checks set as required in Magnum failed or still ran (another check failed)."
 	case ci == pipeline.CIRedLikeBase && ignored:
-		return s + ", and each required check that failed also fails on the base branch (a check that is not required failed too)."
+		return s + ", and each check set as required in Magnum that failed also fails on the base branch (another check failed too)."
 	case ci == pipeline.CIGreen:
 		return s + ", and no check that counts failed or still ran."
 	case ci == pipeline.CIRedLikeBase:
 		return s + ", and each check that failed and counts also fails on the base branch."
 	}
 	return s + "."
+}
+
+// foundWhy is approvedWhy of an approval of head that GitHub has and the
+// registry missed: no gate read anything for it now, and a person may have
+// asked for it (magnum approve --as).
+func foundWhy(head string) string {
+	return "Magnum's approval of " + textx.ShortSHA(head) + " was already on GitHub: Magnum had stopped before it could record it."
 }
 
 // adoptAutoApproval records r, an approval of the head GitHub has with
@@ -789,7 +796,7 @@ func (e *Engine) adoptAutoApproval(ctx context.Context, repo store.Repo, pr stor
 	if lost {
 		how, data["answer_lost"] = lostAnswer, true
 	}
-	e.autoPosted(ctx, repo, pr, a, r.DatabaseID, r.URL, at, data, how, "", approvedWhy(a.HeadSHA, "", false))
+	e.autoPosted(ctx, repo, pr, a, r.DatabaseID, r.URL, at, data, how, "", foundWhy(a.HeadSHA))
 }
 
 // stopAutoApproval stops auto-approval of pr for good (until `magnum
@@ -882,7 +889,7 @@ func (e *Engine) resumeAutoPost(ctx context.Context, repo store.Repo, a store.Au
 			how, data["answer_lost"] = lostAnswer, true
 		}
 		e.autoPosted(ctx, repo, a.PR, a.AutoApproval, w.approved.DatabaseID, w.approved.URL, w.approved.SubmittedAt, data, how, "",
-			approvedWhy(a.HeadSHA, "", false))
+			foundWhy(a.HeadSHA))
 		return
 	}
 	if !complete {

@@ -217,7 +217,7 @@ func TestRolesPrintsTheSpendProfile(t *testing.T) {
 	}
 	for role, want := range map[string]string{
 		"codex-judge":   "codex-judge codex always - xhigh 6 rounds",
-		"claude-review": "claude-review claude always - xhigh -",
+		"claude-review": "claude-review claude always opus xhigh -",
 		"droid-lint":    "droid-lint droid manual - - -",
 	} {
 		if !strings.HasPrefix(rows[role], want) {
@@ -258,7 +258,7 @@ func TestRolesNamesTheKindsWithTheirOwnSpendLevel(t *testing.T) {
 	}
 	for role, want := range map[string]string{
 		"codex-judge":   "codex-judge codex always - high 6 rounds",
-		"claude-review": "claude-review claude always - xhigh -",
+		"claude-review": "claude-review claude always opus xhigh -",
 	} {
 		if !strings.HasPrefix(rows[role], want) {
 			t.Errorf("%s row = %q, want it to start %q", role, rows[role], want)
@@ -290,7 +290,7 @@ func TestRolesPrintsMaxSessionRounds(t *testing.T) {
 	}
 	for role, want := range map[string]string{
 		"codex-judge":   "codex-judge codex always - xhigh 6 rounds file codex-judge.json",
-		"claude-review": "claude-review claude always - high - file claude-review.md",
+		"claude-review": "claude-review claude always opus high - file claude-review.md",
 		"droid-lint":    "droid-lint droid manual - - - file droid-lint.md",
 	} {
 		if !strings.HasPrefix(rows[role], want) {
@@ -602,7 +602,7 @@ func TestRolesPrintsTheFactoryRolesAtTheirSpendLevel(t *testing.T) {
 	rows := rolesRows(out)
 	for role, want := range map[string]string{
 		"fx-judge":   "fx-judge claude fable xhigh factory-judge.md (embedded) weighing the findings",
-		"fx-history": "fx-history claude - medium factory-history.md (embedded) reading the history", // no notch moves it
+		"fx-history": "fx-history claude opus medium factory-history.md (embedded) reading the history", // no notch moves it
 		"fx-critic":  "fx-critic codex - xhigh factory-critic.md (embedded) criticizing the plan",
 		"fx-writer":  "fx-writer claude opus xhigh factory-writer.md (embedded) writing the change",
 	} {
