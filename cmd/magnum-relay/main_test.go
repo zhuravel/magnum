@@ -483,7 +483,8 @@ func testConfig(t *testing.T) config {
 	}
 }
 
-// sendPart opens a connection and sends a signed delivery's headers and the first half of its body.
+// sendPart opens a connection, sends a signed delivery's headers and the first half of its body, and returns once the
+// relay reads that body: the delivery is in flight, however slow the machine is.
 func sendPart(t *testing.T, addr string, body []byte) net.Conn {
 	t.Helper()
 	conn, err := net.Dial("tcp", addr)
@@ -494,10 +495,16 @@ func sendPart(t *testing.T, addr string, body []byte) net.Conn {
 	m := hmac.New(sha256.New, []byte(secret))
 	m.Write(body)
 	head := "POST /github/webhook HTTP/1.1\r\nHost: relay.example.com\r\nContent-Type: application/json\r\n" +
-		"Content-Length: " + strconv.Itoa(len(body)) + "\r\nX-GitHub-Event: pull_request\r\nX-GitHub-Delivery: d-flight\r\n" +
+		"Content-Length: " + strconv.Itoa(len(body)) + "\r\nExpect: 100-continue\r\nX-GitHub-Event: pull_request\r\nX-GitHub-Delivery: d-flight\r\n" +
 		"X-Hub-Signature-256: sha256=" + hex.EncodeToString(m.Sum(nil)) + "\r\n\r\n"
 	if _, err := io.WriteString(conn, head+string(body[:len(body)/2])); err != nil {
 		t.Fatal(err)
+	}
+	const reads = "HTTP/1.1 100 Continue\r\n\r\n" // net/http sends it at the handler's first read of the body
+	got := make([]byte, len(reads))
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.ReadFull(conn, got); err != nil || string(got) != reads {
+		t.Fatalf("the relay does not read the delivery's body: %q, %v", got, err)
 	}
 	return conn
 }
@@ -507,7 +514,6 @@ func TestShutdownLetsADeliveryInFlightFinish(t *testing.T) {
 	addr, cancel, served := startServe(t, testConfig(t))
 	body := []byte(`{"action":"opened","pull_request":{"number":45},"repository":{"id":2,"full_name":"talkable/example"}}`)
 	conn := sendPart(t, addr, body)
-	time.Sleep(100 * time.Millisecond)
 	cancel()
 	time.Sleep(300 * time.Millisecond)
 	if _, err := conn.Write(body[len(body)/2:]); err != nil {
@@ -541,7 +547,6 @@ func TestShutdownWaitsForTheBodyDeadlineAndClosesWhatOutlastsIt(t *testing.T) {
 	cfg.shutdown = 300 * time.Millisecond
 	addr, cancel, served := startServe(t, cfg)
 	conn := sendPart(t, addr, []byte(`{"action":"opened","pull_request":{"number":45}}`))
-	time.Sleep(100 * time.Millisecond)
 	began := time.Now()
 	cancel()
 	select {
@@ -549,8 +554,8 @@ func TestShutdownWaitsForTheBodyDeadlineAndClosesWhatOutlastsIt(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve kept a stalled delivery past its shutdown timeout")
 	}
-	if took := time.Since(began); took > 3*time.Second {
-		t.Fatalf("shutdown took %v with a 300ms timeout", took)
+	if took := time.Since(began); took < cfg.shutdown || took > 3*time.Second {
+		t.Fatalf("shutdown took %v with a delivery in flight and a 300ms timeout", took)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	if _, err := io.Copy(io.Discard, conn); err != nil {
