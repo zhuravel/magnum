@@ -26,6 +26,7 @@ type (
 	// requests it queued and the PR (or slot) it acted on.
 	actionDoneMsg struct {
 		what, text string
+		link       string // the page the text is a link to (ActionResult.Link)
 		target     string
 		reqs       []Request
 		err        error
@@ -83,7 +84,10 @@ type actionBar struct {
 	flashInfo bool // neutral news (a cancelled action), not a result
 	// flashStuck keeps a failure on screen until a key is pressed.
 	flashStuck bool
-	flashSeq   int
+	// flashLink is the page the flash is a link to ("" for none); such a
+	// flash stays until a key too.
+	flashLink string
+	flashSeq  int
 
 	// pager is what e runs on a held merge's diff (held_merge.go):
 	// defaultPager, a test's own.
@@ -103,6 +107,7 @@ func newActionBar(ctx context.Context, act DashboardActions, log *ActionLog, now
 // here, once for every footer line.
 func (b *actionBar) setFlash(text string, isErr bool) tea.Cmd {
 	b.flash, b.flashErr, b.flashInfo, b.flashStuck = cleanText(text), isErr, false, false
+	b.flashLink = ""
 	b.flashSeq++
 	seq := b.flashSeq
 	return b.tick(flashFor, func(time.Time) tea.Msg { return flashExpireMsg{seq: seq} })
@@ -113,6 +118,7 @@ func (b *actionBar) setFlash(text string, isErr bool) tea.Cmd {
 // cleaned as setFlash's is.
 func (b *actionBar) failure(text string) tea.Cmd {
 	b.flash, b.flashErr, b.flashInfo, b.flashStuck = cleanText(text), true, false, true
+	b.flashLink = ""
 	b.flashSeq++
 	return nil
 }
@@ -122,6 +128,14 @@ func (b *actionBar) note(text string) tea.Cmd {
 	cmd := b.setFlash(text, false)
 	b.flashInfo = true
 	return cmd
+}
+
+// link shows text as a link to link, a page no browser of yours is here to
+// open, until a key is pressed, and hands link to your terminal's clipboard.
+func (b *actionBar) link(text, link string) tea.Cmd {
+	b.flash, b.flashErr, b.flashInfo, b.flashStuck, b.flashLink = cleanText(text), false, false, true, link
+	b.flashSeq++
+	return copyLink(link)
 }
 
 // expire clears the flash msg was scheduled for; a failure stays.
@@ -135,7 +149,7 @@ func (b *actionBar) expire(msg flashExpireMsg) {
 // usual.
 func (b *actionBar) keyPressed() {
 	if b.flashStuck {
-		b.flash, b.flashErr, b.flashStuck = "", false, false
+		b.flash, b.flashErr, b.flashStuck, b.flashLink = "", false, false, ""
 	}
 }
 
@@ -161,7 +175,7 @@ func (b *actionBar) start(what, target string, fn actionFunc) (cmd tea.Cmd, star
 	ctx, act := b.ctx, b.act
 	return func() tea.Msg {
 		res, err := fn(ctx, act)
-		return actionDoneMsg{what: what, target: target, text: res.Text, reqs: res.Requests, err: err, next: res.next}
+		return actionDoneMsg{what: what, target: target, text: res.Text, link: res.Link, reqs: res.Requests, err: err, next: res.next}
 	}, true
 }
 
@@ -196,6 +210,9 @@ func (b *actionBar) done(msg actionDoneMsg) (cmd tea.Cmd, quit bool) {
 	if msg.next != nil { // a plan: its question goes up, and y runs the next step
 		b.confirm = msg.next
 		return nil, false
+	}
+	if msg.link != "" {
+		return b.link(msg.text, msg.link), false
 	}
 	if i := slices.IndexFunc(msg.reqs, Request.pending); i >= 0 {
 		return b.note(msg.what + ": " + msg.reqs[i].label() + " is queued; the daemon has not answered yet (its row is marked until it does)"), false
@@ -331,6 +348,11 @@ func (b *actionBar) busyText() string {
 // flashFit is the flash in room cells: whole when it fits, else cut with a
 // pointer to the action log, which keeps the whole text.
 func (b *actionBar) flashFit(room int) string {
+	return linked(b.flashCut(room), b.flashLink)
+}
+
+// flashCut is flashFit's text, without its link.
+func (b *actionBar) flashCut(room int) string {
 	if room <= 0 || ansi.StringWidth(b.flash) <= room {
 		return b.flash
 	}

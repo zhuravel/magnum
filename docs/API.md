@@ -45397,13 +45397,17 @@ func DetectKind(app string) Kind
     and tolerant of a ".app" suffix or a bundle id. An empty name means the
     built-in Terminal.app, as in the Raycast extension.
 
-type NotOnMacError struct{ Do string }
-    NotOnMacError is the answer of Reveal, RaiseApp, RaiseRunningApp and AppRuns
-    off macOS (execx.OnMac), which have run nothing: there is no open, osascript
-    or lsappinfo there, and no screen of yours. Do says what to do on your Mac
-    instead.
+type NotOnMacError struct{ Do, Link string }
+    NotOnMacError is the answer of Reveal, RaiseApp, RaiseRunningApp and
+    AppRuns off macOS (execx.OnMac), which have run nothing: there is no open,
+    osascript or lsappinfo there, and no screen of yours. Do says what to do on
+    your Mac instead, and Link is the page's address when a page was to open (""
+    for anything else).
 
 func (e *NotOnMacError) Error() string
+
+func (e *NotOnMacError) YourLink() string
+    YourLink is Link: the screens show it as a link you click.
 
 type Options struct {
 	// NewWindow opens a new window instead of a tab in the current one.
@@ -56365,6 +56369,14 @@ func OpenRestoreQuestion(ref string, hold time.Duration) string
     so the daemon claims a slot, resumes the sessions and holds the PR for hold
     ([daemon] open_hold; 0 pins it until `magnum unpin`, OpenHoldPhrase).
 
+func ParsePRSort(s string) (PRSort, error)
+    ParsePRSort reads a sort name such as "updated" or "last-review" (case,
+    "_" and spaces do not matter); empty means SortUpdated.
+
+func ParsePRView(s string) (PRView, error)
+    ParsePRView reads a view name ("all", "magnum", "mine", "ready"; case does
+    not matter); empty means ViewAll.
+
 func RatingReasonKeys() []string
     RatingReasonKeys are the keys of the reasons the task card's + and − offer,
     in the order of their digits: the keys the factory takes for a rating
@@ -56394,6 +56406,11 @@ func ReviewNeeds(rows []PRBoardRow) []needyou.Item
     is its last activity, but for an attention or a stalemate, which has none
     then (never the row's last write, which every poll moves).
 
+func RunCleanupPlan(ctx context.Context, plan CleanupPlan) (CleanupOutcome, error)
+    RunCleanupPlan shows the plan full-screen so the user can pick actions,
+    confirm them and type any required texts. It returns Apply false when the
+    user cancelled or ctx ended.
+
 func RunDashboard(ctx context.Context, src DashboardSource, act DashboardActions, opts DashboardOptions) error
     RunDashboard shows the live status dashboard until the user quits or
     ctx ends. act may be nil (the action keys then say so). It returns
@@ -56407,6 +56424,10 @@ func RunPRBoard(ctx context.Context, src PRBoardSource, act DashboardActions, op
     RunPRBoard shows the live PR board until the user quits or ctx ends. act may
     be nil (the action keys then say so). It returns ErrSwitchToDashboard when
     the user pressed tab for the status dashboard.
+
+func RunPicker(ctx context.Context, entries []PickEntry, opts PickerOptions) (PickOutcome, error)
+    RunPicker lets the user filter entries and pick one with an action. It
+    returns a Cancel outcome (and nil error) when the user cancels or ctx ends.
 
 func RunSettings(ctx context.Context, src SettingsSource, rt SettingsRuntime, opts SettingsOptions) error
     RunSettings shows the settings screen until the user leaves it or ctx ends.
@@ -56498,6 +56519,10 @@ type ActionResult struct {
 	// Text is everything the action printed: the footer shows its last line,
 	// the action log all of it.
 	Text string
+	// Link is a page's address that no browser of yours is here to open
+	// (openLink): the footer shows Text as a link to it, and the terminal's
+	// clipboard gets it. "" for none.
+	Link string
 	// Requests are the daemon requests it queued, as last read.
 	Requests []Request
 	// Refused says a daemon refused the action: it answered a request the
@@ -56848,11 +56873,6 @@ type CleanupOutcome struct {
 	SelectedIDs []string // in plan order; empty when cancelled
 }
     CleanupOutcome is what the user decided.
-
-func RunCleanupPlan(ctx context.Context, plan CleanupPlan) (CleanupOutcome, error)
-    RunCleanupPlan shows the plan full-screen so the user can pick actions,
-    confirm them and type any required texts. It returns Apply false when the
-    user cancelled or ctx ended.
 
 type CleanupPlan struct {
 	Actions []CleanupAction
@@ -58517,10 +58537,6 @@ const (
 func PRSorts() []PRSort
     PRSorts lists the sorts in the order the s key cycles through them.
 
-func ParsePRSort(s string) (PRSort, error)
-    ParsePRSort reads a sort name such as "updated" or "last-review" (case,
-    "_" and spaces do not matter); empty means SortUpdated.
-
 type PRView string
     PRView is a preset subset of the board's rows.
 
@@ -58534,10 +58550,6 @@ const (
 
 func PRViews() []PRView
     PRViews lists the views in the order the v key cycles through them.
-
-func ParsePRView(s string) (PRView, error)
-    ParsePRView reads a view name ("all", "magnum", "mine", "ready"; case does
-    not matter); empty means ViewAll.
 
 type PRWhiteboard struct {
 	Session string
@@ -58602,10 +58614,6 @@ type PickOutcome struct {
     PickOutcome is the picker's result. Entry is nil when the action is Cancel,
     or when the query matched no entry but reads as a PR reference (URL,
     owner/repo#N, repo#N, #N or N): the caller resolves Query then.
-
-func RunPicker(ctx context.Context, entries []PickEntry, opts PickerOptions) (PickOutcome, error)
-    RunPicker lets the user filter entries and pick one with an action. It
-    returns a Cancel outcome (and nil error) when the user cancels or ctx ends.
 
 type PickerOptions struct {
 	Query string           // initial filter; a PR URL or reference narrows to that PR

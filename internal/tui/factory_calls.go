@@ -78,10 +78,7 @@ func (m *factoryModel) openThread(q CardQuestion) tea.Cmd {
 	}
 	act, url, key := m.act, q.URL, m.taskKey(m.task)
 	return m.bar.start("Open the thread of "+key+"'s call in the browser", func(ctx context.Context) (ActionResult, error) {
-		if err := act.OpenBrowser(ctx, url); err != nil {
-			return ActionResult{}, err
-		}
-		return ActionResult{Text: "opened the thread of " + key + "'s call: " + url}, nil
+		return openLink(ctx, act.OpenBrowser, url, "opened the thread of "+key+"'s call: "+url)
 	})
 }
 

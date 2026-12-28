@@ -30526,6 +30526,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - The meter of GitHub calls keeps, per identity, the repositories GitHub did not resolve. The fifth such read says it
     once (an event, an urgent notification, an `identity_failed` record of the alert spool), and `magnum status` shows
     an `access:` line until an hour passes without one. One failed read is no alert: a repository can be renamed.
+- **A page a screen cannot open is a link you click (2026-12-28).** On the server the screens' `b` and `t` ended in an
+  error that named the address, cut at the footer's width. `openLink` (internal/tui) now makes the footer a terminal
+  link (OSC 8) to it and hands it to the terminal's clipboard (OSC 52), on every screen, until the next key. Only an
+  http or https address of printable ASCII, without a user, goes into the escape sequence. The link needs no setup on
+  the Mac; the clipboard may be off in a terminal, so the text claims only the click and the paste of what it shows.
+  A small opener on the Mac that opens the page by itself comes next; this stays what a key does without it.
 
 ## The factory (2026-11-03)
 

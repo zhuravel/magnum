@@ -22,6 +22,10 @@ type ActionResult struct {
 	// Text is everything the action printed: the footer shows its last line,
 	// the action log all of it.
 	Text string
+	// Link is a page's address that no browser of yours is here to open
+	// (openLink): the footer shows Text as a link to it, and the terminal's
+	// clipboard gets it. "" for none.
+	Link string
 	// Requests are the daemon requests it queued, as last read.
 	Requests []Request
 	// Refused says a daemon refused the action: it answered a request the

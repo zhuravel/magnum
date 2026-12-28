@@ -823,10 +823,7 @@ func actionRun(a rowAct, r actRow) (what string, fn actionFunc) {
 			url, name = r.issueURL, r.issue+": "+r.issueURL
 		}
 		return rowActDefs[a].what, func(ctx context.Context, act DashboardActions) (ActionResult, error) {
-			if err := act.OpenBrowser(ctx, url); err != nil {
-				return ActionResult{}, err
-			}
-			return ActionResult{Text: "opened " + name}, nil
+			return openLink(ctx, act.OpenBrowser, url, "opened "+name)
 		}
 	case actPin:
 		return what, on(DashboardActions.Pin)

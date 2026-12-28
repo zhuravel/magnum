@@ -810,10 +810,7 @@ func (m *factoryModel) openPage(k string, task int64) tea.Cmd {
 	}
 	act := m.act
 	return m.bar.start("Open "+name+" in the browser", func(ctx context.Context) (ActionResult, error) {
-		if err := act.OpenBrowser(ctx, url); err != nil {
-			return ActionResult{}, err
-		}
-		return ActionResult{Text: "opened " + name + ": " + url}, nil
+		return openLink(ctx, act.OpenBrowser, url, "opened "+name+": "+url)
 	})
 }
 

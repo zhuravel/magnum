@@ -13505,8 +13505,10 @@ Off macOS, magnum works as follows:
 - The posting guard also refuses a path under your home directory in posted text. A quoted `/home/<user>` path
   from a repository is refused too, and the judge rewords its finding.
 - magnum runs no `open`, `osascript` or `lsappinfo`. A toast that herdr cannot show is not shown (an urgent one
-  still runs `[herdr] urgent_push`). `magnum open`, the app raise and the `b` key run nothing and say what to do
-  on your Mac instead. The daemons open no herdr client of a session that does not answer, and
+  still runs `[herdr] urgent_push`). `magnum open` and the app raise run nothing and say what to do on your
+  Mac instead. The keys that open a page on the screens (`b`, `t`) show its address in the footer as a link of your
+  terminal, which a click opens (⌘-click in most terminals), and copy it to your clipboard where the terminal lets
+  programs do that; it stays until your next key. The daemons open no herdr client of a session that does not answer, and
   `reveal_on_attention` does nothing and logs nothing.
 - The memory hold counts a process whose parent is your `systemd --user` manager as orphaned, as it counts one
   whose parent is pid 1. The sweep of stray test processes stops a group under either, reads the working

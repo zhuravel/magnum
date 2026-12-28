@@ -718,7 +718,7 @@ func TestOffMacOSOpenBrowserSaysToOpenThePageOnTheMac(t *testing.T) {
 	t.Cleanup(execx.SetHostOS("linux"))
 	const page = "https://github.com/talkable/talkable/pull/4527"
 	err := at.act.OpenBrowser(t.Context(), page)
-	if _, ok := errors.AsType[*reveal.NotOnMacError](err); !ok || !strings.Contains(err.Error(), "open "+page+" in your browser on your Mac") {
+	if e, ok := errors.AsType[*reveal.NotOnMacError](err); !ok || !strings.Contains(err.Error(), "open "+page+" in your browser on your Mac") || e.YourLink() != page {
 		t.Errorf("OpenBrowser = %v, want to open the page on the Mac", err)
 	}
 	if opened := at.fake.CallsWithPrefix("open"); len(opened) != 0 {

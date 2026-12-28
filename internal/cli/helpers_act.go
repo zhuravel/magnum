@@ -501,10 +501,11 @@ func actShellQuote(s string) string {
 
 // actOpenURL opens url in the default browser with run: the board's and the
 // picker's b, and the factory screen's b and t. Off macOS there is no `open`
-// and no browser of yours: it runs nothing and says to open url on your Mac.
+// and no browser of yours: it runs nothing and says to open url on your Mac
+// (the screens show it as a link: tui's openLink).
 func actOpenURL(ctx context.Context, run execx.Runner, url string) error {
 	if !execx.OnMac() {
-		return &reveal.NotOnMacError{Do: "open " + url + " in your browser"}
+		return &reveal.NotOnMacError{Do: "open " + url + " in your browser", Link: url}
 	}
 	if _, err := run.Run(ctx, execx.Cmd{Name: "open", Args: []string{url}, Mutates: true, Timeout: 30 * time.Second}); err != nil {
 		return fmt.Errorf("open %s in the browser: %w", url, err)

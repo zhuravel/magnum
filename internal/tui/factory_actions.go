@@ -47,6 +47,7 @@ type (
 	// itself, so a screen that quit before the message arrived loses nothing.
 	factoryDoneMsg struct {
 		label, text string
+		link        string // the page the text is a link to (ActionResult.Link)
 		err         error
 		next        *factoryQuestion // the y/N the action's result asks before its next step (ActionResult.nextFactory)
 		logID       int64            // the action's entry in the log: a plan's, which says what became of the plan
@@ -147,6 +148,7 @@ type factoryBar struct {
 
 	flash     string
 	flashKind factoryFlashKind
+	flashLink string // the page the note is a link to, which stays until a key; "" for none
 	flashSeq  int
 }
 
@@ -371,8 +373,8 @@ const planConfirmKeys = "y confirms, n or esc drops it, any other key keeps it|y
 func (b *factoryBar) key(msg tea.KeyPressMsg) (cmd tea.Cmd, taken bool) {
 	q := b.asking
 	if q == nil {
-		if b.flashKind == factoryFlashFailed {
-			b.flash = ""
+		if b.flashKind == factoryFlashFailed || b.flashLink != "" {
+			b.flash, b.flashLink = "", ""
 		}
 		return nil, false
 	}
@@ -460,7 +462,7 @@ func (b *factoryBar) run(label string, on *rowAction, run factoryAction) tea.Cmd
 			e.plan = planWaits
 		}
 		id := log.add(e)
-		return factoryDoneMsg{label: label, text: res.Text, err: err, next: res.nextFactory, logID: id,
+		return factoryDoneMsg{label: label, text: res.Text, link: res.Link, err: err, next: res.nextFactory, logID: id,
 			queued: firstPending(res.Requests), failed: firstFailed(res.Requests), refused: err != nil && refusedBy(res)}
 	}
 }
@@ -505,6 +507,11 @@ func (b *factoryBar) update(msg tea.Msg) (cmd tea.Cmd, taken bool) {
 		default:
 			b.noteRow(on.row, queuedMark(on.noun, msg.queued))
 		}
+		if msg.link != "" {
+			_ = b.show(msg.text, factoryFlashDone) // no end of its own: it stays until a key
+			b.flashLink = msg.link
+			return copyLink(msg.link), true
+		}
 		return b.show(cmp.Or(lastLine(msg.text), msg.label+": done"), factoryFlashDone), true
 	case factoryExpireMsg:
 		if msg.seq == b.flashSeq && b.flashKind != factoryFlashFailed {
@@ -519,7 +526,7 @@ func (b *factoryBar) update(msg tea.Msg) (cmd tea.Cmd, taken bool) {
 // ends flashFor later. text may quote an action's output: its escape
 // sequences and control characters are dropped here, once.
 func (b *factoryBar) show(text string, kind factoryFlashKind) tea.Cmd {
-	b.flash, b.flashKind = cleanText(text), kind
+	b.flash, b.flashKind, b.flashLink = cleanText(text), kind, ""
 	b.flashSeq++
 	if kind == factoryFlashFailed {
 		return nil
@@ -608,6 +615,11 @@ func (b *factoryBar) flashStyle() lipgloss.Style {
 // flashFit is the note in room cells: whole when it fits, else cut with a
 // pointer to the action log, which keeps the whole text (as actionBar's does).
 func (b *factoryBar) flashFit(room int) string {
+	return linked(b.flashCut(room), b.flashLink)
+}
+
+// flashCut is flashFit's text, without its link.
+func (b *factoryBar) flashCut(room int) string {
 	if room <= 0 || ansi.StringWidth(b.flash) <= room {
 		return b.flash
 	}

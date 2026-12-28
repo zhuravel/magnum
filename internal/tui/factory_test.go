@@ -105,6 +105,7 @@ type fakeFactoryActions struct {
 	retries   []int64
 	opens     []int64
 	browsed   []string // the URLs OpenBrowser opened
+	browseErr error    // what OpenBrowser answers
 	seen      []time.Time
 	focus     []bool
 	focusAt   []time.Time
@@ -272,7 +273,7 @@ func (a *fakeFactoryActions) OpenBrowser(_ context.Context, url string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.browsed = append(a.browsed, url)
-	return nil
+	return a.browseErr
 }
 
 // opened is the URLs OpenBrowser opened, in order.

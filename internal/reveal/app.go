@@ -22,8 +22,12 @@ var ErrNotRunning = errors.New("it is not running, and a daemon launches no app"
 // NotOnMacError is the answer of Reveal, RaiseApp, RaiseRunningApp and
 // AppRuns off macOS (execx.OnMac), which have run nothing: there is no
 // open, osascript or lsappinfo there, and no screen of yours. Do says what
-// to do on your Mac instead.
-type NotOnMacError struct{ Do string }
+// to do on your Mac instead, and Link is the page's address when a page was
+// to open ("" for anything else).
+type NotOnMacError struct{ Do, Link string }
+
+// YourLink is Link: the screens show it as a link you click.
+func (e *NotOnMacError) YourLink() string { return e.Link }
 
 func (e *NotOnMacError) Error() string {
 	return "this machine is not your Mac, and no screen of yours is here: " + e.Do + " on your Mac"
