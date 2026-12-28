@@ -410,26 +410,39 @@ func (m *Manager) openRestricted(ctx context.Context, prID int64, role Role, ref
 	return true, nil
 }
 
-// trustRetry answers a trust dialog in run's session (AnswerTrustDialog),
-// or a Codex hooks review (answerHooks), and reports whether the run's
+// trustRetry answers a trust dialog in run's session (AnswerTrustDialog), a
+// Codex hooks review (answerHooks) or Claude Code's question at the resume of
+// a long session (answerResume), and reports whether the run's
 // rejected prompt may be sent again.
 func (m *Manager) trustRetry(ctx context.Context, runID string, sess store.Session) bool {
 	ok, err := m.AnswerTrustDialog(ctx, sess)
 	if err != nil {
 		m.logErr(ctx, err, "agents: run %s: trust dialog fallback: %v", runID, err)
 	}
-	if kind := m.sessionKind(sess); !ok && kind == KindCodex {
-		ref := paneRef{name: store.Deref(sess.AgentName), pane: store.Deref(sess.HerdrPaneID)}
+	ref := paneRef{name: store.Deref(sess.AgentName), pane: store.Deref(sess.HerdrPaneID)}
+	switch kind := m.sessionKind(sess); {
+	case ok && kind != KindClaude:
+	case kind == KindCodex:
 		if ok, err = m.answerHooks(ctx, sess.PRID, Role(sess.Role), kind, ref, store.Deref(sess.Cwd)); err != nil {
 			m.logErr(ctx, err, "agents: run %s: hooks review: %v", runID, err)
 		}
+	case kind == KindClaude:
+		answered, err := m.answerResume(ctx, sess.PRID, Role(sess.Role), ref) // also right after the trust dialog
+		if err != nil {
+			m.logErr(ctx, err, "agents: run %s: %v", runID, err)
+		}
+		if answered {
+			m.waitTrustReady(ctx, ref)
+		}
+		ok = ok || answered
 	}
 	return ok
 }
 
-// startAfterTrustDialog answers a trust dialog (or a Codex hooks review)
-// that stopped a starting agent in checkout dir and returns the agent once
-// it is idle.
+// startAfterTrustDialog answers a trust dialog (or a Codex hooks review, or
+// Claude Code's question at the resume of a long session, also right after
+// the trust dialog) that stopped a starting agent in checkout dir and
+// returns the agent once it is idle.
 func (m *Manager) startAfterTrustDialog(ctx context.Context, prID int64, role Role, kind string, ref paneRef, dir string, gate trustGate) (herdr.AgentInfo, bool) {
 	ok, err := m.answerTrust(ctx, prID, role, kind, ref, gate)
 	if err != nil {
@@ -442,10 +455,22 @@ func (m *Manager) startAfterTrustDialog(ctx context.Context, prID int64, role Ro
 		}
 		ok = ok || answered
 	}
+	if kind == KindClaude && !ok {
+		if ok, err = m.answerResume(ctx, prID, role, ref); err != nil {
+			m.logErr(ctx, err, "agents: start %s: %v", ref, err)
+		}
+	}
 	if !ok {
 		return herdr.AgentInfo{}, false
 	}
 	a, ready := m.waitTrustReady(ctx, ref)
+	if !ready && kind == KindClaude { // the resume question can follow the trust dialog
+		if answered, err := m.answerResume(ctx, prID, role, ref); err != nil {
+			m.logErr(ctx, err, "agents: start %s: %v", ref, err)
+		} else if answered {
+			a, ready = m.waitTrustReady(ctx, ref)
+		}
+	}
 	if !ready {
 		m.logf("agents: start %s: not idle %s after its trust dialog was answered", ref, TrustReadyTimeout)
 	}

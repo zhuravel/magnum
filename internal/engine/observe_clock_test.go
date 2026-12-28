@@ -566,3 +566,31 @@ func TestTheObserveClockReadsTheRunsInFlightAndLeavesDialogsToTheTick(t *testing
 		t.Fatalf("the tick's pass warned of the dialog %d times, want once", n)
 	}
 }
+
+// The log names a dialog once, however many ticks it waits: one that waited
+// two hours was logged 121 times. After the agent went on, its next dialog
+// is named again.
+func TestADialogIsLoggedOncePerDialog(t *testing.T) {
+	logs := &recordLog{}
+	h := newHarness(t, func(hs *harness) { hs.d.Logger = slog.New(logs) })
+	r := h.prInFlight(1, config.RoleClaudeReview, "mg-1-claude-review-abc123", "p1", t.TempDir())
+	s, err := h.st.SessionByID(h.ctx, *r.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := agents.Observation{Role: agents.Role(config.RoleClaudeReview), PRID: r.PRID, Session: s, Run: &r}
+	see := func(kind agents.ObservationKind, status herdr.Status) {
+		obs.Kind, obs.Status = kind, status
+		h.e.onObservation(h.ctx, obs)
+	}
+	for _, want := range []int{1, 2} {
+		for range 3 {
+			see(agents.ObsBlocked, herdr.StatusBlocked)
+		}
+		if n := logs.count(slog.LevelWarn, "agent waits on a dialog"); n != want {
+			t.Fatalf("logged %d times, want %d", n, want)
+		}
+		see("", herdr.StatusWorking)
+	}
+	h.settle()
+}

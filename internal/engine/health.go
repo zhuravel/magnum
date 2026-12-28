@@ -226,6 +226,9 @@ func (e *Engine) paneWhere(pane string) string {
 }
 
 func (e *Engine) onObservation(ctx context.Context, o agents.Observation) {
+	if o.Status != "" && o.Status != herdr.StatusBlocked { // "": its pane was not seen
+		delete(e.dialogSaid, o.Session.ID)
+	}
 	if o.Kind == "" {
 		return
 	}
@@ -239,7 +242,13 @@ func (e *Engine) onObservation(ctx context.Context, o agents.Observation) {
 	}
 	switch o.Kind {
 	case agents.ObsBlocked:
-		e.log.Warn("agent waits on a dialog", "subject", subject, "role", o.Role)
+		if !e.dialogSaid[o.Session.ID] { // once per dialog, not once per tick
+			if e.dialogSaid == nil {
+				e.dialogSaid = map[int64]bool{}
+			}
+			e.dialogSaid[o.Session.ID] = true
+			e.log.Warn("agent waits on a dialog", "subject", subject, "role", o.Role)
+		}
 		key := fmt.Sprintf("blocked:%d", o.Session.ID)
 		e.urgent(key, "Magnum: "+label+" "+o.Role.Label()+" needs you",
 			"The agent waits on a dialog "+e.paneWhere(store.Deref(o.Session.HerdrPaneID))+" (magnum open "+label+").", attentionWindow)

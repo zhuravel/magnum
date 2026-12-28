@@ -522,13 +522,14 @@ func (e *QuitLookError) Unwrap() error { return ErrBusy }
 
 // dialogShown reports whether a pane's visible text shows a dialog magnum
 // knows (a trust dialog, a permission prompt, the hooks review, the model
-// switch's confirmation), where an Enter would answer it.
+// switch's confirmation, the question at the resume of a long session), where an Enter would answer it.
 func dialogShown(text string) bool {
 	_, trust := detectTrustDialog(text)
 	_, prompt := detectPermissionPrompt(text)
 	_, hooks := detectHooksDialog(text)
 	_, sw := detectSwitchDialog(text)
-	return trust || prompt || hooks || sw
+	_, resume := detectResumeDialog(text)
+	return trust || prompt || hooks || sw || resume
 }
 
 // closeOwnPane closes session s's own pane, never another, once a fresh

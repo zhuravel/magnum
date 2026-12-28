@@ -1065,6 +1065,10 @@ type Engine struct {
 	// herdrOpened is when the daemon last opened the panes' herdr session
 	// (openHerdr; the tick's goroutine only).
 	herdrOpened time.Time
+	// dialogSaid holds the sessions whose dialog the log named
+	// (onObservation, under the observe lock), until their agent is no
+	// longer blocked.
+	dialogSaid map[int64]bool
 	// restartRefused is the user config on disk and binary an idle restart
 	// was last refused on (restartSafe's key; zero for none) and when, so
 	// later ticks check them again only after restartRefuseRetry and never

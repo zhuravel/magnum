@@ -482,8 +482,8 @@ func (m *Manager) forgetGoneAnswers(snap herdr.Snapshot) {
 // composerGate holds the start of a Claude agent on a hint backend, whose
 // pane's idle is no proof that Claude is ready, until its screen at ref
 // shows the composer and no dialog (composerShown, dialogShown), read every
-// codexReadyPoll for up to CodexReadyTimeout. A trust dialog found on the
-// way is answered by the trust fallback (startAfterTrustDialog with gate),
+// codexReadyPoll for up to CodexReadyTimeout. A trust dialog or the question
+// at the resume of a long session (answerResume) found on the way is answered by the trust fallback (startAfterTrustDialog with gate),
 // at most codexReadyAnswers times; after the bound the start goes into that
 // fallback once more, as a start herdr timed out does, and then on as
 // before (logged). It returns a, or the agent as an answered fallback left
@@ -502,10 +502,11 @@ func (m *Manager) composerGate(ctx context.Context, prID int64, role Role, kind 
 	for range int(CodexReadyTimeout / codexReadyPoll) {
 		text, err := m.readVisible(ctx, ref)
 		_, trust := detectTrustDialog(text)
+		_, resume := detectResumeDialog(text)
 		switch {
 		case err == nil && !dialogShown(text) && composerShown(text):
 			return a
-		case err == nil && trust && answers < codexReadyAnswers:
+		case err == nil && (trust || resume) && answers < codexReadyAnswers:
 			answers++
 			fallback()
 			continue // the answer waited for the agent: read again at once

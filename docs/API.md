@@ -803,6 +803,11 @@ const EventPromptRetried = "agents.prompt_retried"
     sends a Codex session's first prompt again because a startup dialog ate it
     (data: role, run, agent, pane, dialog).
 
+const EventResumeDialogAnswered = "agents.resume_dialog_answered"
+    EventResumeDialogAnswered is the event kind recorded (subject
+    "pr:<owner>/<name>#<N>") each time Claude Code's question at the resume of a
+    long session is answered (answerResume).
+
 const EventSessionID = "agent.session_id"
     EventSessionID is recorded (info, the PR's subject) when the observer
     records a Codex session's id from its rollout because herdr's session hook

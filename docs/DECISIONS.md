@@ -9894,6 +9894,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Rejected: quitting with keys (an enter could submit a draft), and quitting a silent agent found later (built first,
     dropped: nothing proves which process that is, nor that it rests).
   - Tests: `silent_test.go` (agents and herdrshim).
+- **Magnum answers Claude Code's question at the resume of a long session with the full session**
+  (2026-12-28). A reviewer's session was resumed after a park, and Claude Code asked "This session is 1h 48m
+  old and 329.1k tokens": from a summary, the full session, or don't ask again. No rule of magnum's knew the
+  question, so the round's prompt was refused, the pane stood there for two hours, and the log said "agent
+  waits on a dialog" 121 times. Now `answerResume` moves the cursor to "Resume full session as-is", reads the
+  screen again and presses Enter, at an agent's start and where a prompt was refused. Only the whole dialog
+  counts, as for folder trust. It has no time limit: the option grants nothing and loses nothing, and the
+  question can wait there from an earlier round. The settings `precomputeCompactionEnabled` and
+  `idleCompaction` at `false` keep Claude Code from writing the summaries the question offers; a session that
+  has one can still ask. Rejected: the summary (the reviewer forgets the code it read), "Don't ask again" (it
+  writes an undocumented key into the CLI's own config), and an answer from the observe pass (a person may
+  look at the pane). The log names a waiting dialog once per dialog; the toast keeps its own pace.
 
 - **A prompt for a terminal that is still starting is sent again** (2026-12-28). A fix failed twice in one evening
   with "the prompt never reached the agent". Claude Code draws a moving picture on its start screen, and herdr-core
