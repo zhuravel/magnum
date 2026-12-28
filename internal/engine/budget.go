@@ -209,12 +209,14 @@ func (e *Engine) budgetLevel() (usage.Level, usage.Snapshot) {
 // the operator runs, and the cap's toast is forgotten so a pause from that
 // snapshot toasts at once. The mark is kept in kv for a restart and for the
 // CLI's offline resume (loadBudgetOverrule).
-func (e *Engine) overruleBudget(ctx context.Context) {
-	now := e.now()
+func (e *Engine) overruleBudget(ctx context.Context) { e.overruleBudgetAt(ctx, e.now()) }
+
+// overruleBudgetAt overrules only a snapshot from before at.
+func (e *Engine) overruleBudgetAt(ctx context.Context, at time.Time) {
 	e.usageMu.Lock()
-	e.usageOverruled = now
+	e.usageOverruled = at
 	e.usageMu.Unlock()
-	e.setKV(ctx, KVUsageCodexOverruledAt, store.FormatTime(now))
+	e.setKV(ctx, KVUsageCodexOverruledAt, store.FormatTime(at))
 	e.forgetSend(ctx, budgetToastKey)
 }
 

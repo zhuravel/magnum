@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/buttonwire"
+	"github.com/zhuravel/magnum/internal/clauth"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -69,6 +70,8 @@ type Options struct {
 	// KickReview and AliveReview are those of the review daemon.
 	KickReview  func() error
 	AliveReview func() bool
+	// Clauth is only read here, never switched; nil: no card of a paused agent CLI.
+	Clauth clauth.Client
 
 	Peer   PeerCheck
 	Commit string // for the hello
@@ -84,9 +87,11 @@ type Server struct {
 	work sync.WaitGroup // the clicks that run
 	wake chan struct{}  // a look now
 
-	looking sync.Mutex             // one look at a time; it guards shown and trouble
+	looking sync.Mutex             // one look at a time; it guards shown, trouble and accounts
 	shown   map[string]shownOffers // by the wait's key: the buttons' ids, which live in memory alone
 	trouble string                 // why the last read failed, "" when it did not
+
+	accounts accounts // guarded by looking
 
 	mu   sync.Mutex
 	list []buttonwire.Wait
@@ -178,7 +183,7 @@ func (s *Server) readTasks(ctx context.Context, known map[string]wait, lost map[
 		out = append(out, x)
 	}
 	for key := range lost {
-		if !ofPR(key) {
+		if !ofPR(key) && !ofAccount(key) {
 			out = append(out, seen{key: key})
 		}
 	}
@@ -325,12 +330,13 @@ func (s *Server) lookNow(ctx context.Context) error {
 	// Each registry by itself: what one does not say changes nothing of its waits, and holds up none of the other's.
 	tasks, noTasks := s.readTasks(ctx, known, lost)
 	prs, noPRs := s.readPRs(ctx, known, lost)
-	tasks = append(tasks, prs...)
+	paused, noAccounts := s.readAccounts(ctx, known, lost)
+	tasks = append(append(tasks, prs...), paused...)
 	var needs []needyou.Item
 	if len(tasks) > 0 {
 		needs = s.o.Needs(ctx)
 	}
-	waits := s.unread(noTasks != nil, noPRs != nil)
+	waits := s.unread(noTasks != nil, noPRs != nil, noAccounts != nil)
 	for _, x := range tasks {
 		old := known[x.key]
 		if !x.open {
@@ -355,16 +361,23 @@ func (s *Server) lookNow(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.list = list
-	return errors.Join(noTasks, noPRs)
+	return errors.Join(noTasks, noPRs, noAccounts)
 }
 
-// unread are the listed waits of the registries that did not read, as they were.
-func (s *Server) unread(tasks, prs bool) []buttonwire.Wait {
+// unread are the listed waits of what did not read, as they were.
+func (s *Server) unread(tasks, prs, accounts bool) []buttonwire.Wait {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []buttonwire.Wait
 	for _, w := range s.list {
-		if ofPR(w.Key) && prs || !ofPR(w.Key) && tasks {
+		gone := tasks
+		switch {
+		case ofPR(w.Key):
+			gone = prs
+		case ofAccount(w.Key):
+			gone = accounts
+		}
+		if gone {
 			out = append(out, w)
 		}
 	}

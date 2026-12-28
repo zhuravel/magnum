@@ -111,6 +111,7 @@ var NotCounted = []Skip{
 	{Kind: "nudge.restart_failed", Why: "part of a restart you ran, which says so and names the command; no event says when the nudges run again"},
 	{Kind: "tool.paused", Why: "a usage limit or a login: a wait or a person's step, with no repair before it"},
 	{Kind: "tool.resumed", Why: "the wait ended, or a person logged in or resumed it"},
+	{Kind: "tool.account_switched", Why: "a person's click: the CLI goes on with another account"},
 	{Kind: "infra.resumed", Why: "the network came back by itself"},
 	{Kind: "github.budget_recovered", Why: "the budget's hour ended"},
 	{Kind: "daemon.service_down", Why: "magnum does not start services: no repair was tried"},

@@ -165,3 +165,57 @@ func TestKVSinceSaysSinceWhenAKeyHoldsItsValue(t *testing.T) {
 		t.Errorf("b = %+v, want its new value since %s", e, clk.Now())
 	}
 }
+
+// ChangeKVWhile changes all or nothing, and only for the value that it was
+// asked about since the time that KVSince told: a pause that began anew with
+// the same reason is another one.
+func TestChangeKVWhileComparesTheValueAndItsTime(t *testing.T) {
+	st, clk := newStore(t)
+	ctx := t.Context()
+	set := func(key, value string) {
+		t.Helper()
+		if err := st.SetKV(ctx, key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("p.reason", "usage_limit")
+	set("p.until", "x")
+	since, err := st.KVSince(ctx, "p.reason")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := since["p.reason"]
+	change := func(e KVEntry) bool {
+		t.Helper()
+		did, err := st.ChangeKVWhile(ctx, "p.reason", e, map[string]string{"claim": "c"}, "p.reason", "p.until")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return did
+	}
+	if change(KVEntry{Value: "login_required", At: old.At}) {
+		t.Error("it changed for another value")
+	}
+	clk.Add(time.Hour)
+	if err := st.DeleteKV(ctx, "p.reason"); err != nil {
+		t.Fatal(err)
+	}
+	set("p.reason", "usage_limit")
+	if change(old) {
+		t.Error("it changed for an earlier time of the same value")
+	}
+	if _, ok, _ := st.GetKV(ctx, "claim"); ok {
+		t.Error("a refused change left a row")
+	}
+	if !change(KVEntry{Value: "usage_limit", At: clk.Now()}) {
+		t.Fatal("it did not change")
+	}
+	if v, _, _ := st.GetKV(ctx, "claim"); v != "c" {
+		t.Errorf("claim = %q", v)
+	}
+	for _, key := range []string{"p.reason", "p.until"} {
+		if _, ok, _ := st.GetKV(ctx, key); ok {
+			t.Errorf("%s stayed", key)
+		}
+	}
+}

@@ -7029,11 +7029,11 @@ offers the button by the same rule.
 
 Nothing else is taken from Slack there: a stop, a push or a decision of that surface is refused.
 
-The review daemon takes one act from a click in Slack, by the same `[buttons]` and the same two ids, which it reads at
-its start. `magnum buttons serve` offers the button by the same rule. Every other request of that surface is refused, a
+The review daemon takes two acts from a click in Slack, by the same `[buttons]` and the same two ids, which it reads at
+its start. `magnum buttons serve` offers the buttons by the same rules. Every other request of that surface is refused, a
 release of a slot too.
 
-- **Review a parked PR again.** Only a PR that needs your attention because its round failed, the model was overloaded,
+- **Review a parked PR again** (the next points up to "Once" are about it). Only a PR that needs your attention because its round failed, the model was overloaded,
   or the judge posted nothing. Every other attention has another remedy (a login, a decision, a Codex flag), so it is
   answered in magnum. The button is for one commit and one attention: after a push, or when the PR needs you again
   since, an old button does nothing and says so. Once the daemon took the click it is the forced review of
@@ -7048,6 +7048,21 @@ release of a slot too.
 - **Once.** One click acts once, also over a restart, and one card takes one click. The same click again gets its first
   result. magnum keeps the click for at least 90 days, and refuses one that waited longer than 30 minutes for the
   daemon. When magnum cannot read what it needs, the answer says only that, and the error is in the daemon's log.
+- **Go on with another account.** While Claude or Codex is paused because its account hit a usage limit, a click runs
+  `clauth switch <name>` with the account on the button. This switches the account for all that uses it on that machine,
+  not for magnum alone. The daemon first compares the pause and the active account with the button's, and looks again
+  that the account's login is good, its reading fresh, and no window of it at 95 % or more. If not, nothing is done and
+  the message says why.
+  - Only `clauth status` read after the switch says that it worked. For Codex, the login in `[usage] codex_home` must
+    have changed too. Then the pause is lifted. magnum's sessions with the old account restart after their turn, as after
+    a switch by hand, and Codex's budget reading from before the switch counts no more. A pause that began since stays.
+  - magnum answers no to every question of clauth. When clauth has one, the message says "run `clauth switch` in a
+    terminal".
+  - A daemon that stops in between finishes the switch at its next start. While clauth's status does not read, the
+    message says that the switch began, and the daemon looks again for an hour. Then look at `clauth status` yourself.
+  - The factory lifts its own older usage-limit pause of that CLI within a minute or so. Which of its sessions restart
+    is as before: the idle Codex ones, once their login changed. Its Claude sessions keep the account they started with.
+  - There is no command for this: in a terminal, run `clauth switch` itself.
 
 ### The alert spool: what needs you, for a watcher of the machine
 
@@ -12868,8 +12883,15 @@ the click counts.
   of the PR's newest commit, under the usual rules for posting. The message then says that the review is in line, and no
   more. A newer commit before the click gives the same message a new button, if the same attention still stands.
   When the PR needs you again after another review, that is a new message.
+- **Switch to another account.** When magnum's review daemon paused Claude or Codex at a usage limit, a card offers up to
+  five other clauth accounts, the least used first, such as "Switch to spare (7d 2%)". One press switches at once. An
+  account gets a button only when its reading is fresh, its login is good and no window is at 95 % or more. The card
+  counts the others: used up, not known, or "more: use clauth" for a sixth one and for one whose name is an email
+  address or belongs to two accounts. When no account has room, the card says so and when the first one is free again.
+  The card ends when the pause is over. When the active account becomes another one and the pause stands, that is a new message.
+  A pause of `[usage]`'s own cap, a pause that only the factory has, and one without clauth get no card.
 - **The buttons of a question.** Its options (the recommended one first), "Answer in my words", and three reminders:
-  in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on" and "Review again" have the same reminders. Two options with the same label get no button. A
+  in 1 hour, in 4 hours, tomorrow at 10:00, counted from your click. "Go on", "Review again" and "Switch to" have the same reminders. Two options with the same label get no button. A
   reminder keeps the message quiet, and asks again in a new message if the
   question still waits. Until then the message offers no other reminder. A button works for 7 days, and a question that still waits gets
   new ones after 5. Neither these nor a due reminder come while a click on it runs.
@@ -12898,6 +12920,7 @@ the click counts.
 | `User=` magnum's account, `Slice=` that account's slice | it reads both registries and wakes the daemons; the cgroup is magnum-slack's `serve_cgroup` |
 | `Group=` a group magnum-slack is in, `RuntimeDirectory=magnum-buttons`, `RuntimeDirectoryMode=0750` | magnum-slack reaches the socket, and others do not |
 | `Environment=TZ=<your zone>` | "tomorrow at 10:00" and every time in a message are in the zone of this process |
+| `Environment=PATH=` with the folder of `clauth`, and read access to `~/.clauth` | it runs `clauth status --json`, at most once a minute and only while Claude or Codex is paused at a usage limit; without it that card is missing, one log line says why, and all else goes on |
 | `Restart=on-failure`, `RestartPreventExitStatus=2 3 4` | see the statuses below |
 | no `.socket` unit | serve opens the socket itself |
 
@@ -12913,8 +12936,8 @@ messages in Slack stay as they are meanwhile. So update serve and both daemons t
 3. serve's file `buttons.db` moved away when its schema changed: an older serve refuses to start on a newer one. The
    questions that still wait then get new buttons in Slack.
 
-**magnum-slack can be of another build.** It is installed apart and reads no registry, and "Go on" and "Review again" changed nothing
-in how they talk: each is a wait without options and with one plain button, which every magnum-slack shows and passes on.
+**magnum-slack can be of another build.** It is installed apart and reads no registry, and "Go on", "Review again" and "Switch to" changed nothing
+in how they talk: each is a wait without options and with plain buttons, which every magnum-slack shows and passes on.
 So a newer serve with an older magnum-slack shows all cards, these too, and an older serve with a newer magnum-slack shows the
 questions alone.
 

@@ -447,7 +447,7 @@ func buildFactoryDaemon(c *Context, level slog.Level) (*factoryDaemon, error) {
 		// gh identity with its own gh_config_dir (gh's default login stays
 		// empty there); nil for a Mac's, whose panes keep gh's default login.
 		OperatorEnv:   func(repo string) map[string]string { return factory.OperatorPaneEnv(cfg, repo) },
-		CodexOverrule: magnum.CodexOverrule, PRBase: prBase, Log: d.Log, Scratch: sp, Stacks: stacks, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg),
+		CodexOverrule: magnum.CodexOverrule, AccountSwitched: magnum.AccountSwitched, PRBase: prBase, Log: d.Log, Scratch: sp, Stacks: stacks, Binding: panes.Binding, HeldVolume: app.HeldVolume(cfg),
 		Alerts: alerts}); err != nil {
 		return nil, fmt.Errorf("factory: runtime: %w", err)
 	}

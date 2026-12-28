@@ -64,7 +64,8 @@ func (e *Engine) claudeKinds() []string { return ClaudeKinds(e.cfg) }
 // not its time (KVClaudeLoginAt), and restarts nothing: until a real
 // change, a usage limit pauses the kind as before (staleLimit). No
 // .claude.json, or one without an account (clauth empties it at a switch
-// until a Claude Code process starts), changes nothing.
+// until a Claude Code process starts), changes nothing. The first login read
+// after a switch that magnum made (kvClaudeSwitched) is only kept.
 func (e *Engine) checkClaudeLogin(ctx context.Context) {
 	kinds := e.claudeKinds()
 	if e.d.ClaudeLogin == nil || len(kinds) == 0 {
@@ -87,7 +88,15 @@ func (e *Engine) checkClaudeLogin(ctx context.Context) {
 		return
 	}
 	kept, had := e.getKV(ctx, KVClaudeLogin)
+	_, switched := e.getKV(ctx, kvClaudeSwitched)
+	if switched {
+		e.delKV(ctx, kvClaudeSwitched)
+	}
 	if had && kept == login.Fingerprint {
+		return
+	}
+	if switched { // account_switch.go did the rest at the switch, whose time stays the login's
+		e.setKV(ctx, KVClaudeLogin, login.Fingerprint)
 		return
 	}
 	since := now // the new login is first seen now

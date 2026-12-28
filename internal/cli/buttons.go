@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zhuravel/magnum/internal/buttonserve"
+	"github.com/zhuravel/magnum/internal/clauth"
 	"github.com/zhuravel/magnum/internal/engine"
 	"github.com/zhuravel/magnum/internal/factory"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -132,6 +133,7 @@ func runButtonsServe(c *Context, uid int, socket string) int {
 		Alive:       func() bool { return controlSys.FactoryAlive(c.Layout) > 0 },
 		KickReview:  func() error { _, err := buttonsSys.Kick(c.Layout); return err },
 		AliveReview: func() bool { pid, err := buttonsSys.Alive(c.Layout); return err == nil && pid > 0 },
+		Clauth:      clauth.New(),
 		Peer:        peer, Commit: engine.CurrentBuild(c.Version, "").Revision, Log: log, Now: inspNow, Timing: buttonsSys.Timing(),
 	})
 	if err != nil {

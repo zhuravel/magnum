@@ -375,6 +375,8 @@ func (e *Engine) handleRequest(ctx context.Context, req store.Request) {
 		if p, ok := payload[TalkHeldPayload](e, ctx, req); ok {
 			e.requestTalkHeld(ctx, req.ID, p)
 		}
+	case ReqSwitchAccount: // account_switch.go
+		e.requestSwitchAccount(ctx, req)
 	case ReqProvision:
 		p, ok := payload[ProvisionPayload](e, ctx, req)
 		if !ok {
@@ -1100,6 +1102,9 @@ func (e *Engine) heavyRequest(id int64, fn func(ctx context.Context) (string, er
 		}
 		if ctx.Err() != nil {
 			return err // shutting down: the request stays pending for the next daemon (steps resume)
+		}
+		if errors.Is(err, errLookAgain) {
+			return nil // the next tick hands it over again
 		}
 		e.complete(ctx, id, err, res)
 		return err

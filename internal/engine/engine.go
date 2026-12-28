@@ -31,6 +31,7 @@ import (
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/alertspool"
 	"github.com/zhuravel/magnum/internal/app"
+	"github.com/zhuravel/magnum/internal/clauth"
 	"github.com/zhuravel/magnum/internal/cleanup"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/eval"
@@ -509,6 +510,9 @@ type Deps struct {
 	// sessions and no lift of a Claude usage-limit pause when it changes
 	// (claude_login.go).
 	ClaudeLogin func() (usage.Login, error)
+	// Clauth reads and switches the clauth accounts for a click in Slack
+	// (account_switch.go), which FromApp sets off a dry run; nil = none.
+	Clauth clauth.Client
 	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
 	// FromApp sets off a dry run; nil = off.
 	Alerts *alertspool.Spool
@@ -1376,6 +1380,9 @@ func FromApp(a *app.App, mods ...func(*Deps)) *Engine {
 	}
 	if a.Agents != nil {
 		d.CodexHome = a.Agents.CodexHome
+	}
+	if !a.DryRun {
+		d.Clauth = clauth.New()
 	}
 	if a.Config != nil && !a.DryRun {
 		d.Alerts = alertspool.New(a.Config.Alerts.SpoolDir, alertspool.Review)

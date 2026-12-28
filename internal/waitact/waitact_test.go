@@ -9,6 +9,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/buttonwire"
+	"github.com/zhuravel/magnum/internal/clauth"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 )
 
@@ -278,5 +279,45 @@ func TestAPathOfTheMachineIsHiddenAndARouteIsNot(t *testing.T) {
 		if got := Text(s, 100); got != s {
 			t.Errorf("%q became %q", s, got)
 		}
+	}
+}
+
+func TestAPausedAgentCLIOffersFiveAccountsAndSaysWhatItLeavesOut(t *testing.T) {
+	since, until := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC), time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	clock := func(at time.Time) string { return at.Format("Jan 2 15:04") }
+	c := clauth.Choice{Active: "work", UsedUp: 1, Unknown: 2, Unnamed: 1}
+	for i, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		c.Usable = append(c.Usable, clauth.Account{Name: name, Window: "7d", Used: float64(i) + 2.2})
+	}
+	a := SwitchAccount("{}", "claude", c, since, until, clock)
+	if a.Act != ActSwitchAccount || a.Expect != "{}" || a.Question != "Claude is paused: its account “work” hit a usage limit." || !a.Asked.Equal(since) {
+		t.Errorf("the card is %+v", a)
+	}
+	want := "Paused since Dec 28 09:00, until Dec 30 09:00.\nOne press switches at once, for all that uses this account on the machine of magnum.\n" +
+		"1 account used up.\n2 accounts with room not known.\n2 accounts more: use clauth."
+	if a.Context != want {
+		t.Errorf("the context is %q, want %q", a.Context, want)
+	}
+	if len(a.Choices) != 8 || a.Choices[0].Label != "Switch to a (7d 2%)" || a.Choices[0].Option != "a" || a.Choices[4].Option != "e" || a.Choices[5].Group != buttonwire.GroupRemind {
+		t.Errorf("the choices are %+v", a.Choices)
+	}
+
+	c.Usable[0].Used, c.Usable[1].Used = 4, 3.1 // a little more, and in another order
+	if b := SwitchAccount("{}", "claude", c, since, until, clock); b.Sign != a.Sign {
+		t.Error("a small use of an account edits the message")
+	}
+	c.Usable[0].Used = 14
+	if b := SwitchAccount("{}", "claude", c, since, until, clock); b.Sign == a.Sign {
+		t.Error("a step of ten percent does not edit the message")
+	}
+}
+
+func TestAPausedAgentCLIWithNoOtherAccountSaysSoWithoutAButton(t *testing.T) {
+	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	clock := func(at time.Time) string { return at.Format("15:04") }
+	a := SwitchAccount("{}", "codex", clauth.Choice{Active: "~0123", UsedUp: 1, FreeAt: at.Add(time.Hour)}, at, at.Add(2*time.Hour), clock)
+	if len(a.Choices) != 0 || a.Question != "Codex is paused: the active account hit a usage limit." ||
+		!strings.Contains(a.Context, "no other account is known to have room. The first one has room again at 10:00.") || strings.Contains(a.Context, "0123") {
+		t.Errorf("the card is %+v", a)
 	}
 }

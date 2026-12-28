@@ -39,6 +39,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [attention](#attention) | Package attention explains why a PR needs the user. |
 | [buttonserve](#buttonserve) | Package buttonserve is `magnum buttons serve`: it reads which tasks of the factory and which PRs wait on you, offers the answers to a task's questions, its go-on, or another review of a PR, as buttons to magnum-slack over a Unix socket (internal/buttonwire), and carries a click to its daemon as the request the screens and the CLI send. |
 | [buttonwire](#buttonwire) | Package buttonwire is the protocol between `magnum buttons serve`, which knows what waits on you and carries out an answer, and magnum-slack, which shows a wait in Slack and passes a click on: the messages, their limits, and the strict reader and writer both ends use. |
+| [clauth](#clauth) | Package clauth reads and switches the accounts of clauth, the account manager of the agent CLIs: `clauth status --json` and `clauth switch <name>` with one name, never anything else of it. |
 | [cleanup](#cleanup) | Package cleanup builds and applies storage cleanup plans: releasing the slots of closed PRs, removing per-PR worktrees and surplus pool slots, dropping orphan per-worktree databases and resetting a manual worktree (talkable.repoN). |
 | [cli](#cli) | Package cli wires the subcommands into a cobra command tree built per call. |
 | [confedit](#confedit) | Package confedit edits a TOML config file in place: a value replaced, a key or a table added, a key removed, and every other byte (comments, alignment, blank lines, line endings) kept as it was. |
@@ -109,7 +110,7 @@ Module: `github.com/zhuravel/magnum` (Go 1.27). Import paths are `github.com/zhu
 | [textx](#textx) | Package textx holds the small text helpers several packages share: clipping to a number of runes, the first line, a short commit SHA, plurals, thousands separators, durations in words, a time as a reader at now reads it (Clock), login folding and a CLI's dotted version. |
 | [tui](#tui) | Package tui holds magnum's interactive terminal screens, built on Bubble Tea: the status dashboard (RunDashboard), the PR board (RunPRBoard), the PR picker (RunPicker), the cleanup plan review (RunCleanupPlan), the read-only pane mirror (RunWatch), the settings screen (RunSettings), which `,` also opens over the dashboard and the board and whose field popups are huh forms (charm.land/huh/v2), and the factory's screen (RunFactory: one line per task, grouped by who it waits on, with the decision cards behind them; its data comes through FactorySource, its requests through FactoryActions, and every one that leaves the Mac, starts or stops agents or frees a copy asks y/N on the factory's own action bar, factory_actions.go). |
 | [usage](#usage) | Package usage reads how much of an agent CLI's subscription budget is used. |
-| [waitact](#waitact) | Package waitact says what a message in Slack shows of a wait on you and which choices get a button: a question of the factory (Of), a task that only needs to go on (GoOn), or a PR that may be reviewed again (ReviewAgain). |
+| [waitact](#waitact) | Package waitact says what a message in Slack shows of a wait on you and which choices get a button: a question of the factory (Of), a task that only needs to go on (GoOn), a PR that may be reviewed again (ReviewAgain), or an agent CLI whose account hit a usage limit (SwitchAccount). |
 | [waits](#waits) | Package waits holds the closed sets of the desk's words and the fixed strings that say them: why a staging env is not current (EnvReason), the word its cell draws (EnvWord) and the card's line (EnvLine). |
 | [webhooks](#webhooks) | Package webhooks reads the events magnum-relay keeps of the GitHub App's webhook deliveries: GET <url>/v1/events, a long poll by cursor, with curl through execx. |
 
@@ -6407,6 +6408,8 @@ type Options struct {
 	// KickReview and AliveReview are those of the review daemon.
 	KickReview  func() error
 	AliveReview func() bool
+	// Clauth is only read here, never switched; nil: no card of a paused agent CLI.
+	Clauth clauth.Client
 
 	Peer   PeerCheck
 	Commit string // for the hello
@@ -6754,6 +6757,108 @@ type Wait struct {
     is magnum's own: the task's question revision that the message asks,
     or 0 when the wait has no question. It does not grow for a reminder,
     and it is the revision that magnum-slack's health file names.
+
+```
+
+## clauth
+
+```text
+package clauth // import "github.com/zhuravel/magnum/internal/clauth"
+
+Package clauth reads and switches the accounts of clauth, the account manager of
+the agent CLIs: `clauth status --json` and `clauth switch <name>` with one name,
+never anything else of it. The review daemon switches on a click in Slack and
+`magnum buttons serve` offers the accounts. Neither shows an account whose name
+is no plain word (Name): clauth takes an email address for a name too.
+
+FUNCTIONS
+
+func Name(s string) bool
+    Name says that an account's name is a plain word, which magnum shows and
+    passes to clauth.
+
+func Words(id string) string
+    Words is how a message names the account id, which Choice.Active gave.
+
+
+TYPES
+
+type Account struct {
+	Name   string
+	Window string
+	Used   float64
+}
+    Account is an account that a switch may go to, with what is used of its
+    longest window.
+
+type CLI struct {
+	// Run must not log: a failed command's log line quotes its stderr, which can name an account by its email.
+	Run execx.Runner
+}
+    CLI is the Client that runs the clauth command. No error of it holds what
+    clauth printed.
+
+func New() CLI
+    New is the CLI on this machine.
+
+func (c CLI) Status(ctx context.Context) (Status, error)
+    Status reads the snapshot that clauth has on disk; it needs no network.
+    Disabled accounts are in it.
+
+func (c CLI) Switch(ctx context.Context, name string) error
+    Switch refuses a name that is no plain word (Name). Every question of
+    clauth gets a no: it asks when the live login is not the one that it keeps,
+    and takes an empty answer for a yes.
+
+type Choice struct {
+	// Active is the active account: its name, a mark that shows nothing of it when Name refuses that, "" for none.
+	Active string
+	// Usable are the accounts with a fresh reading, a good login and room in every window, the least used first.
+	Usable []Account
+	// UsedUp and Unknown count the other accounts that are used up, and those whose room is not known; Unnamed the usable
+	// ones whose name is no plain word or is another account's too. Disabled ones are in none.
+	UsedUp, Unknown, Unnamed int
+	// FreeAt is when the first of the used up ones has room again; zero: clauth does not say.
+	FreeAt time.Time
+}
+    Choice is what a harness could switch to at a moment.
+
+type Client interface {
+	Status(ctx context.Context) (Status, error)
+	// Switch asks clauth to make name the active account. Only a Status read after it says whether it is, whatever the
+	// error says.
+	Switch(ctx context.Context, name string) error
+}
+    Client is what magnum does with clauth.
+
+type Profile struct {
+	Name         string     `json:"name"`
+	Harness      string     `json:"harness"` // "claude" or "codex", as magnum names the agent kinds
+	Active       bool       `json:"active"`
+	Disabled     bool       `json:"disabled"`
+	AuthStatus   string     `json:"auth_status"`
+	Stale        bool       `json:"stale"`
+	FetchedAt    *time.Time `json:"fetched_at"`
+	CreditCapped bool       `json:"credit_capped"`
+	Windows      []Window   `json:"windows"`
+}
+    Profile is an account.
+
+type Status struct {
+	Schema   int       `json:"schema"`
+	Profiles []Profile `json:"profiles"`
+}
+    Status is what this build reads of `clauth status --json`.
+
+func (s Status) Choice(harness string, now time.Time) Choice
+    Choice is what harness could switch to at now.
+
+type Window struct {
+	Label    string     `json:"label"` // "5h", "7d"
+	Used     float64    `json:"utilization_pct"`
+	ResetsAt *time.Time `json:"resets_at"`
+}
+    Window is one limit of an account.
 
 ```
 
@@ -13644,6 +13749,11 @@ const ReqStagingCleanup = "staging_cleanup"
     ReqStagingCleanup gives the operator's word to a stale resolution's cleanup
     that waits for it (staging stale_cleanup = "ask"; StagingCleanupPayload).
 
+const ReqSwitchAccount = "switch_account"
+    ReqSwitchAccount switches the clauth account of a paused agent kind
+    (AccountPayload). Only a click in Slack sends it: `clauth switch` is the
+    command.
+
 const ReqUnapprove = "unapprove"
     ReqUnapprove is `magnum unapprove` and the board's D (UnapprovePayload).
 
@@ -13690,7 +13800,7 @@ const StagingStallGrace = 2 * staging.ConfirmAfterCI
 
 const SurfaceSlack = "slack"
     SurfaceSlack is the surface of a request a click in Slack sent. Only
-    ReqReview takes it.
+    ReqReview and ReqSwitchAccount take it.
 
 const WhiteboardCommand = "whiteboard"
     WhiteboardCommand is the Whiteboard CLI magnum runs: `whiteboard` on PATH
@@ -14629,6 +14739,9 @@ func StagingUnread(files store.PRFiles, listed bool, head string, shown []Stagin
 func StateOf(c store.NotesContent) notes.State
     StateOf is a version's content as a notes state.
 
+func SwitchBegan(result string) bool
+    SwitchBegan says that result is of a click whose switch began.
+
 func TrivialDelta(files []github.FileDelta, allowed []string) (classes []string, trivial bool)
     TrivialDelta reports whether a delta needs no re-review under the allowed
     classes, and the classes it used (sorted, unique; nil when not trivial).
@@ -14663,6 +14776,52 @@ func WriteTabBarFile(path string, at time.Time, maxAge time.Duration, text strin
 
 
 TYPES
+
+type AccountExpect struct {
+	Kind  string    `json:"kind"`
+	Since time.Time `json:"since"`
+	From  string    `json:"from"`
+	To    string    `json:"to"`
+}
+    AccountExpect is what a button for another account is made for: the pause of
+    Kind that began at Since, while From is active (clauth.Choice.Active).
+
+type AccountPause struct {
+	Kind         string
+	Since, Until time.Time
+}
+    AccountPause is the pause of an agent kind at a usage limit that another
+    account may help: Since, when it began, names it.
+
+func AccountPauses(ctx context.Context, st *store.Store, cfg *config.Config, now time.Time) ([]AccountPause, error)
+    AccountPauses are the usage-limit pauses in force of the agent kinds whose
+    CLI clauth switches (its harnesses have the kinds' names). A pause of
+    magnum's own cap (usage) is none: another account ends it only after a new
+    reading.
+
+type AccountPayload struct {
+	Click
+	Expect *AccountExpect `json:"expect,omitempty"`
+}
+    AccountPayload is the payload of ReqSwitchAccount.
+
+type AccountSwitch struct {
+	AccountExpect
+	Receipt string    `json:"receipt"`
+	At      time.Time `json:"at"`
+	Login   string    `json:"login,omitempty"` // the CLI's login before (usage.Login), "" when it named none
+	Ran     time.Time `json:"ran,omitzero"`    // when clauth's switch returned
+	Result  string    `json:"result,omitempty"`
+	Failed  bool      `json:"failed,omitempty"`
+}
+    AccountSwitch is the claim of a click that the daemon took: written before
+    clauth runs, and with its Result once it is over.
+
+func LastAccountSwitch(ctx context.Context, st *store.Store) (AccountSwitch, error)
+    LastAccountSwitch is the last claim in st, a zero one when there is none.
+
+func (c AccountSwitch) Runs(now time.Time) bool
+    Runs says that the daemon still works on the claim or looks how it ended.
 
 type AdoptPayload struct {
 	Pool string `json:"pool,omitempty"`
@@ -15486,6 +15645,9 @@ type Deps struct {
 	// sessions and no lift of a Claude usage-limit pause when it changes
 	// (claude_login.go).
 	ClaudeLogin func() (usage.Login, error)
+	// Clauth reads and switches the clauth accounts for a click in Slack
+	// (account_switch.go), which FromApp sets off a dry run; nil = none.
+	Clauth clauth.Client
 	// Alerts is the alert spool ([alerts] spool_dir, alerts.go), which
 	// FromApp sets off a dry run; nil = off.
 	Alerts *alertspool.Spool
@@ -22289,6 +22451,7 @@ type Magnum interface {
 	FixRecords(ctx context.Context, refs []PRRef) (map[PRRef]FixRecord, error)
 	FirstPostedRound(ctx context.Context, ref PRRef, since time.Time) (PostedRound, bool, error)
 	CodexOverrule(ctx context.Context) (time.Time, error)
+	AccountSwitched(ctx context.Context, kind string) (time.Time, error)
 	CodexFlags(ctx context.Context, refs []PRRef) (map[PRRef]engine.CodexFlag, error)
 }
     Magnum is the review daemon as the factory sees it: busy while its real
@@ -22302,9 +22465,11 @@ type Magnum interface {
     task's local review reads (escapes.go), and of your overrule of Codex's
     reading (CodexOverrule: `magnum resume --tool codex`, zero for none),
     which the local review's and the stages' waits on Codex's reading honor,
-    as magnum's caps do (runtime.CodexOverrule), and of the PRs' Codex flags
-    (CodexFlags: store.KVPRCodexFlag, by PR; a read that fails is an error),
-    which keep the flagged kind off a PR's work (codex_off.go).
+    as magnum's caps do (runtime.CodexOverrule), of the last switch of an agent
+    CLI's account from a click in Slack (AccountSwitched, zero for never;
+    the runtime reads it alone), and of the PRs' Codex flags (CodexFlags:
+    store.KVPRCodexFlag, by PR; a read that fails is an error), which keep the
+    flagged kind off a PR's work (codex_off.go).
 
 func NewMagnum(l paths.Layout, cfg *config.Config) Magnum
     NewMagnum is magnum's review daemon of layout l, configured by cfg, as the
@@ -26425,20 +26590,21 @@ func (e *DeniedError) Error() string
     else DeniedLine, or deniedOffHerdr off herdr.
 
 type Deps struct {
-	Config        *config.Config
-	Layout        paths.Layout
-	Herdr         agents.Herdr
-	Store         *store.Store
-	Registry      *registry.Registry
-	Runner        execx.Runner
-	Memory        func(ctx context.Context) engine.MemorySample
-	MayStart      func() (who, what string, ok bool)
-	MayPrompt     func() (who, what string, ok bool)
-	IdentityEnv   func(name string) (map[string]string, error)
-	FixerEnv      func(identity string) map[string]string
-	CodexOverrule func(ctx context.Context) (time.Time, error)
-	Clock         func() time.Time
-	Log           *slog.Logger
+	Config          *config.Config
+	Layout          paths.Layout
+	Herdr           agents.Herdr
+	Store           *store.Store
+	Registry        *registry.Registry
+	Runner          execx.Runner
+	Memory          func(ctx context.Context) engine.MemorySample
+	MayStart        func() (who, what string, ok bool)
+	MayPrompt       func() (who, what string, ok bool)
+	IdentityEnv     func(name string) (map[string]string, error)
+	FixerEnv        func(identity string) map[string]string
+	CodexOverrule   func(ctx context.Context) (time.Time, error)
+	AccountSwitched func(ctx context.Context, kind string) (time.Time, error)
+	Clock           func() time.Time
+	Log             *slog.Logger
 	// OperatorEnv is the gh selection of the panes of a task in repo that
 	// act as you (every role without an identity of its own, the task's
 	// liaison): the gh config dir of the repository owner's gh identity
@@ -26490,14 +26656,15 @@ type Deps struct {
     of WaitIdentity to whatever starts or prompts a role with an identity) and
     FixerEnv the git env a fix role's pane gets beside it (identity.FixerEnv):
     the factory's fixer (config.FactoryFixerRole, the only factory role that
-    carries an identity, its watch's fix identity: Config.FactoryFixerFor)
-    acts as that identity, and its pane carries that identity's token and
-    no other (onlyIdentityToken); nil for either gives none, and a fixer's
-    start then fails, as magnum's does when its identity does not resolve.
-    CodexOverrule reads your overrule of Codex's reading in magnum's registry
-    (`magnum resume --tool codex`: the time, zero for none), which the gate
-    honors (CodexOverrule.Covers); nil reads none. Clock nil is time.Now;
-    Log nil discards.
+    carries an identity, its watch's fix identity: Config.FactoryFixerFor) acts
+    as that identity, and its pane carries that identity's token and no other
+    (onlyIdentityToken); nil for either gives none, and a fixer's start then
+    fails, as magnum's does when its identity does not resolve. CodexOverrule
+    reads your overrule of Codex's reading in magnum's registry (`magnum
+    resume --tool codex`: the time, zero for none), which the gate honors
+    (CodexOverrule.Covers); nil reads none. AccountSwitched reads there when a
+    click in Slack switched the account of an agent kind's CLI (zero for never;
+    checkSwitched); nil reads none. Clock nil is time.Now; Log nil discards.
 
 type Event struct {
 	TaskID  int64
@@ -37310,6 +37477,7 @@ var NotCounted = []Skip{
 	{Kind: "nudge.restart_failed", Why: "part of a restart you ran, which says so and names the command; no event says when the nudges run again"},
 	{Kind: "tool.paused", Why: "a usage limit or a login: a wait or a person's step, with no repair before it"},
 	{Kind: "tool.resumed", Why: "the wait ended, or a person logged in or resumed it"},
+	{Kind: "tool.account_switched", Why: "a person's click: the CLI goes on with another account"},
 	{Kind: "infra.resumed", Why: "the network came back by itself"},
 	{Kind: "github.budget_recovered", Why: "the budget's hour ended"},
 	{Kind: "daemon.service_down", Why: "magnum does not start services: no repair was tried"},
@@ -37330,6 +37498,7 @@ var NotSteps = []Skip{
 	{Kind: "fix.decided", Why: "a decision on a finding, which is no incident"},
 	{Kind: "fix.acknowledged", Why: "it ends what a fix left to you, which is no incident"},
 	{Kind: "tool.resumed", Why: "a pause of an agent kind is no incident"},
+	{Kind: "tool.account_switched", Why: "a pause of an agent kind is no incident"},
 	{Kind: "daemon.paused", Why: "it repairs nothing"},
 }
     NotSteps are a person's commands that end no incident of Rows, each with
@@ -50441,6 +50610,11 @@ func KVToolPausedUntil(tool string) string
     KVToolPausedUntil holds when a tool's pause ends ("codex", "claude";
     store.FormatTime).
 
+func KVToolSwitchedAt(tool string) string
+    KVToolSwitchedAt holds when a click in Slack switched the account of the
+    tool's CLI (FormatTime): the factory lifts its own older usage-limit pause
+    of that kind for it.
+
 func KVWatchPaused(owner string) string
     KVWatchPaused holds the reason a watch owner's automation was paused
     (identity leak); magnum resume --watch clears it.
@@ -52626,6 +52800,11 @@ func (s *Store) Candidates(ctx context.Context, p CandidateParams) ([]PR, error)
       - rereview_pending PRs qualify when forced, or when next_eligible_at is
         unset or due AND the push quiet period, the (draft) minimum interval and
         the daily round cap all allow it.
+
+func (s *Store) ChangeKVWhile(ctx context.Context, key string, e KVEntry, set map[string]string, del ...string) (bool, error)
+    ChangeKVWhile stores set and removes del in one transaction, only while key
+    holds e: the value, taken at the time KVSince told. It reports whether it
+    did.
 
 func (s *Store) CheckoutSteps(ctx context.Context, prID int64, limit int) ([]Event, error)
     CheckoutSteps returns the step events (KindStep and KindStepReset) of
@@ -59652,8 +59831,9 @@ package waitact // import "github.com/zhuravel/magnum/internal/waitact"
 
 Package waitact says what a message in Slack shows of a wait on you and which
 choices get a button: a question of the factory (Of), a task that only needs
-to go on (GoOn), or a PR that may be reviewed again (ReviewAgain). It is pure:
-no registry handle, no clock, no file.
+to go on (GoOn), a PR that may be reviewed again (ReviewAgain), or an agent CLI
+whose account hit a usage limit (SwitchAccount). It is pure: no registry handle,
+no clock, no file.
 
 Only an ordinary question gets buttons (registry.QuestionOrdinary), and only its
 options whose effect is text (registry.OptionText). Anything else, a kind or an
@@ -59679,6 +59859,8 @@ const (
 	ActGoOn   Act = "go_on" // lets a waiting task go on
 	// ActReviewAgain asks for another review of a PR that needs your attention.
 	ActReviewAgain Act = "review_again"
+	// ActSwitchAccount lets a paused agent CLI go on with another account; the choice's Option names it.
+	ActSwitchAccount Act = "switch_account"
 )
     The acts. ActAnswer answers a question, and is the zero value: the journal's
     rows from before the others are answers.
@@ -59720,6 +59902,11 @@ func ReviewAgain(expect, kind, head string, since time.Time) Ask
     says that it may be reviewed again, and expect is what it gives, in JSON.
     The reason is in magnum's own words: the error that is kept beside it can
     hold a command's output.
+
+func SwitchAccount(expect, kind string, c clauth.Choice, since, until time.Time, clock func(time.Time) string) Ask
+    SwitchAccount is the card of the agent CLI kind, paused at a usage limit
+    from since until until, with the accounts c that clauth could switch to.
+    expect is the pause and the active account, in JSON; clock says a time.
 
 type Choice struct {
 	Group    buttonwire.Group
