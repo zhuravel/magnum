@@ -396,13 +396,16 @@ func TestAClickThatCannotBeWrittenDownIsNotTaken(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The save of what serve was told comes after serve heard it. After the chmod it would fail, and a bridge that
+	// cannot save shows no card in the health file.
+	eventually(t, "the saved state of the told card", func() bool { return strings.Contains(r.state(), `"told":true`) })
+	eventually(t, "the card in the health file", func() bool { return len(r.health().Posted) == 1 })
 	chmod(0o500)
 	defer chmod(0o700)
 	p := r.slack.Click(ts, "Keep it")
 	send := func() {
 		r.slack.Send(r.slack.Conn(0), object{"type": "interactive", "envelope_id": "env-1", "payload": p})
 	}
-	eventually(t, "the card in the health file", func() bool { return len(r.health().Posted) == 1 })
 	send()
 	r.slack.Ack("env-1") // so Slack does not send it again
 	eventually(t, "the note", func() bool { return len(r.slack.Made("chat.postEphemeral")) == 1 })
