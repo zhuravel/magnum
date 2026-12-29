@@ -135,17 +135,15 @@ func (h *actHarness) serveButtons(dir string) (exit <-chan int, ask func(buttonw
 	done := make(chan int, 1)
 	go func() { done <- execute(h.c, []string{"buttons", "serve", "--peer-uid", "1001"}) }()
 	socket := filepath.Join(dir, buttonsSocket)
-	for end := time.Now().Add(15 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, err := os.Stat(socket); err == nil {
+	var conn net.Conn
+	for end := time.Now().Add(15 * time.Second); ; time.Sleep(5 * time.Millisecond) { // the file is there a moment before the listen
+		var err error
+		if conn, err = new(net.Dialer).DialContext(t.Context(), "unix", socket); err == nil {
 			break
 		}
 		if time.Now().After(end) {
-			t.Fatal("no socket in 15 s")
+			t.Fatalf("no socket that answers in 15 s: %v", err)
 		}
-	}
-	conn, err := new(net.Dialer).DialContext(t.Context(), "unix", socket)
-	if err != nil {
-		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	w, err := buttonwire.Handshake(conn, buttonwire.Hello{Program: "magnum-slack"})
