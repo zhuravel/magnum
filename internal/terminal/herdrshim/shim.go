@@ -168,8 +168,7 @@ func (s *Shim) WorkspaceCreate(ctx context.Context, o herdr.WorkspaceCreateOptio
 // WorkspaceClose closes a group and its panes (CloseGroup): their going is
 // no restart (Restarts).
 func (s *Shim) WorkspaceClose(ctx context.Context, workspaceID string) error {
-	s.closing(workspaceID)
-	return herdrError(onWorkspace(mCloseGroup), s.b.CloseGroup(ctx, workspaceID))
+	return herdrError(onWorkspace(mCloseGroup), s.closing(workspaceID, func() error { return s.b.CloseGroup(ctx, workspaceID) }))
 }
 
 // PaneSplit adds a fresh shell beside paneID (Split): herdr's right is
@@ -290,8 +289,7 @@ func toKeys(keys []string) []terminal.Key {
 // PaneClose closes one pane (ClosePane): its going is no restart
 // (Restarts).
 func (s *Shim) PaneClose(ctx context.Context, paneID string) error {
-	s.closing(paneID)
-	return herdrError(onPane(mClosePane), s.b.ClosePane(ctx, paneID))
+	return herdrError(onPane(mClosePane), s.closing(paneID, func() error { return s.b.ClosePane(ctx, paneID) }))
 }
 
 // PaneProcessInfo is the pane's shell and foreground (Process); a pid the

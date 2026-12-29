@@ -51346,6 +51346,16 @@ beside calls alone, and the raise's words come before the call's, so the raise h
   adds were installed for its review.
 - Rejected: letting the agent install. It would run commands of its own choice.
 
+### A close while a pane list is under way is no restart of the server (2026-12-29)
+
+- The failure: from 2026-12-17 the factory said ten times "the herdr-core server restarted (every pane is gone)" while
+  the server ran on. The shim forgot the panes magnum closed at each List it saw, also at one read before the close,
+  which still showed them. The next List, without them, then looked like a lost server when they were the last panes.
+- The change (`internal/terminal/herdrshim/restart.go`): Lists and closes take turns in one count. A close stays noted
+  until a List that began after it is seen, and a List that began before the last one seen is passed over.
+- Rejected: asking herdr-core for its instance before saying so. A lost holder keeps the core's instance, so the panes
+  are the only sign of it.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

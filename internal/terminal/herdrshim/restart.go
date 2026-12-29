@@ -2,6 +2,7 @@ package herdrshim
 
 import (
 	"maps"
+	"math"
 	"sync"
 	"time"
 
@@ -27,8 +28,8 @@ type Restart struct {
 //     times has a new one, and there is one at least (Rex: every program
 //     ends with its server, and its panes come back as new shells under
 //     their ids; an agent's own exit leaves its pane the same shell);
-//   - WhyPanesGone: every pane of the last List the shim did not close is
-//     gone, and one of them ran an agent the Names source names
+//   - WhyPanesGone: every pane of the last List is gone, and one that the
+//     shim did not close ran an agent the Names source names
 //     (herdr-core's holder lost, which finishes every terminal of its
 //     session; the core's own restart keeps them all, and is none).
 const (
@@ -47,12 +48,14 @@ type watch struct {
 	shells   map[string]int    // pane id -> its shell's pid, where the List read one
 	panes    map[string]string // pane id -> its group's id
 	agents   map[string]bool   // the panes that ran an agent the Names source names
-	closed   map[string]bool   // the panes and groups the shim closed since that List
+	closed   map[string]int    // the panes and groups the shim closed -> the turn the close ended at (math.MaxInt: it runs)
+	turn     int               // counts the Lists begun and the closes ended, in order
+	from     int               // the turn at which the last List seen began
 	last     Restart
 }
 
 func newWatch() *watch {
-	return &watch{closed: map[string]bool{}}
+	return &watch{closed: map[string]int{}}
 }
 
 // Restarts is every restart of the backend's server the shim and its
@@ -70,27 +73,49 @@ func (s *Shim) watches() bool {
 	return s.b.Endpoint().BackendName() != terminal.BackendHerdr
 }
 
-// closing notes that the shim closes pane or group id: its panes going
-// from the next List is no restart.
-func (s *Shim) closing(id string) {
+// closing runs do, the shim's close of pane or group id, and notes it: its
+// panes going from a List is no restart. No List ends the note while do
+// runs, nor one that began before do returned, which may still show the
+// panes (see).
+func (s *Shim) closing(id string, do func() error) error {
 	if !s.watches() {
-		return
+		return do()
 	}
-	s.w.mu.Lock()
-	defer s.w.mu.Unlock()
-	s.w.closed[id] = true
+	note := func(turn int) {
+		s.w.mu.Lock()
+		defer s.w.mu.Unlock()
+		s.w.closed[id] = turn
+	}
+	note(math.MaxInt)
+	defer func() { note(s.listing()) }()
+	return do()
 }
 
-// see takes the List v of a Snapshot taken at at, with the panes of it
-// that run an agent the Names source names, as the List before the next
-// one: a restart it shows against the last counts (Restart).
-func (s *Shim) see(v terminal.View, named map[string]bool, at time.Time) {
+// listing takes the next turn: the one a List begins at, for see, or a
+// close ends at.
+func (s *Shim) listing() int {
+	s.w.mu.Lock()
+	defer s.w.mu.Unlock()
+	s.w.turn++
+	return s.w.turn
+}
+
+// see takes the List v of a Snapshot taken at at, begun at turn from
+// (listing), with the panes of it that run an agent the Names source names,
+// as the List before the next one: a restart it shows against the last
+// counts (Restart). A List that began before the last one seen is passed
+// over: Snapshots run at once, and it shows what was before.
+func (s *Shim) see(v terminal.View, named map[string]bool, from int, at time.Time) {
 	if !s.watches() {
 		return
 	}
 	w := s.w
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if from < w.from {
+		return
+	}
+	w.from = from
 	if why := w.restarted(v); why != "" {
 		w.last = Restart{N: w.last.N + 1, At: at, Why: why}
 	}
@@ -106,7 +131,7 @@ func (s *Shim) see(v terminal.View, named map[string]bool, at time.Time) {
 		}
 	}
 	w.shells, w.panes, w.agents = shells, panes, maps.Clone(named)
-	clear(w.closed)
+	maps.DeleteFunc(w.closed, func(_ string, noted int) bool { return noted < from }) // this List shows what those closes did
 }
 
 // restarted is why List v shows a restart against the List before it, ""
@@ -141,18 +166,17 @@ func (w *watch) restarted(v terminal.View) string {
 	return ""
 }
 
-// goneUnclosed reports whether every pane of the last List that the shim
-// did not close since (by its id or its group's) is gone from the panes
-// listed now (ids), one of them an agent's the Names source named. w.mu is
-// held.
+// goneUnclosed reports whether every pane of the last List is gone from the
+// panes listed now (ids), one that the shim did not close since (by its id
+// or its group's) an agent's the Names source named. w.mu is held.
 func (w *watch) goneUnclosed(ids map[string]int) bool {
 	agent := false
 	for id, group := range w.panes {
-		if w.closed[id] || w.closed[group] {
-			continue
-		}
 		if _, ok := ids[id]; ok {
 			return false
+		}
+		if w.closed[id] > 0 || w.closed[group] > 0 {
+			continue
 		}
 		agent = agent || w.agents[id]
 	}

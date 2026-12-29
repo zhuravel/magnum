@@ -26,6 +26,7 @@ const processWorkers = 8
 // out. Any other failure fails the whole snapshot, the Names source's too: a
 // snapshot without an agent that runs would read as that agent lost.
 func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
+	from := s.listing()
 	v, err := s.b.List(ctx)
 	if err != nil {
 		return herdr.Snapshot{}, herdrError(onPane(mSnapshot), err)
@@ -61,7 +62,7 @@ func (s *Shim) Snapshot(ctx context.Context) (herdr.Snapshot, error) {
 			snap.Agents = append(snap.Agents, a)
 		}
 	}
-	s.see(v, namedPanes(snap.Agents), s.o.Clock.Now()) // restart.go: a restart this List shows counts
+	s.see(v, namedPanes(snap.Agents), from, s.o.Clock.Now()) // restart.go: a restart this List shows counts
 	return snap, nil
 }
 

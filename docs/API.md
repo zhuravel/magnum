@@ -55379,10 +55379,10 @@ const (
         times has a new one, and there is one at least (Rex: every program ends
         with its server, and its panes come back as new shells under their ids;
         an agent's own exit leaves its pane the same shell);
-      - WhyPanesGone: every pane of the last List the shim did not close is
-        gone, and one of them ran an agent the Names source names (herdr-core's
-        holder lost, which finishes every terminal of its session; the core's
-        own restart keeps them all, and is none).
+      - WhyPanesGone: every pane of the last List is gone, and one that the shim
+        did not close ran an agent the Names source names (herdr-core's holder
+        lost, which finishes every terminal of its session; the core's own
+        restart keeps them all, and is none).
 
 const DefaultPoll = 250 * time.Millisecond
     DefaultPoll paces WaitIdleShell and PaneWaitOutput when Options.Poll is

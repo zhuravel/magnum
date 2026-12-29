@@ -279,3 +279,137 @@ func TestTheShimOverHerdrCountsNoRestart(t *testing.T) {
 		t.Fatalf("over herdr the shim counts %+v", got)
 	}
 }
+
+// over puts r's shim over b, a backend in front of its fake.
+func (r *restartRig) over(b terminal.Backend) {
+	r.shim = herdrshim.New(b, herdrshim.Options{Programs: programs, Clock: r.clock}).ForNames(func(context.Context) ([]herdrshim.Named, error) {
+		return r.named, nil
+	})
+}
+
+// listHook runs after its backend's List was read and before the shim sees
+// it: what another goroutine does while a Snapshot is under way.
+type listHook struct {
+	terminal.Backend
+	after func()
+}
+
+func (b *listHook) List(ctx context.Context) (terminal.View, error) {
+	v, err := b.Backend.List(ctx)
+	if f := b.after; f != nil {
+		b.after = nil
+		f()
+	}
+	return v, err
+}
+
+// A pane list read before magnum closed the last pane, and seen after it,
+// still shows the pane. It wiped the note of the close, so the next one,
+// without the pane, counted as a server that lost every pane: the factory
+// said so ten times in December 2026 while the server ran on.
+func TestACloseWhileASnapshotIsUnderWayIsNoRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		close func(r *restartRig) error
+	}{
+		{"its panes one by one", func(r *restartRig) error {
+			return errors.Join(r.shim.PaneClose(r.ctx, r.judge), r.shim.PaneClose(r.ctx, r.shell))
+		}},
+		{"its group", func(r *restartRig) error { return r.shim.WorkspaceClose(r.ctx, r.group) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRestartRig(t, terminal.BackendHerdrCore, hcTraits)
+			hook := &listHook{Backend: r.fake}
+			r.over(hook)
+			r.snapshot()
+			hook.after = func() {
+				if err := tc.close(r); err != nil {
+					t.Error(err)
+				}
+			}
+			r.snapshot() // its List still shows the panes
+			r.snapshot() // they are gone
+			if got := r.shim.Restarts(); got != (herdrshim.Restart{}) {
+				t.Fatalf("closes during a Snapshot count %+v", got)
+			}
+		})
+	}
+}
+
+// Two Snapshots at once can be seen in the other order than they were read:
+// the older one, whose List still shows a pane that the newer one saw gone,
+// changes nothing.
+func TestAnOlderSnapshotSeenLateIsNoRestart(t *testing.T) {
+	r := newRestartRig(t, terminal.BackendHerdrCore, hcTraits)
+	hook := &listHook{Backend: r.fake}
+	r.over(hook)
+	r.snapshot()
+	hook.after = func() {
+		if err := r.shim.WorkspaceClose(r.ctx, r.group); err != nil {
+			t.Error(err)
+		}
+		r.snapshot() // read later, seen first: the panes are gone
+	}
+	r.snapshot()
+	r.snapshot()
+	if got := r.shim.Restarts(); got != (herdrshim.Restart{}) {
+		t.Fatalf("a Snapshot seen late counts %+v", got)
+	}
+}
+
+// closeHook runs before and after its backend's ClosePane, while the shim's
+// close is still under way.
+type closeHook struct {
+	terminal.Backend
+	around func()
+}
+
+func (b *closeHook) ClosePane(ctx context.Context, id string) error {
+	b.around()
+	err := b.Backend.ClosePane(ctx, id)
+	b.around()
+	return err
+}
+
+// A close takes several calls of the core. A Snapshot at its start still
+// shows the pane, and one before its end shows it gone: both belong to the
+// close.
+func TestSnapshotsWhileACloseIsUnderWayAreNoRestart(t *testing.T) {
+	r := newRestartRig(t, terminal.BackendHerdrCore, hcTraits)
+	if err := r.fake.ClosePane(r.ctx, r.shell); err != nil {
+		t.Fatal(err)
+	}
+	r.over(&closeHook{Backend: r.fake, around: r.snapshot})
+	r.snapshot()
+	if err := r.shim.PaneClose(r.ctx, r.judge); err != nil {
+		t.Fatal(err)
+	}
+	r.snapshot()
+	if got := r.shim.Restarts(); got != (herdrshim.Restart{}) {
+		t.Fatalf("Snapshots during a close count %+v", got)
+	}
+}
+
+// A pane that is still listed shows that the server runs, also one whose
+// close is under way: the last other pane may go meanwhile.
+func TestAPaneBeingClosedStillShowsTheServerRuns(t *testing.T) {
+	r := newRestartRig(t, terminal.BackendHerdrCore, hcTraits)
+	once := false
+	r.over(&closeHook{Backend: r.fake, around: func() {
+		if once {
+			return
+		}
+		once = true
+		if err := r.fake.ClosePane(r.ctx, r.judge); err != nil { // by someone else
+			t.Error(err)
+		}
+		r.snapshot()
+	}})
+	r.snapshot()
+	if err := r.shim.PaneClose(r.ctx, r.shell); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.shim.Restarts(); got != (herdrshim.Restart{}) {
+		t.Fatalf("a pane gone beside one being closed counts %+v", got)
+	}
+}
