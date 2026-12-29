@@ -217,6 +217,12 @@ func (e *Engine) cutLoop(ctx context.Context, w registry.PRWork, c loopCut) (don
 	if began { // fix_open_loops.go: the cycle cut hands nothing, recorded before the phase moves; a final one stands
 		done.openOthers = e.endOpenFixCycles(w, e.loopOf(w).StartedAt, c.cycle)
 	}
+	if l := e.loopOf(w); l.Ended == causeFailed || l.Late != nil { // fix_late.go: before the phase, so no later loop takes up what this end leaves to you
+		l.Late, l.LateLeft = nil, true
+		if err := e.writeLoop(w, l); err != nil {
+			return done, fmt.Errorf("the loop's end cannot be recorded (%w)", err)
+		}
+	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, registry.PRWorkIdle, nil); err != nil {
 		return done, err
 	}

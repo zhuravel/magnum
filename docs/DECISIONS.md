@@ -51356,6 +51356,46 @@ beside calls alone, and the raise's words come before the call's, so the raise h
 - Rejected: asking herdr-core for its instance before saying so. A lost holder keeps the core's instance, so the panes
   are the only sign of it.
 
+### A fixer that finishes just after its limit keeps its result (2026-12-29)
+
+- The failure: a fixer that merged a base with 13 conflicting files ran out of its hour. The time-up line presses esc
+  first, the fixer did not come to rest within 30 s, and the turn was failed at once, with no grace. Two minutes later
+  the fixer had committed the merge and written a complete report. The merge stayed as a kept commit
+  (`refs/magnum/factory-kept/`), the PR stayed in conflict, and a new loop would have made the same merge again.
+- A line that does not arrive ends no turn (`fix_late.go`, `timeUp`). The fixer is at work, so its turn has the usual
+  5 minutes; then the line goes once more, and the turn fails 5 minutes later. A run that ends in between is settled
+  from its report, as any.
+- The next loop takes up the kept merge (`takeKept`). The loop's record keeps the failed turn's head (`fixLoop.Late`).
+  At the same head, with the conflict still there, a commit kept since that turn started is taken when git shows that
+  its first commit after the head merges the base's tip or an earlier one, by the fixer's own identity (`magnum push`
+  takes no other's). The checkout moves to it and the prompt says
+  so. The head the cycle fixes stays the PR's head on GitHub, so the local review reads the merge with its remerge diff,
+  and the push follows it. The small fix's skip of that review never applies to such a merge. A loop that holds no push
+  for a local review takes none up, and neither does a fix of the CI's or QA's alone.
+- The checkout goes to the merge, and back when the move fails, with steps of its own (`Copies.SwitchFix`): a claim's
+  finished switch to a head is passed over, so the older move could have left the checkout where it was. After a
+  restart the step runs again.
+- The judge reads how the merge's conflicts were resolved. The factory made the remerge diff for every fix round after a
+  fixer's merge of the base, but the round wrote no file of it, so its judge saw only the commits after the merge, and
+  nothing at all when there were none. Now the file goes beside the change's diff (`RemergeBeside`), and a cycle whose
+  only commit is the merge gets the narrow round a task's base merge has: the judge alone, on that file.
+- What a cut or a failed write leaves is safe: your stop of a failed loop is on record before its phase moves, a time-up
+  line is on record before it is typed, and the cycle's own record says that it started from a kept merge.
+- A round that reviews from the cycle's base instead (someone else pushed meanwhile, say) gets a kept merge's remerge
+  diff too, since the plain change does not show what a resolution dropped. A kept merge whose diff git cannot make is
+  not taken up, and a loop that finds that later stops for you. Only a fixer App's merge is taken up: a fixer that
+  commits as you leaves merges that read like yours.
+- A kept merge of an older tip is left when the base brings a workflow change: `magnum push` hands such a change over
+  as one lone merge of the tip only.
+- A line that may have arrived is never typed twice (`agents.ToldNothing`): the second ask is for one that proves
+  nothing was typed.
+- The time follows the merge (`turnTime`): 2 minutes more per conflicting file, at most the role's `timeout` again.
+- Rejected: leaving the wait for `magnum db-lock` out of the turn's time. The fixer waited for its own runs: it had
+  started five spec runs in the background, which take turns on one checkout's databases. A fixer that queues runs
+  would have had no limit.
+- Rejected: taking up any kept commit. A commit kept at your stop of a loop may be what you stopped it for, so only a
+  failed turn's counts, and only its merge, whose place in the review git can prove.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

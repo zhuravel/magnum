@@ -642,6 +642,15 @@ func typedNothing(err error) bool {
 		herdr.IsCode(err, herdr.CodeAgentNotFound)
 }
 
+// ToldNothing reports whether err, Tell's, proves that the agent got no text:
+// a run with no live agent, one behind a dialog or not at rest, and one whose
+// last text is not proven yet, and one whose Codex sessions magnum could not read (the
+// gate before a text). Any other error may have left the text in it.
+func ToldNothing(err error) bool {
+	return typedNothing(err) || errors.Is(err, ErrBlocked) || errors.Is(err, ErrBusy) || errors.Is(err, ErrNoSession) || errors.Is(err, ErrNotAgent) ||
+		errors.Is(err, ErrRefusalUnknown)
+}
+
 // setTelling marks session id as told by Tell right now, with its agent
 // stopped first, during which the observe pass holds its run's turn going
 // (telling).

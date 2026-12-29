@@ -127,6 +127,9 @@ func checkConflict(name string, d RoleData) error {
 	if !commitIDRe.MatchString(d.ConflictSHA) {
 		return fmt.Errorf("agents: render %s: the conflict's base tip is not a commit id", name)
 	}
+	if d.KeptMerge != "" && (!commitIDRe.MatchString(d.KeptMerge) || !commitIDRe.MatchString(d.KeptTip)) {
+		return fmt.Errorf("agents: render %s: the kept merge or its tip is not a commit id", name)
+	}
 	return nil
 }
 
@@ -365,6 +368,10 @@ type JudgeData struct {
 	// checkout's attributes or merge drivers apply), as the diff and the
 	// review boundary, the change's diff only as context.
 	RemergeFile string
+	// RemergeBeside (with RemergeFile): the file is of merges of the base
+	// under the change (a fix cycle's round), and
+	// the diff and the boundary are the file and `git diff BaseSHA..HeadSHA`.
+	RemergeBeside bool
 	// PostMerge: GitHub merged the PR before magnum reviewed HeadSHA
 	// (pipeline.RoundInput.PostMerge), rendered as `post_merge: true` only
 	// then; the skill posts a COMMENT that asks for follow-ups, and
@@ -977,6 +984,10 @@ type RoleData struct {
 	// false and "" otherwise.
 	MergeOnly             bool
 	MergedBase, MergedSHA string
+	// KeptMerge and KeptTip are the fix prompt's too: a commit an earlier
+	// turn made and did not push, which merges the tip KeptTip of
+	// ConflictBase and is checked out as the head. "" otherwise.
+	KeptMerge, KeptTip string
 	// CIOnly and CIFile are the fix prompt's too: the run fixes the PR's
 	// failed required CI (the engine's CI fix mode) from CIFile, the CI
 	// reader's ci-failures.json beside the report (the failed jobs, their
@@ -1105,6 +1116,10 @@ type FixPromptInput struct {
 	// run ("" = none): the head the fixer starts from is that merge.
 	MergeOnly             bool
 	MergedBase, MergedSHA string
+	// KeptMerge: the commit of an earlier turn, never pushed, that merges the
+	// tip KeptTip of ConflictBase already (ConflictSHA, or an earlier tip);
+	// the checkout is at it ("" = none).
+	KeptMerge, KeptTip string
 	// CIOnly: the run fixes the PR's failed required CI from CIFile,
 	// ci-failures.json beside the report, which the fix job wrote (the CI
 	// reader's: data, the output of the PR's code and its tests), and
@@ -1175,6 +1190,7 @@ func (m *Manager) FixPrompt(pr store.PR, role Role, run store.Run, in FixPromptI
 	if in.ConflictSHA != "" {
 		d.ConflictBase, d.ConflictSHA = in.ConflictBase, in.ConflictSHA
 		d.ConflictPaths, d.ConflictFiles = conflictPaths(in.ConflictPaths), max(len(in.ConflictPaths), 1)
+		d.KeptMerge, d.KeptTip = in.KeptMerge, in.KeptTip
 	}
 	return m.RolePrompt(spec, config.PromptInitial, d)
 }

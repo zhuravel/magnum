@@ -336,6 +336,7 @@ func TestAConflictingCarryIsTheFixersHeldTurn(t *testing.T) {
 	r.git.set(func(g *fakeMergeGit) {
 		g.conflicts = []string{"app/models/offer.rb"}
 		g.parents = map[string][]string{fixerCarry: {headB, theirHead}}
+		g.remerge = map[string]string{fixerCarry: remergeOfFixer}
 	})
 	r.setPRHead(theirHead, nil)
 	r.heldTurn(run, headB)
@@ -350,7 +351,7 @@ func TestAConflictingCarryIsTheFixersHeldTurn(t *testing.T) {
 	}
 	conts := r.continues()
 	if len(conts) != 1 || !strings.Contains(conts[0], "moved to 5858585 by someone else's push") ||
-		!strings.Contains(conts[0], "`git merge --no-edit "+theirHead+"`") || !strings.Contains(conts[0], "`git reset --hard "+headB+"`") ||
+		!strings.Contains(conts[0], "`git merge --no-edit "+theirHead+"`") || !strings.Contains(conts[0], "`git reset --keep "+headB+"`") ||
 		!strings.Contains(conts[0], "`app/models/offer.rb`") || !strings.Contains(conts[0], "push nothing") {
 		t.Fatalf("the cycle's later turns %q, want the carry's held turn", conts)
 	}
@@ -360,11 +361,34 @@ func TestAConflictingCarryIsTheFixersHeldTurn(t *testing.T) {
 	_, merging := r.turnOf(w.ID)
 	r.heldTurn(merging, fixerCarry)
 	calls := r.review.calls()
-	if len(calls) != 1 || calls[0].BaseSHA != theirHead || calls[0].HeadSHA != fixerCarry {
-		t.Fatalf("local rounds %+v, want one of the fixer's merge from the new head", calls)
+	if len(calls) != 1 || calls[0].BaseSHA != theirHead || calls[0].HeadSHA != fixerCarry || calls[0].RemergeDiff != remergeOfFixer {
+		t.Fatalf("local rounds %+v, want one of the fixer's merge from the new head, with what it resolved", calls)
 	}
 	if evs := r.eventsWith("fix.carried", "the fixer merged it into them as 6f6f6f6: a local round reviews the merge"); len(evs) != 1 {
 		t.Fatalf("fix.carried %+v", r.events(0, "fix.carried"))
+	}
+}
+
+// A fixer that says its merge for the carry must not go out, but could not
+// undo it, ends the cycle: no round reads it, and nothing is pushed.
+func TestACarryMergeTheFixerRefusesIsNotPushed(t *testing.T) {
+	r := newCarryRig(t, cleanRound)
+	w, run := r.start()
+	r.git.set(func(g *fakeMergeGit) {
+		g.conflicts = []string{"app/models/offer.rb"}
+		g.parents = map[string][]string{fixerCarry: {headB, theirHead}}
+	})
+	r.setPRHead(theirHead, nil)
+	r.heldTurn(run, headB)
+	_, merging := r.turnOf(w.ID)
+	r.settleRig.mu.Lock()
+	r.head = fixerCarry
+	r.settleRig.mu.Unlock()
+	r.report(merging, []string{fixerCarry[:7]}, "conflict: app/models/offer.rb: its spec fails after the merge")
+	r.rt.endFixer(merging, store.RunEnded, "", false)
+	r.fixTick()
+	if n := len(r.review.calls()); n != 0 || r.work(w.ID).Phase != registry.PRWorkHeld {
+		t.Fatalf("%d local rounds, the loop %s; want it held for you", n, r.work(w.ID).Phase)
 	}
 }
 

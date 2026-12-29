@@ -64,3 +64,27 @@ func TestAMoveOfAFixCheckoutPassesItsOwnFixerAtRest(t *testing.T) {
 		}
 	}
 }
+
+// SwitchFix moves the checkout to a head it was at before (fix_late.go: back
+// from a kept merge, and to it again after a claim), where MoveFix and the
+// claim take the switch to that head as done and leave HEAD where it is.
+func TestASwitchOfAFixCheckoutGoesBackToAHeadItWasAt(t *testing.T) {
+	r := newFixRig(t, 2, 0)
+	shop := r.addShop()
+	r.pushPR(shop, 5, "fix.txt", "v1\n")
+	w := r.prWork("example/shop", 5)
+	fc := r.claimFix(w)
+	merge := r.mergeOnPR(shop, filepath.Join(r.root, "shop"), 5, "2026_11_18_000000")
+	for i, head := range []string{merge, fc.Head, merge, fc.Head} {
+		moved, err := r.c.SwitchFix(r.ctx, w, head)
+		if err != nil || moved.Head != head {
+			t.Fatalf("switch %d = %+v, %v; want the checkout at %s", i, moved, err, head)
+		}
+		if got, _ := r.head(fc.Path); got != head {
+			t.Fatalf("switch %d left the checkout at %s, want %s", i, got, head)
+		}
+		if owner, err := r.c.fixOwnerOf(r.ctx, w.ID); err != nil || owner.HeadSHA != head {
+			t.Fatalf("switch %d: the row is at %s (%v), want %s: the prompt names it", i, owner.HeadSHA, err, head)
+		}
+	}
+}

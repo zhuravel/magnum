@@ -1682,6 +1682,12 @@ func Title(repo string, number int, role Role) string
     its command line (ShellData.Title). A Manager's agents take agentTitle,
     with Deps.Tag and Deps.OwnerName's owner in place of "PR #<N>".
 
+func ToldNothing(err error) bool
+    ToldNothing reports whether err, Tell's, proves that the agent got no text:
+    a run with no live agent, one behind a dialog or not at rest, and one whose
+    last text is not proven yet, and one whose Codex sessions magnum could not
+    read (the gate before a text). Any other error may have left the text in it.
+
 func TurnOutput(text, prompt string) string
     TurnOutput is the part of text, a read of a pane's recent lines, that the
     turn of prompt produced, for the health of its end (see the file's doc), its
@@ -2037,6 +2043,10 @@ type FixPromptInput struct {
 	// run ("" = none): the head the fixer starts from is that merge.
 	MergeOnly             bool
 	MergedBase, MergedSHA string
+	// KeptMerge: the commit of an earlier turn, never pushed, that merges the
+	// tip KeptTip of ConflictBase already (ConflictSHA, or an earlier tip);
+	// the checkout is at it ("" = none).
+	KeptMerge, KeptTip string
 	// CIOnly: the run fixes the PR's failed required CI from CIFile,
 	// ci-failures.json beside the report, which the fix job wrote (the CI
 	// reader's: data, the output of the PR's code and its tests), and
@@ -2285,6 +2295,10 @@ type JudgeData struct {
 	// checkout's attributes or merge drivers apply), as the diff and the
 	// review boundary, the change's diff only as context.
 	RemergeFile string
+	// RemergeBeside (with RemergeFile): the file is of merges of the base
+	// under the change (a fix cycle's round), and
+	// the diff and the boundary are the file and `git diff BaseSHA..HeadSHA`.
+	RemergeBeside bool
 	// PostMerge: GitHub merged the PR before magnum reviewed HeadSHA
 	// (pipeline.RoundInput.PostMerge), rendered as `post_merge: true` only
 	// then; the skill posts a COMMENT that asks for follow-ups, and
@@ -4450,6 +4464,10 @@ type RoleData struct {
 	// false and "" otherwise.
 	MergeOnly             bool
 	MergedBase, MergedSHA string
+	// KeptMerge and KeptTip are the fix prompt's too: a commit an earlier
+	// turn made and did not push, which merges the tip KeptTip of
+	// ConflictBase and is checked out as the head. "" otherwise.
+	KeptMerge, KeptTip string
 	// CIOnly and CIFile are the fix prompt's too: the run fixes the PR's
 	// failed required CI (the engine's CI fix mode) from CIFile, the CI
 	// reader's ci-failures.json beside the report (the failed jobs, their
@@ -16749,6 +16767,10 @@ type LocalRound struct {
 	// (pipeline.Local.RemergeFile); BaseSHA stays the change's base, which
 	// post-review anchors on.
 	RemergeFile string
+	// RemergeBeside says that RemergeFile is of merges of the base under the
+	// change (a fix cycle's round): the round
+	// reviews it beside the diff BaseSHA..Head, with all its roles.
+	RemergeBeside bool
 }
     LocalRound is one round of the factory's local review of a change before
     its PR exists (docs/superpowers/specs/2026-11-03-factory-design.md, section
@@ -19655,8 +19677,10 @@ type LocalCase struct {
     in a repository of its own (gitx.Isolated: none of the copy's attributes
     or merge drivers apply), as the diff and the review boundary; RunLocal
     writes it as the round's remerge.diff (engine.LocalRound.RemergeFile),
-    and a narrow round without it never starts. Work, in place of TaskID,
-    marks a fix cycle's local round on a PR's fix work (DECISIONS "A fix
+    and a narrow round without it never starts. A RemergeDiff without Remerge
+    is of a base merge under the change, at BaseSHA: the round reviews it beside
+    the change's commits (engine.LocalRound.RemergeBeside). Work, in place of
+    TaskID, marks a fix cycle's local round on a PR's fix work (DECISIONS "A fix
     cycle's local rounds"): the change is the fixer's commits on the PR's head
     in its fix checkout, the round's synthetic number is LocalWorkNumber(Work,
     Round), and its scratch directory goes in ScratchRoot, the PR work's folder,
@@ -19792,11 +19816,11 @@ func ParseLocalResult(data []byte) LocalResult
     the findings: each posted entry of the provenance with its severity, title,
     path and line, the body of the planned comment on that line, and whether
     the judge marked it a question; each simplification of the planned review;
-    a planned comment no entry names, by its own severity and first line; and,
-    when the counts hold a P0 to P2 that no finding carries, the review's body
-    as one finding of that priority, so what blocks always reaches the writer.
-    A planned review this code does not read leaves the provenance's findings
-    without their bodies.
+    a planned comment no entry names, by its own severity and first line;
+    the review's body for one on no line; and, when the counts hold a P0 to P2
+    that no finding carries, the review's body as one finding of that priority,
+    so what blocks always reaches the writer. A planned review this code does
+    not read leaves the provenance's findings without their bodies.
 
 func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error)
     RunLocal runs local round c and reads its judge's result (ParseLocalResult).
@@ -21484,6 +21508,7 @@ type Copies interface {
 	Reserved(ctx context.Context) ([]Reservation, error)
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
 	MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error)
+	SwitchFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error)
 	FixClone(ctx context.Context, w registry.PRWork) (string, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error)
 	FixReserved(ctx context.Context) ([]FixReservation, error)
@@ -43449,6 +43474,7 @@ type Keys interface {
 type Local struct {
 	DescriptionFile, TicketFile string
 	RemergeFile                 string
+	RemergeBeside               bool
 }
     Local is what a local round (RoundInput.Local) hands its roles as files
     in place of GitHub's PR: DescriptionFile, the change's title and body as
@@ -43463,7 +43489,9 @@ type Local struct {
     checkout's attributes or merge drivers apply), an absolute path like them:
     the round's head merges the base into a head the local review passed,
     and its judge takes that file as the diff and the review boundary
-    (agents.JudgeData.RemergeFile).
+    (agents.JudgeData.RemergeFile). RemergeBeside: the file is of merges of the
+    base under the change (a fix cycle's round), and the judge reviews it beside
+    the change's diff.
 
 type Method struct {
 	File      string `json:"file"`

@@ -42,12 +42,17 @@ type LocalRound struct {
 	// (pipeline.Local.RemergeFile); BaseSHA stays the change's base, which
 	// post-review anchors on.
 	RemergeFile string
+	// RemergeBeside says that RemergeFile is of merges of the base under the
+	// change (a fix cycle's round): the round
+	// reviews it beside the diff BaseSHA..Head, with all its roles.
+	RemergeBeside bool
 }
 
 // localJob is a local round's part of its round job (roundJob.local): the
 // base, the files and the environment of its LocalRound.
 type localJob struct {
 	base, description, ticket, remerge string
+	beside                             bool
 	env                                map[string]string
 }
 
@@ -83,5 +88,5 @@ func (e *Engine) RunLocal(ctx context.Context, c LocalRound) (pipeline.RoundResu
 		return pipeline.RoundResult{}, store.PR{}, fmt.Errorf("engine: local %s/%s#%d: a local round runs every role", c.Owner, c.Repo, c.Number)
 	}
 	return e.runEval(ctx, c.EvalCase, &localJob{base: c.BaseSHA, description: c.DescriptionFile, ticket: c.TicketFile, env: maps.Clone(c.Env),
-		remerge: c.RemergeFile})
+		remerge: c.RemergeFile, beside: c.RemergeBeside})
 }

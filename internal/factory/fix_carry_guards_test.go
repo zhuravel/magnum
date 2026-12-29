@@ -212,6 +212,7 @@ func TestACarryAfterTheFixersMergeOfTheBaseReviewsFromTheNewHead(t *testing.T) {
 				{SHA: fixerFix, Parents: []string{fixerMerge}, AuthorEmail: fixerAppEmail, CommitterEmail: fixerAppEmail},
 				{SHA: fixerMerge, Parents: []string{headA, parentTipSHA}, AuthorEmail: fixerAppEmail, CommitterEmail: fixerAppEmail}}
 			g.remerge = map[string]string{fixerMerge: remergeOfFixer}
+			g.ancestors[fixerMerge+".."+carryMerge] = true
 			g.ancestors[fixerFix+".."+theirHead], g.ancestors[fixerMerge+".."+theirHead] = false, false
 			g.lines = map[string][]gitx.FileLines{theirHead + ".." + carryMerge: {{Path: "app/models/offer.rb", Status: 'M', Added: []string{"b"}}}}
 		})
@@ -227,8 +228,8 @@ func TestACarryAfterTheFixersMergeOfTheBaseReviewsFromTheNewHead(t *testing.T) {
 		r.setPRHead(theirHead, nil)
 		r.heldTurn(run, fixerFix)
 		calls := r.review.calls()
-		if len(calls) != 1 || calls[0].BaseSHA != theirHead || calls[0].HeadSHA != carryMerge || calls[0].RemergeDiff != "" {
-			t.Fatalf("local rounds %+v, want one from the new head to the merge with no remerge diff", calls)
+		if len(calls) != 1 || calls[0].BaseSHA != theirHead || calls[0].HeadSHA != carryMerge || calls[0].RemergeDiff != remergeOfFixer || calls[0].Remerge {
+			t.Fatalf("local rounds %+v, want one from the new head to the merge, with what the fixer's merge under it resolved", calls)
 		}
 		if tr := r.turn(w); !strings.Contains(tr.Local.Full, "lacks the fixer's merge of master") || tr.Local.Merge != "" || tr.Local.Skipped != "" {
 			t.Fatalf("local %+v, want Full set, the fixer's merge dropped, nothing skipped", tr.Local)

@@ -435,9 +435,18 @@ func TestRunLocalHandsTheEngineANarrowRoundOfABaseMerge(t *testing.T) {
 	if lr := (*runs)[1].round; lr.RemergeFile != "" || fsx.Exists(filepath.Join(whole.Scratch, LocalRemergeFile)) {
 		t.Fatal("a round of a whole change is a base merge's narrow round")
 	}
+	beside := localCase(t, 5) // a fix cycle's round after the fixer's merge: the change's diff and the merge's, with every role
+	beside.RemergeDiff = c.RemergeDiff
+	res, err = RunLocal(t.Context(), d, beside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lr := (*runs)[2].round; !lr.RemergeBeside || lr.RemergeFile != filepath.Join(res.Scratch, LocalRemergeFile) || (*runs)[0].round.RemergeBeside {
+		t.Fatalf("round %+v, want the remerge diff beside the change's", lr)
+	}
 	none := localCase(t, 4)
 	none.Roles, none.Remerge = []string{"codex-judge"}, true
-	if _, err := RunLocal(t.Context(), d, none); err == nil || !strings.Contains(err.Error(), "remerge diff") || len(*runs) != 2 {
+	if _, err := RunLocal(t.Context(), d, none); err == nil || !strings.Contains(err.Error(), "remerge diff") || len(*runs) != 3 {
 		t.Fatalf("a narrow round without its remerge diff: %v (%d rounds); want it refused", err, len(*runs))
 	}
 }
@@ -465,5 +474,16 @@ func TestRunLocalRefusesACaseItCannotRun(t *testing.T) {
 	var ce *ConfigError
 	if !errors.As(err, &ce) || !strings.Contains(ce.Key, "[[identity]]") || len(*runs) != 0 {
 		t.Fatalf("no gh identity: %v (%d rounds); want a configuration error naming [[identity]]", err, len(*runs))
+	}
+}
+
+// A finding on no line of the diff (one that only a merge's remerge diff
+// shows) reaches the fixer with the review's body, which holds its words.
+func TestALocalFindingOnNoLineCarriesTheReviewsBody(t *testing.T) {
+	res := ParseLocalResult([]byte(`{"status":"dry_run","verdict":"blocking","findings":{"P0":0,"P1":0,"P2":1,"P3":0},` +
+		`"planned_review":{"event":"COMMENT","body":"P2: app/offer.rb:19 drops the base's cap.","comments":[]},` +
+		`"provenance":[{"severity":"P2","title":"The base's cap is lost","path":"app/offer.rb","line":null,"verdict":"posted"}]}`))
+	if len(res.Findings) != 1 || !strings.Contains(res.Findings[0].Body, "app/offer.rb:19 drops the base's cap") {
+		t.Fatalf("findings %+v, want the one with the body's words", res.Findings)
 	}
 }

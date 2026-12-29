@@ -576,10 +576,13 @@ type RoundInput struct {
 // checkout's attributes or merge drivers apply), an absolute path like
 // them: the round's head merges the base into a head the local review
 // passed, and its judge takes that file as the diff and the review
-// boundary (agents.JudgeData.RemergeFile).
+// boundary (agents.JudgeData.RemergeFile). RemergeBeside: the file is of
+// merges of the base under the change (a fix cycle's round), and
+// the judge reviews it beside the change's diff.
 type Local struct {
 	DescriptionFile, TicketFile string
 	RemergeFile                 string
+	RemergeBeside               bool
 }
 
 // Switched is the checkout after RoundInput.Switch.

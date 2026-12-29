@@ -554,14 +554,14 @@ func TestTheFixSkillMergesTheBaseWhenThePRConflicts(t *testing.T) {
 		// into the held commits, the SHA the prompt names alone, never pushed.
 		"\n### The carry merge\n",
 		"Merge that new head, and only the SHA that the prompt names, as the base merge's steps 1 to 5 say, with the new head in place of " +
-			"the base's tip: `git merge --no-edit <new head sha>` on top of your held head. In step 4, `git reset --hard` goes to the held " +
+			"the base's tip: `git merge --no-edit <new head sha>` on top of your held head. In step 4, `git reset --keep` goes to the held " +
 			"head that the prompt names. Step 6 never applies: push nothing. The merged side is someone else's commits on the PR: never " +
 			"judge, fix or refactor them.",
 		// A merge-only run whose checkout is not at the reviewed head still
 		// leaves the conflict to the author, never "nothing" and "none".
 		"When the prompt names a conflict with the base, list it under `## Needs you` too: `- conflict: <path>, <path>: the checkout is not at the reviewed head`.",
 		// Specs that stay red after the resolution never go out as a merge.
-		"If they still fail, merge nothing: run `git merge --abort` (or, for a merge that committed itself, `git reset --hard <head sha>`, " +
+		"If they still fail, merge nothing: run `git merge --abort` (or, for a merge that committed itself, `git reset --keep <head sha>`, " +
 			"which drops only the merge, since nothing else is committed yet), and list `- conflict: <path>, <path>: <spec> fails after the merge` " +
 			"under `## Needs you`. Never push a merge whose specs fail.",
 		// A merge without a conflict commits itself.
@@ -1183,6 +1183,12 @@ func TestTheFixPromptNamesTheMergeOfTheParent(t *testing.T) {
 	unsafe.MergedBase = "master$(touch x)"
 	if _, err := e.m.FixPrompt(e.pr, role, run, unsafe); !errors.Is(err, ErrUnsafeBaseRef) || strings.Contains(err.Error(), unsafe.MergedBase) {
 		t.Errorf("FixPrompt with merged base %q = %v; want ErrUnsafeBaseRef without the name", unsafe.MergedBase, err)
+	}
+	notAKept := FixPromptInput{HeadRef: merged.HeadRef, ReviewURL: merged.ReviewURL, ReviewFile: merged.ReviewFile, ReviewerLogin: merged.ReviewerLogin,
+		DBLockCommand: merged.DBLockCommand, FixReplyCommand: merged.FixReplyCommand, ConflictBase: "master", ConflictSHA: tip,
+		KeptMerge: "HEAD; rm -rf .", KeptTip: tip}
+	if _, err := e.m.FixPrompt(e.pr, role, run, notAKept); err == nil || strings.Contains(err.Error(), notAKept.KeptMerge) {
+		t.Errorf("FixPrompt with kept merge %q = %v; want a refusal without it", notAKept.KeptMerge, err)
 	}
 	notACommit := merged
 	notACommit.MergedSHA = "HEAD; rm -rf ."

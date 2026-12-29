@@ -6632,7 +6632,13 @@ the `c` key of the board, the status dashboard and the factory screen start a CI
   `fix.push_ci_dispatch_failed`, `fix.push_ci_dispatch_refused` and `fix.push_ci_ran` (the workflow ran at the
   head already). A fixer that runs out of the
   role's `timeout` is asked once to stop its background tasks and write its report now (the `fix.time_up`
-  warning); the job fails if no report comes within 5 more minutes.
+  warning); the job fails if no report comes within 5 more minutes. In the factory, a fixer that this message
+  cannot reach (it did not stop in time) is waited for all the same: it is asked again after 5 minutes, and
+  its turn fails 5 minutes after that. What it finishes in between is settled as usual. The factory gives a
+  turn that merges a conflicting base 2 minutes more per conflicting file, at most the `timeout` again. When
+  a turn fails and its fixer left the merge of the base in a commit that was not pushed, the next loop on the
+  same head starts from that commit (`fix.kept_taken`): its fixer checks the merge, the local review reads
+  it, and then it is pushed. If the checkout cannot move there (`fix.kept_left`), the fixer merges again.
 - `magnum stats` counts fix cycles per day and repository in a FIX CYCLES table. They are not rounds. For a
   PR the factory fixes, the cycles are Magnum's fixer runs before its handover and the factory's from it (read
   from the factory's agents store, which the command never migrates), each cycle counted once, also when its

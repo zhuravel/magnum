@@ -782,7 +782,7 @@ func (e *Engine) askCarry(ctx context.Context, w registry.PRWork, t fixerTurn, c
 // after it); a HEAD still at the held head (a conflict it could not
 // resolve, which its report lists under Needs you) or anything else ends
 // the cycle without a push.
-func (e *Engine) carryAnswered(ctx context.Context, w registry.PRWork, t fixerTurn) {
+func (e *Engine) carryAnswered(ctx context.Context, w registry.PRWork, t fixerTurn, rep fixwork.FixReport) {
 	c := *t.Local.Carry
 	head, err := e.d.Git.RevParse(ctx, t.CheckoutPath, "HEAD")
 	switch {
@@ -791,6 +791,9 @@ func (e *Engine) carryAnswered(ctx context.Context, w registry.PRWork, t fixerTu
 	case head == c.Held:
 		e.endCarry(ctx, w, t, fmt.Sprintf("fix: the fixer did not merge %s, someone else's push, into its held commits (its report %s says why "+
 			"under Needs you), so nothing is pushed", textx.ShortSHA(c.To), t.Report))
+	case saysConflict(rep): // a merge it says must not go out, and could not undo
+		e.endCarry(ctx, w, t, fmt.Sprintf("fix: the fixer says under Needs you that its merge of %s, someone else's push, cannot go out, and the "+
+			"checkout still holds it (its report %s), so nothing is pushed", textx.ShortSHA(c.To), t.Report))
 	case e.mergeGit() == nil || !e.isCarryMerge(ctx, t.CheckoutPath, head, c):
 		e.endCarry(ctx, w, t, fmt.Sprintf("fix: the fixer's turn left the checkout at %s, which is no merge of its held head %s and the PR's "+
 			"new head %s alone, so nothing is pushed", textx.ShortSHA(head), textx.ShortSHA(c.Held), textx.ShortSHA(c.To)))
@@ -827,7 +830,13 @@ func (e *Engine) finishCarry(ctx context.Context, w registry.PRWork, t fixerTurn
 		lc.Full = fmt.Sprintf("the fixer merged %s, someone else's push, into its commits itself", textx.ShortSHA(c.To))
 	}
 	lc.Base, lc.Head, lc.Carry, lc.Carries = c.To, cmp.Or(merge, c.Held), nil, lc.Carries+1
-	lc.Merge, lc.RemergeFiles = "", nil
+	if lc.Merge != "" {
+		lc.Carriers = append(slices.Clone(lc.Carriers), lc.Merge)
+	}
+	if fixerMerged && merge != "" { // its resolution can drop a line of the held side, which the change from the new head does not show
+		lc.Carriers = append(slices.Clone(lc.Carriers), merge)
+	}
+	lc.Merge, lc.RemergeFiles, lc.Under = "", nil, ""
 	if merge != "" {
 		lc.Carried = merge
 	}
@@ -1004,7 +1013,7 @@ func carryText(t fixerTurn) func(report, marker string) string {
 		return fmt.Sprintf("The PR's branch moved to %s by someone else's push while the factory held your commits for its local review.%s "+
 			"Merge it into your held head %s as the skill's carry merge (section 2) says: `git merge --no-edit %s`, then resolve its conflicts "+
 			"as the base merge resolves them, with the specs through the db-lock line; list a conflict that needs a product decision under "+
-			"Needs you, and abort a merge whose specs fail (`git merge --abort`, or `git reset --hard %s` for a merge that committed itself). "+
+			"Needs you, with a line `- conflict: <path>: <why>`, and abort a merge whose specs fail, with such a line too (`git merge --abort`, or `git reset --keep %s` for a merge that committed itself). "+
 			"The commits it brings are someone else's: never judge, fix or refactor them. Make no other commit, and again push nothing, post "+
 			"no reply and leave the description as it is. Write your report to %s, its first line `%s`, as your last one, and end your turn: "+
 			"the factory reviews your commits again.", textx.ShortSHA(c.To), conflict, textx.ShortSHA(c.Held), c.To, c.Held, report, marker)

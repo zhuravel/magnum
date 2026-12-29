@@ -157,7 +157,8 @@ const parentFile = "parent.json"
 // step's State, the conflict the fixer merges (Conflict), the tip the
 // daemon merges (Tip) and its merge commit (Merge, recorded before the
 // push), whether it went out with the daemon's Workflows token
-// (Workflows), and the words of a refusal, a look that failed or a
+// (Workflows), the kept merge of an earlier turn the checkout is at and the
+// tip that one merged (Kept, KeptTip: fix_late.go), and the words of a refusal, a look that failed or a
 // binding that moved (Why).
 type parentRecord struct {
 	Work      int64             `json:"work"`
@@ -170,6 +171,8 @@ type parentRecord struct {
 	Tip       string            `json:"tip,omitempty"`
 	Merge     string            `json:"merge,omitempty"`
 	Workflows bool              `json:"workflows,omitempty"`
+	Kept      string            `json:"kept,omitempty"`
+	KeptTip   string            `json:"kept_tip,omitempty"`
 	Why       string            `json:"why,omitempty"`
 	At        time.Time         `json:"at"`
 }
@@ -382,7 +385,10 @@ const opFixParent = "factory-fix-parent"
 // it is bound to (a merge by request), whether the daemon may merge a
 // clean parent (a loop's first cycle, or a merge by request), the poll
 // identity and whether its budget is below the floor (the base is then the
-// registry's), and the record of the cycle a restart left (prior).
+// registry's), the record of the cycle a restart left (prior), and the kept
+// commits of an earlier turn that may hold the merge already (kept; late:
+// the loop before failed, and a step cut short may have left the checkout at
+// one).
 type parentIn struct {
 	w      registry.PRWork
 	role   config.Role
@@ -395,6 +401,10 @@ type parentIn struct {
 	low    bool
 	prior  *parentRecord
 	forTip *fixwork.Conflict
+	late   *lateWork
+	kept   []fixwork.KeptCommit
+	stray  bool // whether the loop before may have left the checkout at a kept merge (fixLoop.Stray)
+	takes  bool // whether the step may take up a kept merge (lateTakes)
 }
 
 // label is the step's PR as the words name it.
@@ -428,17 +438,22 @@ func (e *Engine) parentStep(ctx context.Context, w registry.PRWork, run *fixRun,
 			e.failFix(ctx, w, "fix merge failed: "+job.err.Error(), true)
 			return true
 		}
-		return e.parentTaken(ctx, w, run, fc, l, job.rec)
+		if job.rec.Kept != "" {
+			e.holdKept(w, job.rec.Kept) // fix_late.go
+		}
+		if e.atKept(ctx, w, job.rec, fc.Path) { // else someone moved the checkout since: the step runs again
+			return e.parentTaken(ctx, w, run, fc, l, job.rec)
+		}
 	}
 	rec, ok := e.cycleParent(w)
 	switch {
 	case ok && rec.merged() && rec.Merge == fc.Head: // the daemon's merge, taken before (a wait, a restart after it)
 		return e.parentTaken(ctx, w, run, fc, l, rec)
-	case ok && rec.State != parentPushing && rec.Head == fc.Head:
+	case ok && rec.State != parentPushing && rec.Head == fc.Head && e.atKept(ctx, w, rec, fc.Path):
 		return e.parentTaken(ctx, w, run, fc, l, rec)
 	}
 	in := parentIn{w: w, role: run.role, pr: run.pr, fc: *fc, mode: l.Mode, asked: l.Asked, first: w.Cycle <= 1 || l.Mode == FixModeMerge,
-		as: e.pollIdentity(w), forTip: l.ForMerge}
+		as: e.pollIdentity(w), forTip: l.ForMerge, late: l.Late, stray: l.Stray, kept: e.lateKept(ctx, w, l, *fc), takes: e.lateTakes(w, l, *fc)}
 	if e.d.Threads != nil {
 		_, in.low = e.threadsLow(ctx, w)
 	}
@@ -538,6 +553,15 @@ func (e *Engine) parentLook(ctx context.Context, git MergeGit, in parentIn, job 
 			"head %s after the factory's restart: the loop goes on from it", in.label(), rec.Base, textx.ShortSHA(rec.Tip), textx.ShortSHA(rec.Merge)))
 		return rec, nil
 	}
+	if in.late != nil || in.stray {
+		kept, err := e.switchBack(ctx, in) // fix_late.go
+		if err != nil {
+			return rec, err
+		}
+		if in.takes && in.late != nil { // a fixer that finished after the claim: its merge was kept only now
+			in.kept = append(e.lateOnes(*in.late, kept), in.kept...)
+		}
+	}
 	base := e.jobBase(ctx, in)
 	rec.Base = base
 	if base == "" { // never the default branch: a stacked PR's parent is the branch below it
@@ -557,6 +581,9 @@ func (e *Engine) parentLook(ctx context.Context, git MergeGit, in parentIn, job 
 		return rec, e.writeParent(w, job, rec)
 	case c.SHA != "":
 		rec.State, rec.Conflict, rec.Tip = parentLooked, &c, c.SHA
+		if rec, err = e.takeKept(ctx, git, in, rec, c); err != nil { // fix_late.go
+			return rec, err
+		}
 		return e.boundLook(ctx, in, job, rec)
 	case !in.first: // a later cycle merges only a conflict, which is the fixer's
 		rec.State = parentLooked

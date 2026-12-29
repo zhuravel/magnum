@@ -96,7 +96,8 @@ const (
 // it, which a pause cut short), the checkout (its name and path), the head
 // the turn fixed (HeadBefore: the PR's remote head the claim fetched), the
 // identity the fixer acts as and its timeout, when it started, when it was
-// told its time is up and when it ended, how (State, Why), and at its end
+// told its time is up (Untold: why that line did not reach it; Asked: it was
+// asked a second time, fix_late.go) and when it ended, how (State, Why), and at its end
 // the checkout's HEAD (HeadAfter), the PR's head on GitHub (PRHead; "" when
 // it could not be read, Unread says why) and Pushed, PRHead when it moved
 // off HeadBefore. A pause: since when (Paused), its words (PauseWhy) and
@@ -119,6 +120,8 @@ type fixerTurn struct {
 	Timeout      time.Duration       `json:"timeout"`
 	Started      time.Time           `json:"started"`
 	TimeUp       time.Time           `json:"time_up,omitzero"`
+	Untold       string              `json:"untold,omitempty"`
+	Asked        bool                `json:"asked_again,omitempty"`
 	Ended        time.Time           `json:"ended,omitzero"`
 	State        string              `json:"state"`
 	Why          string              `json:"why,omitempty"`
@@ -368,7 +371,7 @@ func (e *Engine) startTurn(ctx context.Context, w registry.PRWork) {
 	}
 	in, local := e.holdInput(e.fixerInput(w, run, fc, ci), fc.Head) // fix_local.go: its push held for the cycle's local review
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,
-		Timeout: run.role.Timeout.Duration, State: turnRunning, Local: local}
+		Timeout: e.turnTime(w, run.role.Timeout.Duration), State: turnRunning, Local: local}
 	started, err := e.d.Runtime.StartFixer(ctx, runtime.FixerStart{Work: w.ID, Key: workKey(w), Checkout: fc.Path, Env: e.fixerEnv(run, fc),
 		Role: run.role, Cycle: w.Cycle, Input: in, External: external, CI: ciFile, QA: qaFile, Notes: e.notesOf(w),
 		Record: func(ctx context.Context, r store.Run) error {
@@ -587,6 +590,7 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 	if rec, ok := e.cycleParent(w); ok {
 		if c := rec.conflict(); c.SHA != "" {
 			in.ConflictBase, in.ConflictSHA, in.ConflictPaths = c.Base, c.SHA, c.Paths
+			in.KeptMerge, in.KeptTip = rec.Kept, rec.KeptTip // fix_late.go: an earlier turn's merge, which the checkout is at
 		}
 		if rec.merged() {
 			in.MergedBase, in.MergedSHA = rec.Base, rec.Tip
@@ -615,7 +619,7 @@ func (e *Engine) fixerInput(w registry.PRWork, run *fixRun, fc FixCheckout, ci b
 // (failed, abandoned otherwise, its session gone: the loop ends as failed),
 // and its time, which its pauses do not count: past its timeout the fixer
 // is told to write its report now, and pipeline.TimeUpGrace after that the
-// turn fails.
+// turn fails; one the line did not reach has longer (timeUp, fix_late.go).
 func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) {
 	st, err := e.d.Runtime.FixerRun(ctx, t.Run)
 	if err != nil {
@@ -652,20 +656,9 @@ func (e *Engine) watchTurn(ctx context.Context, w registry.PRWork, t fixerTurn) 
 	}
 	switch budget := t.Timeout + t.PausedFor; {
 	case t.TimeUp.IsZero() && !now.Before(t.Started.Add(budget)):
-		words := textx.DurationWords(t.Timeout)
-		if err := e.d.Runtime.TellFixer(ctx, t.Run, fmt.Sprintf(fixTimeUpTextLocal, words, t.Report, agents.ReportMarker(t.Run))); err != nil {
-			e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it ran out of its %s and could not be asked for its report: %v", words, err))
-			return
-		}
-		t.TimeUp = now // the ask: the line's own wait counts against the grace, as a round's does
-		if err := e.writeTurn(w, t); err != nil {
-			e.log.Warn("fix lane: record a fixer's time-up", "work", w.ID, "err", err)
-		}
-		e.event(ctx, w.TaskID, "fix.time_up", registry.PhaseInfo, fmt.Sprintf("%s: the fixer ran out of its %s: asked it to write its "+
-			"report now, waiting %s more (run %s)", workKey(w), words, textx.DurationWords(pipeline.TimeUpGraceLeft(e.now().Sub(now))), t.Run))
+		e.timeUp(ctx, w, t, now, false) // fix_late.go
 	case !t.TimeUp.IsZero() && !now.Before(t.TimeUp.Add(pipeline.TimeUpGrace)):
-		e.endTurn(ctx, w, t, turnFailed, fmt.Sprintf("it ran out of its %s and wrote no report in %s more", textx.DurationWords(t.Timeout),
-			textx.DurationWords(pipeline.TimeUpGrace)))
+		e.timeUpOver(ctx, w, t, now)
 	}
 }
 
@@ -763,7 +756,7 @@ func (e *Engine) pausedTurn(ctx context.Context, w registry.PRWork, t fixerTurn)
 	next.State, next.PausedFor, next.Paused, next.PauseWhy = turnRunning, t.PausedFor+now.Sub(t.Paused), time.Time{}, ""
 	text := fixContinueText
 	if !t.TimeUp.IsZero() { // told its time is up before the pause: the report now, its grace from the resume
-		text, next.TimeUp = fixContinueTimeUpText, now
+		text, next.TimeUp, next.Untold = fixContinueTimeUpText, now, ""
 	}
 	if !t.Repair.IsZero() { // asked to rewrite its report before the pause (repairTurn): its grace from the resume
 		next.Repair = now

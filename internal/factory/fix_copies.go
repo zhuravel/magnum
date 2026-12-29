@@ -19,6 +19,7 @@ package factory
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -324,7 +325,7 @@ func (c *copySet) claimFixCopy(ctx context.Context, w registry.PRWork, owner sto
 		}
 		return c.readyData(ctx, repo, sl, cp, step)
 	}
-	kept, err := c.prepareFix(ctx, w, owner, sl, head, data, nil)
+	kept, err := c.prepareFix(ctx, w, owner, sl, head, "", data, nil)
 	if err != nil {
 		return FixCheckout{Kept: kept}, fmt.Errorf("claim %s for %s: %w", cp.Name, workKey(w), err)
 	}
@@ -364,7 +365,7 @@ func (c *copySet) claimPerPR(ctx context.Context, w registry.PRWork, owner store
 	if err != nil {
 		return FixCheckout{Kept: kept}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
 	}
-	more, err := c.prepareFix(ctx, w, owner, sl, head, nil, nil)
+	more, err := c.prepareFix(ctx, w, owner, sl, head, "", nil, nil)
 	kept = append(kept, more...)
 	if err != nil {
 		return FixCheckout{Kept: kept}, fmt.Errorf("claim %s for %s: %w", name, workKey(w), err)
@@ -400,6 +401,19 @@ func (c *copySet) FixClone(ctx context.Context, w registry.PRWork) (string, erro
 // parked before the switch (parkReloading), and the cycle's next turn
 // resumes it.
 func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error) {
+	return c.moveFix(ctx, w, head, "")
+}
+
+// SwitchFix is MoveFix for a head the checkout may have been at before and
+// left since (fix_late.go: to a kept merge, and back to the PR's head): its
+// steps are its own, so none is passed over as done by an earlier move or
+// the claim, and the checkout is at head when it returns no error.
+func (c *copySet) SwitchFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error) {
+	return c.moveFix(ctx, w, head, ":"+rand.Text()[:8])
+}
+
+// moveFix is MoveFix, its steps' subject ending in again ("" for MoveFix's).
+func (c *copySet) moveFix(ctx context.Context, w registry.PRWork, head, again string) (FixCheckout, error) {
 	place, err := c.fixPlaceOf(ctx, w)
 	if err != nil {
 		return FixCheckout{}, fmt.Errorf("move the fix checkout of %s: %w", workKey(w), err)
@@ -419,7 +433,7 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 	if !place.copies {
 		unlock := c.lockCopy(sl.Name)
 		defer unlock()
-		kept, err := c.prepareFix(ctx, w, owner, sl, head, nil, c.fixAtWork(w))
+		kept, err := c.prepareFix(ctx, w, owner, sl, head, again, nil, c.fixAtWork(w))
 		if err != nil {
 			return FixCheckout{Kept: kept}, fmt.Errorf("move %s for %s to %s: %w", sl.Name, workKey(w), textx.ShortSHA(head), err)
 		}
@@ -445,7 +459,7 @@ func (c *copySet) MoveFix(ctx context.Context, w registry.PRWork, head string) (
 		}
 		return c.readyData(ctx, repo, sl, cp, step)
 	}
-	kept, err := c.prepareFix(ctx, w, owner, sl, head, data, c.fixAtWork(w))
+	kept, err := c.prepareFix(ctx, w, owner, sl, head, again, data, c.fixAtWork(w))
 	if err != nil {
 		return FixCheckout{Kept: kept}, fmt.Errorf("move %s for %s to %s: %w", cp.Name, workKey(w), textx.ShortSHA(head), err)
 	}
@@ -680,7 +694,7 @@ func (c *copySet) claimMade(ctx context.Context, owner store.PR, sl store.Slot) 
 // nothing to do when the checkout is there already), then data's steps (a
 // fix copy's readyData: reset_db, installs, the Redis flush; none for a
 // per-PR checkout, which has no databases). Each is a step of subject
-// slot:<name>:fix:<assignment>:<head>, with begin and ok or fail rows, and
+// slot:<name>:fix:<assignment>:<head> (and again: SwitchFix's), with begin and ok or fail rows, and
 // runs the checkout's guard first: the switch's fixGuard, which keeps
 // HEAD's commits on no remote before the switch moves HEAD away, and the
 // data steps' fixDataGuard, which leaves HEAD alone, as they do. A claim
@@ -691,15 +705,26 @@ func (c *copySet) claimMade(ctx context.Context, owner store.PR, sl store.Slot) 
 // (paneInPath's; nil: every one of them holds the checkout, as at a claim).
 // It returns the commits the switch's guard kept (fixGuard), with an error
 // too.
-func (c *copySet) prepareFix(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head string,
+func (c *copySet) prepareFix(ctx context.Context, w registry.PRWork, owner store.PR, sl store.Slot, head, again string,
 	data func(step claimStep) error, atWork ownAtWork) ([]fixwork.KeptCommit, error) {
 	a, err := c.st.OpenAssignmentBySlot(ctx, sl.ID)
 	if err != nil {
 		return nil, err
 	}
-	subject := fmt.Sprintf("slot:%s:fix:%d:%s", sl.Name, a.ID, textx.ShortSHA(head))
+	subject := fmt.Sprintf("slot:%s:fix:%d:%s", sl.Name, a.ID, textx.ShortSHA(head)) + again
+	loads := subject
+	if again != "" { // one record of the loads of all of them: a load an earlier one began and did not end runs again
+		loads = fmt.Sprintf("slot:%s:fix:%d:switches", sl.Name, a.ID)
+		if cut, err := steps.Unfinished(ctx, c.st, loads, resetLoadStep); err != nil {
+			return nil, err
+		} else if !cut {
+			if err := steps.ResetSubject(ctx, c.st, loads); err != nil {
+				return nil, err
+			}
+		}
+	}
 	guarded := func(guard func(ctx context.Context) error) claimStep {
-		return claimStep{subject: subject, run: func(name string, fn func(ctx context.Context) error) error {
+		return claimStep{subject: loads, run: func(name string, fn func(ctx context.Context) error) error {
 			return steps.Step(ctx, c.st, subject, name, func(ctx context.Context) error {
 				if err := guard(ctx); err != nil {
 					return err

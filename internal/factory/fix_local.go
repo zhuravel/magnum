@@ -122,12 +122,22 @@ type cycleLocal struct {
 	// Merge is the fixer's merge of the base's tip its prompt named, read
 	// from git (U1 of T4c.1's brief check: heldMerge): the rounds review
 	// Merge..Head with its remerge diff (on RemergeFiles), and the skip rule
-	// counts the same lines, so no round reviews the base's side. Full says
+	// counts the same lines, so no round reviews the base's side. Under is the
+	// merge of an older tip of the base that Merge was made on, one an earlier
+	// turn left (fix_late.go), whose remerge diff the round reads too. Full says
 	// why a cycle whose prompt named a conflict reviews from Base instead,
 	// with no skip ("" for none).
 	Merge        string   `json:"merge,omitempty"`
 	RemergeFiles []string `json:"remerge_files,omitempty"`
-	Full         string   `json:"full,omitempty"`
+	Under        string   `json:"under,omitempty"`
+	// Kept is the merge an earlier turn made that the cycle's fixer started
+	// from (fix_late.go), of the base's tip KeptTip: no skip of the review.
+	Kept    string `json:"kept,omitempty"`
+	KeptTip string `json:"kept_tip,omitempty"`
+	// Carriers are the fixer's merges of the base that a carry took out of
+	// Merge, and its merges of someone else's push for a carry: a round of the whole change still reads what they resolved.
+	Carriers []string `json:"carriers,omitempty"`
+	Full     string   `json:"full,omitempty"`
 	// The carry (fix_carry.go): the moves of the PR's head by someone
 	// else's push that the cycle merged into the fixer's held commits
 	// (Carries, at most fixCarryCap), the carry in progress (Carry, written
@@ -236,7 +246,7 @@ func (e *Engine) holdInput(in agents.FixPromptInput, base string) (agents.FixPro
 		return in, nil
 	}
 	in.HoldPush = true
-	return in, &cycleLocal{Hold: true, Base: base}
+	return in, &cycleLocal{Hold: true, Base: base, Kept: in.KeptMerge, KeptTip: in.KeptTip}
 }
 
 // workDir is PR work w's folder, where its local rounds keep their files.
@@ -279,12 +289,13 @@ func ReviewSkillHash(dir string) string { return skillHash(dir) }
 // the fixer committed nothing or the skip rule skips the round, the cap's
 // stop on the last round when it committed nothing since, else a round.
 func (e *Engine) settleHeld(ctx context.Context, w registry.PRWork, t fixerTurn) {
-	if _, err := e.readFixReport(t); err != nil {
+	rep, err := e.readFixReport(t)
+	if err != nil {
 		e.failTurn(ctx, w, t, "fix run failed: "+err.Error()+e.typedWords(ctx, t))
 		return
 	}
 	if c := t.Local.Carry; c != nil && c.Asked { // fix_carry.go: the fixer merged the PR's new head, or could not
-		e.carryAnswered(ctx, w, t)
+		e.carryAnswered(ctx, w, t, rep)
 		return
 	}
 	head, err := e.d.Git.RevParse(ctx, t.CheckoutPath, "HEAD")
@@ -295,9 +306,23 @@ func (e *Engine) settleHeld(ctx context.Context, w registry.PRWork, t fixerTurn)
 	lc := *t.Local
 	lc.Head = head
 	key := workKey(w)
+	if e.keptRefused(ctx, t.CheckoutPath, lc, rep, head) { // fix_late.go
+		e.stopLocal(ctx, w, t, fmt.Sprintf("fix: the fixer says that a conflict needs your decision, and its checkout still holds the merge %s that "+
+			"an earlier turn made: nothing is pushed", textx.ShortSHA(lc.Kept)))
+		return
+	}
 	if c := e.cycleConflict(w); c.SHA != "" && head != lc.Base && lc.Merge == "" && lc.Full == "" { // U1: the fixer merged the base
-		lc.Merge, lc.RemergeFiles, lc.Full = e.heldMerge(ctx, t.CheckoutPath, lc.Base, head, c)
+		if lc.Kept != "" && !strings.EqualFold(lc.KeptTip, c.SHA) { // fix_late.go: of an older tip
+			lc.Under = lc.Kept
+		}
+		lc.Merge, lc.RemergeFiles, lc.Full = e.heldMerge(ctx, t.CheckoutPath, lc.Base, lc.Under, head, c)
+		if lc.Full != "" && lc.Under != "" && e.holdsCommit(ctx, t.CheckoutPath, c.SHA, head) { // fix_late.go: a merge on the kept one that no round could read
+			e.stopLocal(ctx, w, t, fmt.Sprintf("fix: the fix's local review cannot read how the fixer merged %s at %s on the kept merge %s (%s): "+
+				"nothing is pushed", c.Base, textx.ShortSHA(c.SHA), textx.ShortSHA(lc.Under), lc.Full))
+			return
+		}
 		if lc.Full != "" {
+			lc.Under = ""
 			e.event(ctx, w.TaskID, "fix.local_full", registry.PhaseInfo, fmt.Sprintf("%s: the fix's local review reviews the fixer's change "+
 				"from %s, the base's side of its merge of %s at %s included, and nothing is skipped: %s", key, textx.ShortSHA(lc.Base), c.Base,
 				textx.ShortSHA(c.SHA), lc.Full))
@@ -353,7 +378,7 @@ func (e *Engine) settleLocal(_ context.Context, w registry.PRWork, t fixerTurn, 
 // skips.
 func (e *Engine) localSkip(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, head string) string {
 	run, why := e.fixRunOf(ctx, w)
-	if why != "" || lc.Full != "" {
+	if why != "" || lc.Full != "" || lc.Kept != "" { // fix_late.go: a kept merge is always reviewed
 		return ""
 	}
 	base := lc.from()
@@ -404,8 +429,10 @@ func (e *Engine) cycleConflict(w registry.PRWork) fixwork.Conflict {
 // are base and c's tip, that merge and the files of its remerge diff; else
 // why the cycle's rounds review from base instead (full): commits before
 // the merge, another merge, other parents, a remerge diff git cannot
-// produce, no git that reads it.
-func (e *Engine) heldMerge(ctx context.Context, dir, base, head string, c fixwork.Conflict) (merge string, files []string, full string) {
+// produce, no git that reads it. under, when set, is the kept merge of an
+// older tip the turn started from: the chain starts with it, and the merge
+// read is the one on top of it.
+func (e *Engine) heldMerge(ctx context.Context, dir, base, under, head string, c fixwork.Conflict) (merge string, files []string, full string) {
 	git := e.mergeGit()
 	if git == nil {
 		return "", nil, "no git reads the fixer's merge"
@@ -419,6 +446,13 @@ func (e *Engine) heldMerge(ctx context.Context, dir, base, head string, c fixwor
 		if len(chain) == 0 {
 			full = "git lists no commit of the fixer's since " + textx.ShortSHA(base)
 			return nil
+		}
+		if under != "" { // the kept merge of an older tip comes first, and the fixer's own is on it
+			if len(chain) < 2 || chain[len(chain)-1].SHA != under {
+				full = "the fixer's commits since " + textx.ShortSHA(base) + " are not a merge on the kept merge " + textx.ShortSHA(under)
+				return nil
+			}
+			chain, base = chain[:len(chain)-1], under
 		}
 		first := chain[len(chain)-1] // newest first: the oldest commit after base
 		switch {
@@ -458,10 +492,11 @@ func (e *Engine) heldMerge(ctx context.Context, dir, base, head string, c fixwor
 // fixRemergeDiff is the remerge diff of the fixer's merge lc.Merge on its
 // files, made in a repository of the factory's own (Isolated), so none of
 // the checkout's attributes or merge drivers, which the fixer's pane can
-// write, apply; "" for a clean merge with no remerge change.
+// write, apply, after that of the kept merge under it (lc.Under); "" for a
+// clean merge with no remerge change.
 func (e *Engine) fixRemergeDiff(ctx context.Context, dir string, lc cycleLocal) (string, error) {
 	git := e.mergeGit()
-	if lc.Merge == "" || len(lc.RemergeFiles) == 0 {
+	if lc.Merge == "" || len(lc.RemergeFiles) == 0 && lc.Under == "" {
 		return "", nil
 	}
 	if git == nil {
@@ -469,8 +504,17 @@ func (e *Engine) fixRemergeDiff(ctx context.Context, dir string, lc cycleLocal) 
 	}
 	var diff string
 	err := git.Isolated(ctx, dir, func(iso string) error {
-		var err error
-		diff, err = git.RemergeDiff(ctx, iso, lc.Merge, lc.RemergeFiles...)
+		if lc.Under != "" {
+			var err error
+			if diff, err = remergeOf(ctx, git, iso, lc.Under); err != nil {
+				return err
+			}
+		}
+		if len(lc.RemergeFiles) == 0 {
+			return nil
+		}
+		own, err := git.RemergeDiff(ctx, iso, lc.Merge, lc.RemergeFiles...)
+		diff += own
 		return err
 	})
 	return diff, err
@@ -709,6 +753,11 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 	}
 	// codex_cap.go: at the Codex hard cap the round runs without Codex, before its waits
 	roles, withoutCodex := e.cappedRoles(ctx, watch, round, off.kinds(), false, roles)
+	all := roles
+	// no commit after the merge: the judge alone reads its resolution, as a base merge's narrow round
+	if judge := e.judgeOf(roles, secondOpinion{}, false).name; judge != "" && lc.Merge != "" && lc.Merge == lc.Head && (len(lc.RemergeFiles) > 0 || lc.Under != "") {
+		roles = []string{judge}
+	}
 	if e.runsCodex(roles) && off.held(config.KindCodex) { // the flag fails closed: a read that failed holds Codex's round
 		e.fixNote(ctx, w, "local wait: codex flag unread", "the fix's local round waits: "+heldWords(off))
 		return
@@ -771,19 +820,59 @@ func (e *Engine) startFixRound(ctx context.Context, w registry.PRWork, t fixerTu
 		Title: fmt.Sprintf("%s#%d", w.Repo, w.Number), Body: fixLocalBody(run.pr, lc), Watch: *watch, Roles: roles, Round: p.N,
 		Work: w.ID, Repo: w.Repo, PR: w.Number, Base: run.pr.BaseRef, Env: fc.Env, ScratchRoot: filepath.Join(e.workDir(w), "local-review"),
 		Sessions: e.workSessionsOf(0, w.ID)}
-	if lc.Merge != "" { // U1: the fixer's merge of the base, its resolution in the remerge diff
-		diff, err := e.fixRemergeDiff(ctx, t.CheckoutPath, lc)
-		if err != nil { // more review, never less: from the cycle's base, the base's side included
-			c.BaseSHA = lc.Base
-			e.event(ctx, w.TaskID, "fix.local_full", registry.PhaseInfo, fmt.Sprintf("%s: the fix's local round reviews from %s: the remerge diff "+
-				"of the fixer's merge %s cannot be made (%s)", workKey(w), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Merge), textx.Clip(err.Error(), 200)))
-		}
-		c.RemergeDiff = diff
+	if !e.fixRoundDiffs(ctx, w, t, lc, &c, all) {
+		release()
+		return
 	}
 	if withoutCodex != "" {
 		e.event(ctx, w.TaskID, eventFixLocalWithoutCodex, registry.PhaseInfo, workKey(w)+": "+withoutCodex)
 	}
 	e.launchFixRound(ctx, w, *p, round, c, release)
+}
+
+// fixRoundDiffs gives c, a local round of PR work w's cycle lc, what its
+// merges of the base resolved (U1): the remerge diff beside the commits after
+// the fixer's merge, or for a head that is that merge the diff alone, at the
+// cycle's base, for its judge. A diff that cannot be made is more review,
+// never less: from the cycle's base, the base's side included, by the roles
+// all. A kept merge (fix_late.go) under a change reviewed from that base
+// brings its own; one whose diff cannot be made ends the loop, false.
+func (e *Engine) fixRoundDiffs(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, c *evalrun.LocalCase, all []string) bool {
+	switch {
+	case lc.Merge != "":
+		diff, err := e.fixRemergeDiff(ctx, t.CheckoutPath, lc)
+		if err != nil && lc.Kept == "" {
+			c.BaseSHA, c.Roles = lc.Base, all
+			e.event(ctx, w.TaskID, "fix.local_full", registry.PhaseInfo, fmt.Sprintf("%s: the fix's local round reviews from %s: the remerge diff "+
+				"of the fixer's merge %s cannot be made (%s)", workKey(w), textx.ShortSHA(lc.Base), textx.ShortSHA(lc.Merge), textx.Clip(err.Error(), 200)))
+			return true
+		}
+		if err != nil {
+			return e.keptUnread(ctx, w, t, lc, err)
+		}
+		c.RemergeDiff = diff
+		if lc.Merge == lc.Head {
+			c.BaseSHA, c.Remerge = lc.Base, diff != "" && len(c.Roles) == 1
+		}
+	case len(lc.wholeMerges()) > 0:
+		diff, err := e.keptRemerge(ctx, t.CheckoutPath, lc)
+		if err != nil && lc.Kept == "" { // the whole change alone, as before
+			return true
+		}
+		if err != nil {
+			return e.keptUnread(ctx, w, t, lc, err)
+		}
+		c.RemergeDiff = diff
+	}
+	return true
+}
+
+// keptUnread ends the loop of PR work w, whose cycle's kept merge the review
+// cannot read for err: nothing of it is pushed unread. It returns false.
+func (e *Engine) keptUnread(ctx context.Context, w registry.PRWork, t fixerTurn, lc cycleLocal, err error) bool {
+	e.stopLocal(ctx, w, t, fmt.Sprintf("fix: the fix's local review cannot read how the merge %s resolved its conflicts (%s): the fixer's commits "+
+		"are not pushed", textx.ShortSHA(lc.Kept), textx.Clip(textx.FirstLine(err.Error()), 200)))
+	return false
 }
 
 // fixLocalBody is the description a fix cycle's local round reads: the
@@ -804,9 +893,13 @@ func fixLocalBody(pr FixPR, lc cycleLocal) string {
 	if !pr.HasReview { // fix_manual.go: a loop on a head magnum has not reviewed, in a manual repository
 		what = "answered the other reviewers' items"
 	}
-	return fmt.Sprintf("The factory's fixer %s on the PR's head %s: the commits from %s to %s "+
-		"are the fixer's, and this round reviews them before they are pushed.%s This text is the factory's, not the PR's description.",
-		what, textx.ShortSHA(lc.Base), textx.ShortSHA(lc.from()), textx.ShortSHA(lc.Head), merge)
+	commits := fmt.Sprintf("the commits from %s to %s are the fixer's, and this round reviews them before they are pushed.", textx.ShortSHA(lc.from()),
+		textx.ShortSHA(lc.Head))
+	if lc.Merge != "" && lc.Merge == lc.Head {
+		commits = "it made no commit after its merge of the base, and this round reviews that merge before it is pushed."
+	}
+	return fmt.Sprintf("The factory's fixer %s on the PR's head %s: %s%s This text is the factory's, not the PR's description.",
+		what, textx.ShortSHA(lc.Base), commits, merge)
 }
 
 // workCycle is the review cycle a fix cycle's next local round of PR work w
@@ -1205,6 +1298,8 @@ func (e *Engine) nextTurn(ctx context.Context, w registry.PRWork, t fixerTurn, r
 			next := t
 			next.Runs = append(slices.Clone(t.Runs), t.Run)
 			next.Run, next.Report, next.State, next.Started = r.ID, store.Deref(r.ReportPath), turnRunning, e.now()
+			next.Timeout, next.Untold, next.Asked = run.role.Timeout.Duration, "", false // no merge of the base's own time (turnTime)
+			next.Repair = time.Time{}
 			next.TimeUp, next.Ended, next.Why, next.HeadAfter, next.PRHead, next.Unread, next.Pushed = time.Time{}, time.Time{}, "", "", "", "", ""
 			next.Paused, next.PauseWhy, next.PausedFor = time.Time{}, "", 0
 			lc := *t.Local

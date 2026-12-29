@@ -91,12 +91,18 @@ func projectChanged(ctx context.Context, kind, dir string, names []string) bool 
 // (claimWaitWhat) once the merge went out (parentPushing): the loop waits,
 // said once, and claims its checkout again after claimBackoff, at the merge
 // GitHub has, from which the step goes on as after a restart (parentLook).
+// So does a held move to a kept merge or back from one (keptMoveError).
 func (e *Engine) mergeMoveWaits(ctx context.Context, w registry.PRWork, err error) bool {
 	if err == nil {
 		return false
 	}
-	what := claimWaitWhat(err)
-	if rec, ok := e.cycleParent(w); what == "" || !ok || rec.State != parentPushing {
+	what, to := claimWaitWhat(err), "magnum's merge of the parent"
+	if _, kept := errors.AsType[keptMoveError](err); kept { // fix_late.go: the step runs again after the claim
+		to = "the merge an earlier turn left"
+	} else if rec, ok := e.cycleParent(w); !ok || rec.State != parentPushing {
+		return false
+	}
+	if what == "" {
 		return false
 	}
 	held := heldError{who: waitCopy, what: what}
@@ -104,6 +110,6 @@ func (e *Engine) mergeMoveWaits(ctx context.Context, w registry.PRWork, err erro
 	delete(e.fixHeld, w.ID)
 	e.fixWaits[w.ID] = &claimWait{what: what, tries: 1, next: e.now().Add(claimBackoff(1)), err: held}
 	e.claimMu.Unlock()
-	e.fixNote(ctx, w, "claim: "+held.Error(), "the move of the checkout to magnum's merge of the parent waits: "+what)
+	e.fixNote(ctx, w, "claim: "+held.Error(), "the move of the checkout to "+to+" waits: "+what)
 	return true
 }

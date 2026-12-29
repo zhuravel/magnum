@@ -661,6 +661,7 @@ func (e *Engine) fixPreparing(run *claimRun) error {
 type heldFix struct {
 	checkout FixCheckout
 	cycle    int
+	kept     string // the kept merge this daemon moved it to since the claim (fix_late.go)
 }
 
 // fixClaimed takes the result of PR work w's claim that ended: the

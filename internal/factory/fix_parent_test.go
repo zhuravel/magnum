@@ -61,6 +61,7 @@ type fakeMergeGit struct {
 	own       []string
 	schema    []string
 	chain     []gitx.CommitIdentity
+	keptGone  bool     // the kept commits' refs are deleted
 	notOnTip  string   // a commit that is on no tip of the base (a forged origin ref's)
 	withTip   []string // heads that hold the tip: a fixer's push of its merge
 	pushErr   error
@@ -170,6 +171,12 @@ func (g *fakeMergeGit) RevParse(_ context.Context, dir, ref string) (string, err
 			return sha, nil
 		}
 		return "", fmt.Errorf("%s: %w", ref, gitx.ErrNoSuchRef)
+	}
+	if kept, ok := strings.CutPrefix(ref, fixKeptPrefix); ok { // refs/magnum/factory-kept/<N>/<sha>
+		if g.keptGone {
+			return "", fmt.Errorf("%s: %w", ref, gitx.ErrNoSuchRef)
+		}
+		return kept[strings.Index(kept, "/")+1:], nil
 	}
 	return ref, nil
 }

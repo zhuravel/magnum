@@ -55,7 +55,9 @@ import (
 // its own (gitx.Isolated: none of the copy's attributes or merge drivers
 // apply), as the diff and the review boundary; RunLocal writes it as the
 // round's remerge.diff (engine.LocalRound.RemergeFile), and a narrow round
-// without it never starts. Work, in place of TaskID, marks a fix cycle's
+// without it never starts. A RemergeDiff without Remerge is of a base merge
+// under the change, at BaseSHA: the round reviews it beside the change's
+// commits (engine.LocalRound.RemergeBeside). Work, in place of TaskID, marks a fix cycle's
 // local round on a PR's fix work (DECISIONS "A fix cycle's local rounds"):
 // the change is the fixer's commits on the PR's head in its fix checkout,
 // the round's synthetic number is LocalWorkNumber(Work, Round), and its
@@ -366,7 +368,7 @@ func LocalTicket(ticketMD, answersMD string) string {
 }
 
 // writeLocalFiles writes case c's ticket file (LocalTicket; none when c has
-// neither a ticket nor answers) and, for a base merge's narrow round, its
+// neither a ticket nor answers) and, for a round that reviews a base merge, its
 // remerge diff (LocalRemergeFile) in scratch, 0600, and returns their paths
 // ("" for a file it did not write).
 func writeLocalFiles(scratch string, c LocalCase) (ticket, remerge string, err error) {
@@ -376,7 +378,7 @@ func writeLocalFiles(scratch string, c LocalCase) (ticket, remerge string, err e
 			return "", "", err
 		}
 	}
-	if c.Remerge {
+	if c.RemergeDiff != "" {
 		remerge = filepath.Join(scratch, LocalRemergeFile)
 		if err := fsx.WriteFileAtomic(remerge, []byte(c.RemergeDiff), 0o600); err != nil {
 			return "", "", err
@@ -487,6 +489,7 @@ func RunLocal(ctx context.Context, d Deps, c LocalCase) (LocalResult, error) {
 			Head: c.HeadSHA, BaseRef: base, DefaultBranch: base, Title: c.Title, HeadRef: c.Branch,
 			Checkout: c.Checkout, MainClone: c.Checkout, Watch: w, Identity: id, Notes: notes},
 		BaseSHA: c.BaseSHA, DescriptionFile: desc, TicketFile: ticket, Env: maps.Clone(c.Env), RemergeFile: remerge,
+		RemergeBeside: remerge != "" && !c.Remerge,
 	}
 	d.localWork = localWork(d, c)
 	run := d.localRound
@@ -781,7 +784,7 @@ var titleLead = regexp.MustCompile(`^\[?P[0-3]\]?:?\s*`)
 // severity, title, path and line, the body of the planned comment on that
 // line, and whether the judge marked it a question; each simplification of
 // the planned review; a planned comment no entry names, by its own
-// severity and first line; and, when the counts hold a P0 to P2 that no
+// severity and first line; the review's body for one on no line; and, when the counts hold a P0 to P2 that no
 // finding carries, the review's body as one finding of that priority, so
 // what blocks always reaches the writer. A planned review this code does
 // not read leaves the provenance's findings without their bodies.
@@ -828,6 +831,11 @@ func ParseLocalResult(data []byte) LocalResult {
 			out.Findings = append(out.Findings, LocalFinding{Title: commentTitle(c.Body, true), Path: c.Path, Line: c.Line, Body: c.Body, Simplification: true})
 		default:
 			out.Findings = append(out.Findings, LocalFinding{Severity: c.Severity, Title: commentTitle(c.Body, false), Path: c.Path, Line: c.Line, Body: c.Body})
+		}
+	}
+	for i := range out.Findings { // a finding on no line of the diff has its words in the review's body
+		if f := &out.Findings[i]; f.Line == 0 && f.Body == "" {
+			f.Body = body
 		}
 	}
 	for p := range 3 { // a P0 to P2 the counts hold and no finding carries: the body says it

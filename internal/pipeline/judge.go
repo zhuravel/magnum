@@ -1033,6 +1033,7 @@ func (rd *round) judgeData(run store.Run, marker string) agents.JudgeData {
 	if l := in.Local; l != nil {
 		jd.Local, jd.DescriptionFile = true, l.DescriptionFile // the files the factory wrote, in place of GitHub's PR
 		jd.RemergeFile = l.RemergeFile                         // a base merge's narrow round: the remerge diff the factory wrote is the boundary
+		jd.RemergeBeside = l.RemergeBeside
 	}
 	jd.EvidenceFile = filepath.Join(filepath.Dir(jd.ResultFile), EvidenceFile)
 	jd.EffortInPrompt = rd.effortInPrompt(rd.judge, jd.Effort)

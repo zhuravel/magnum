@@ -272,6 +272,7 @@ type Copies interface {
 	Reserved(ctx context.Context) ([]Reservation, error)
 	ClaimFix(ctx context.Context, w registry.PRWork) (FixCheckout, error)
 	MoveFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error)
+	SwitchFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error)
 	FixClone(ctx context.Context, w registry.PRWork) (string, error)
 	ReleaseFix(ctx context.Context, w registry.PRWork, reason string) ([]fixwork.KeptCommit, error)
 	FixReserved(ctx context.Context) ([]FixReservation, error)
@@ -813,6 +814,7 @@ type Engine struct {
 	fixClaims   map[int64]*claimRun
 	fixWaits    map[int64]*claimWait
 	fixHeld     map[int64]heldFix
+	keptLeft    map[string]bool // kept commits a checkout could not move to (fix_late.go), with claimMu
 	fixDebts    map[int64]*releaseDebt
 	fixCompacts map[int64]*fixCompaction
 	// The fix lane's own (fix_lane.go), by pr_work id: what each loop at
@@ -1151,6 +1153,7 @@ func New(d Deps) *Engine {
 		fixClaims:     map[int64]*claimRun{},
 		fixWaits:      map[int64]*claimWait{},
 		fixHeld:       map[int64]heldFix{},
+		keptLeft:      map[string]bool{},
 		fixDebts:      map[int64]*releaseDebt{},
 		fixCompacts:   map[int64]*fixCompaction{},
 		fixRuns:       map[int64]*fixRun{},

@@ -147,7 +147,7 @@ func (e *Engine) resumeTurn(ctx context.Context, w registry.PRWork, run *fixRun,
 		c.Await = !res.Live && e.loopOf(w).ContextUnknown.IsZero()
 	}
 	turn := fixerTurn{Work: w.ID, Cycle: w.Cycle, Checkout: fc.Name, CheckoutPath: fc.Path, HeadBefore: fc.Head, Identity: run.role.Identity,
-		Timeout: run.role.Timeout.Duration, State: turnResuming, Resume: c}
+		Timeout: e.turnTime(w, run.role.Timeout.Duration), State: turnResuming, Resume: c}
 	if err := e.writeTurn(w, turn); err != nil {
 		e.fixNote(ctx, w, "turn record", "its turn's record cannot be written ("+err.Error()+"): the cycle waits")
 		return

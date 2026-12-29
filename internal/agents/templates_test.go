@@ -745,6 +745,16 @@ func TestRenderGolden(t *testing.T) {
 	fixMergedParent := fixApp
 	fixMergedParent.MergedBase, fixMergedParent.MergedSHA = "master", "c0ffee1a2b3c4d5e6f708192a3b4c5d6e7f80912"
 
+	// The merge an earlier turn made and did not push (DECISIONS "A fixer that
+	// finishes just after its limit keeps its result"), of the tip the PR
+	// conflicts with, and of an older one.
+	fixKept := fixHold
+	fixKept.ConflictBase, fixKept.ConflictSHA = "master", "c0ffee1a2b3c4d5e6f708192a3b4c5d6e7f80912"
+	fixKept.ConflictPaths, fixKept.ConflictFiles = []string{"Gemfile.lock"}, 1
+	fixKept.KeptMerge, fixKept.KeptTip = fixHold.HeadSHA, fixKept.ConflictSHA
+	fixKeptOlder := fixKept
+	fixKeptOlder.KeptTip = "0ddba11a2b3c4d5e6f708192a3b4c5d6e7f80912"
+
 	cases := []struct {
 		golden, name string
 		data         any
@@ -888,6 +898,8 @@ func TestRenderGolden(t *testing.T) {
 		{"fix_merge_only", "fix.md", fixMergeOnly},
 		{"fix_parent_merge", "fix.md", fixParentMerge},
 		{"fix_merged_parent", "fix.md", fixMergedParent},
+		{"fix_kept_merge", "fix.md", fixKept},
+		{"fix_kept_merge_older", "fix.md", fixKeptOlder},
 		{"fix_app", "fix.md", fixApp},
 		{"fix_hold", "fix.md", fixHold},
 		{"fix_ci", "fix.md", fixCI},

@@ -106,3 +106,31 @@ func TestAMoveRunsAResetThatBeganAndNeverEndedOkAgain(t *testing.T) {
 		t.Fatalf("reset_db ran %d times, want the failed load and one more", len(resets))
 	}
 }
+
+// A switch back after a switch whose load was cut short loads again, though
+// it goes to another head and the development database reads at that head's
+// versions: the load may have left the test database half made. Once a load
+// ended, the next switch loads for its own reasons alone.
+func TestASwitchBackLoadsAfterALoadThatNeverEnded(t *testing.T) {
+	r := newFixRig(t, 2, 1)
+	r.pushPR(r.origin, 7, "fix.txt", "v1\n")
+	w := r.prWork("talkable/talkable", 7)
+	fc := r.claimFix(w)
+	merge := r.mergeOnPR(r.origin, r.main, 7, "2026_11_14_000000")
+	r.failResets(fc.Name, connRefused)
+	if _, err := r.c.SwitchFix(r.ctx, w, merge); err == nil {
+		t.Fatal("SwitchFix = nil, want reset_db's failure")
+	}
+	for i, want := range []int{2, 2, 3} { // back, back again with nothing to load, and to the merge's schema
+		head := fc.Head
+		if i == 2 {
+			head = merge
+		}
+		if _, err := r.c.SwitchFix(r.ctx, w, head); err != nil {
+			t.Fatalf("switch %d = %v", i, err)
+		}
+		if resets := r.calls("bin/rails db:schema:load", fc.Path); len(resets) != want {
+			t.Fatalf("switch %d: reset_db ran %d times in all, want %d", i, len(resets), want)
+		}
+	}
+}

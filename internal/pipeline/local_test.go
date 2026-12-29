@@ -73,6 +73,28 @@ func TestALocalRoundsJudgeReadsTheFactorysFiles(t *testing.T) {
 // the anchors against the change's local diff (--local-base <base>). A
 // local round without it says neither.
 func TestANarrowLocalRoundsJudgeReviewsTheRemergeDiff(t *testing.T) {
+	for _, beside := range []bool{true, false} { // beside: a fix cycle's round, whose boundary is the diff and the file
+		e := newEnv(t)
+		dir := t.TempDir()
+		local := &Local{DescriptionFile: filepath.Join(dir, "description.md"), RemergeFile: filepath.Join(dir, "remerge.diff"), RemergeBeside: beside}
+		if err := os.WriteFile(local.DescriptionFile, []byte("# PR-12388 Payout methods\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		p := e.judgePosts(0, "", "COMMENT")
+		p.gh, p.status = nil, "dry_run"
+		e.ag.behaviors[agents.RoleJudge] = []behavior{p.behavior(t)}
+		in := e.input(KindInitial)
+		in.Blind, in.DryRun, in.Local = true, true, local
+		if res, err := e.r.RunRound(e.ctx, in); err != nil || res.Outcome != OutcomeDryRun {
+			t.Fatalf("beside %v: RunRound = %+v, %v", beside, res, err)
+		}
+		for _, j := range e.ag.submitsFor(agents.RoleJudge) {
+			both := strings.Contains(j.Text, "are two parts: `git diff "+in.BaseSHA+"..")
+			if both != beside || strings.Contains(j.Text, "Take `remerge_file`") == beside || !strings.Contains(j.Text, "\nremerge_file: "+local.RemergeFile+"\n") {
+				t.Errorf("beside %v: the judge's boundary:\n%s", beside, j.Text)
+			}
+		}
+	}
 	for _, remerge := range []bool{true, false} {
 		e := newEnv(t)
 		local := &Local{DescriptionFile: filepath.Join(t.TempDir(), "description.md")}

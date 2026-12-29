@@ -48,6 +48,7 @@ type fakeFixer struct {
 	starts       []runtime.FixerStart
 	runs         map[string]runtime.FixerRunState
 	tells        []string
+	tellErr      error // what TellFixer answers
 	parks        []int64
 	tidied       []int64 // the works whose fixer's scratch a cycle's end tidied (TidyFixer)
 	startErr     error
@@ -425,12 +426,12 @@ func (f *fakeRuntime) FixerRun(_ context.Context, id string) (runtime.FixerRunSt
 func (f *fakeRuntime) TellFixer(_ context.Context, id, text string) error {
 	f.mu.Lock()
 	f.fixer.tells = append(f.fixer.tells, id+": "+text)
-	hook := f.fixer.onTell
+	hook, err := f.fixer.onTell, f.fixer.tellErr
 	f.mu.Unlock()
 	if hook != nil {
 		hook()
 	}
-	return nil
+	return err
 }
 
 func (f *fakeRuntime) RetellFixer(_ context.Context, id, text string) error {

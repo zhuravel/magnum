@@ -100,14 +100,14 @@ func TestALocalRoundOfABaseMergeHandsItsJudgeTheRemerge(t *testing.T) {
 		return pipeline.RoundResult{Outcome: pipeline.OutcomeDryRun}, nil
 	}
 	c := localRound(h, t.TempDir(), 2)
-	c.RemergeFile = filepath.Join(filepath.Dir(c.DescriptionFile), "remerge.diff")
+	c.RemergeFile, c.RemergeBeside = filepath.Join(filepath.Dir(c.DescriptionFile), "remerge.diff"), true
 	if _, _, err := h.e.RunLocal(h.ctx, c); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.rd.inputs) != 1 {
 		t.Fatalf("rounds: %d", len(h.rd.inputs))
 	}
-	if in := h.rd.inputs[0]; in.Local == nil || in.Local.RemergeFile != c.RemergeFile || in.BaseSHA != c.BaseSHA || in.TargetSHA != c.Head {
+	if in := h.rd.inputs[0]; in.Local == nil || in.Local.RemergeFile != c.RemergeFile || !in.Local.RemergeBeside || in.BaseSHA != c.BaseSHA || in.TargetSHA != c.Head {
 		t.Fatalf("round input: base=%s target=%s local=%+v, want the remerge at the change's base", in.BaseSHA, in.TargetSHA, in.Local)
 	}
 }

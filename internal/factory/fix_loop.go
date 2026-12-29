@@ -188,6 +188,16 @@ type fixLoop struct {
 	Asked         *FixAsked         `json:"asked,omitempty"`
 	ForMerge      *fixwork.Conflict `json:"for_merge,omitempty"`
 	ParentRefused string            `json:"parent_refused,omitempty"`
+	// Late is the failed turn of the loop before, whose kept merge this one
+	// may take up (fix_late.go).
+	Late *lateWork `json:"late,omitempty"`
+	// LateLeft says a stop, or another end short of the loop's own, came
+	// after this loop failed: no later loop takes up what it left.
+	LateLeft bool `json:"late_left,omitempty"`
+	// Stray says a loop before this one may have left the checkout at a
+	// kept merge, and a pane kept it from its release: the claim takes its
+	// switch to the head as done, so the first step goes back to it.
+	Stray bool `json:"stray,omitempty"`
 	// Look says the look queued the loop (fix_open_start.go): its first
 	// turn counts toward autofix_max_loops (the ledger's Starts), but for a
 	// start on a conflict with the base alone that the cap left free (Free:
@@ -699,6 +709,10 @@ func (e *Engine) loopOf(w registry.PRWork) fixLoop {
 // be written) refuses the start, which is tried again: a loop that ran on
 // the last loop's records would end on its turn or carry its calls.
 func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart) error {
+	late, err := e.keepLate(w) // fix_late.go: before its turn's record goes
+	if err != nil {
+		return err
+	}
 	if err := os.Remove(e.turnPath(w)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("the last loop's turn record cannot be retired (%w)", err)
 	}
@@ -707,6 +721,7 @@ func (e *Engine) beginLoop(w registry.PRWork, by string, ci *fixwork.CIFixStart)
 	if err != nil {
 		return err
 	}
+	l.Late = late
 	if ci != nil { // fix_ci.go: its first cycle fixes the failed CI
 		l.CIHead, l.CIChecks = ci.Head, ci.Entries
 		l.Waits = factoryLedger(w.Ledger).LastReadWaits() // its next cycles leave alone what waits for you, as the ledger's last read sorts it
@@ -778,8 +793,9 @@ func (e *Engine) nextLoop(w registry.PRWork, by string, now time.Time) (fixLoop,
 	}
 	l := fixLoop{Work: w.ID, StartedAt: now, By: by, Runs: prev.Runs, ContextUnknown: prev.ContextUnknown, Optional: prev.Optional,
 		Defaults: prev.Defaults, Judged: prev.Judged, Unstarted: true, Spans: prev.Spans, SpansCut: prev.SpansCut, Counts: prev.Counts,
-		ParkOwed:    prev.ParkOwed,    // fix_park.go: carried until paid (leftFirst, payFixParks)
-		StartRaised: prev.StartRaised} // fix_start_trouble.go: said once per head and cause
+		ParkOwed:    prev.ParkOwed,                                   // fix_park.go: carried until paid (leftFirst, payFixParks)
+		Stray:       prev.LateLeft || prev.Late != nil || prev.Stray, // for good: one more move to the head costs little
+		StartRaised: prev.StartRaised}                                // fix_start_trouble.go: said once per head and cause
 	over := prev.Attention
 	if over == nil {
 		over = prev.Over

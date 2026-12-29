@@ -62,7 +62,7 @@ func TestAHeldTurnsLocalRoundReviewsTheFixersOwnChangeAfterItsMergeOfTheBase(t *
 		if len(calls) != 1 {
 			t.Fatalf("local rounds %d, want one", len(calls))
 		}
-		if c := calls[0]; c.BaseSHA != merge || c.HeadSHA != fix || c.RemergeDiff != remergeOfFixer {
+		if c := calls[0]; c.BaseSHA != merge || c.HeadSHA != fix || c.RemergeDiff != remergeOfFixer || c.Remerge {
 			t.Fatalf("the round reviews %s..%s with remerge %q, want %s..%s with the merge's remerge diff", c.BaseSHA[:7], c.HeadSHA[:7], c.RemergeDiff,
 				merge[:7], fix[:7])
 		}

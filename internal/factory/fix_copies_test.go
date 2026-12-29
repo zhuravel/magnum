@@ -48,6 +48,7 @@ type fakeFixes struct {
 	reserved   []FixReservation
 	moves      []string
 	moveErr    error
+	moveErrAt  string // moveErr fails the moves to this head alone ("" every move)
 	moveBlock  chan struct{}
 	onMove     func(head string) // runs at each move that answers, with no lock held (a rig's checkout follows it)
 	clone      string
@@ -68,6 +69,10 @@ type fakeFixes struct {
 	keptRead map[string]fixwork.KeptCommit
 }
 
+func (f *fakeCopies) SwitchFix(ctx context.Context, w registry.PRWork, head string) (FixCheckout, error) {
+	return f.MoveFix(ctx, w, head)
+}
+
 func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string) (FixCheckout, error) {
 	f.mu.Lock()
 	block := f.fix.moveBlock
@@ -83,7 +88,7 @@ func (f *fakeCopies) MoveFix(ctx context.Context, _ registry.PRWork, head string
 	f.fix.moves = append(f.fix.moves, head)
 	kept := f.fix.moveKept
 	f.fix.moveKept = nil
-	if f.fix.moveErr != nil {
+	if f.fix.moveErr != nil && (f.fix.moveErrAt == "" || f.fix.moveErrAt == head) {
 		defer f.mu.Unlock()
 		return FixCheckout{Kept: kept}, f.fix.moveErr
 	}
