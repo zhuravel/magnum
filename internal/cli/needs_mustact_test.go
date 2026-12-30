@@ -303,6 +303,76 @@ func TestNudgeTestTriesThePhone(t *testing.T) {
 	}
 }
 
+// On a server the voice is off and there is no notifier: the test still
+// tries the phone, and a message its server takes ends the failure that
+// `magnum needs` names this very test for. With no phone either, there is
+// nothing to try.
+func TestNudgeTestTriesThePhoneAlone(t *testing.T) {
+	var fail error
+	h := newNudgeHarness(t)
+	h.registry(t)
+	cfg := *h.ctx.preset
+	cfg.Nudge.Voice, cfg.Nudge.Notifier = false, ""
+	h.ctx.preset = &cfg
+	if code := h.run("nudge", "test"); code != 1 || !strings.Contains(h.stderr.String(), "nothing to try") || !strings.Contains(h.stderr.String(), "urgent_push") {
+		t.Errorf("with nothing to try: %d: %s", code, h.stderr)
+	}
+	pushed := h.phone(t, &fail)
+	st := storetest.OpenFile(t, h.ctx.Layout.DB())
+	defer st.Close()
+	if err := st.RecordPhoneTries(t.Context(), []store.PhoneTry{{Alert: "pause", Key: "pause:codex", Try: 3, Result: "refused"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	pauses := func() []needyou.Item {
+		t.Helper()
+		cfg := *h.ctx.preset
+		items, err := yourPauses(t.Context(), st, &cfg, h.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	if got := pauses(); len(got) != 1 || !strings.HasPrefix(got[0].Line, "Magnum cannot send alerts to your phone since ") ||
+		!strings.HasSuffix(got[0].Line, "; pair the phone with the server again, then send a test with `magnum nudge test`") {
+		t.Fatalf("the failed channel: %+v", got)
+	}
+	if code := h.run("nudge", "test"); code != 0 || len(pushed()) != 1 || !strings.Contains(h.stdout.String(), "its server took it") {
+		t.Errorf("test: %d, pushed %q: %s%s", code, pushed(), h.stdout, h.stderr)
+	}
+	if got := pauses(); len(got) != 0 {
+		t.Errorf("listed after an accepted test: %+v", got)
+	}
+	if got := h.said(); len(got) != 0 {
+		t.Errorf("said %q with the voice off", got)
+	}
+}
+
+// The phone's server took the test, but the registry did not take the
+// record: the old failure still stands, and the command says so.
+func TestNudgeTestSaysThatItsResultWasNotRecorded(t *testing.T) {
+	var fail error
+	h := newNudgeHarness(t)
+	h.registry(t)
+	pushed := h.phone(t, &fail)
+	if err := os.WriteFile(h.ctx.Layout.DB(), []byte("no database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := h.run("nudge", "test"); code != 1 || len(pushed()) != 1 ||
+		!strings.Contains(h.stderr.String(), "its server took it") || !strings.Contains(h.stderr.String(), "could not record") {
+		t.Errorf("test: %d, pushed %q: %s%s", code, pushed(), h.stdout, h.stderr)
+	}
+}
+
+// A program that does not start is one to check: pairing the phone again
+// would not help.
+func TestAMissingPhoneProgramIsOneToCheck(t *testing.T) {
+	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.Local)
+	want := "Magnum cannot send alerts to your phone since 08:00: its program does not start; check [herdr] urgent_push, then send a test with `magnum nudge test`"
+	if got := needyou.PhonePause("program_missing", at.Add(-time.Hour), at).Line; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
 // A daemon that stopped or stands still cannot say so: the nudge job does,
 // each in a message of its own within a few minutes, recorded and repeated
 // like any other. A daemon you stopped, one whose drained restart is under

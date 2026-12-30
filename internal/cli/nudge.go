@@ -74,7 +74,7 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"8 messages in 24 hours for one cause), and the PRs in needs_attention after an hour, then once a day, all in one message. A locked screen, a call and audio do not hold it; the quiet "+
 			"hours and a snooze hold its repeats. A daemon that stopped or stands still gets a message of its own, unless you "+
 			"stopped it or its drained restart is under way. The program must exit 0 only when its server took the message; "+
-			"three tries that fail say `the phone channel failed` in `magnum needs` and `magnum status`. The nudges run on the Mac. Off by default ([nudge] "+
+			"three tries that fail say `Magnum cannot send alerts to your phone` in `magnum needs` and `magnum status`. The nudges run on the Mac. Off by default ([nudge] "+
 			"enabled). With no subcommand it prints the status.",
 		func(pos []string) int { return runNudgeStatus(c, pos) })
 	run := newCommand("", "run", "the nudges' loop, in the foreground (the LaunchAgent runs it)",
@@ -109,7 +109,10 @@ func newNudgeCmd(c *Context) *cobra.Command {
 		func(pos []string) int { return runNudgeSnooze(c, pos) })
 	test := newCommand("", strings.TrimPrefix(nudgeTestUsage, "nudge "), "say one line now and post one notification, to try them",
 		"Say text (or a line of its own) now through [nudge] voice_command, and post it as a notification through [nudge] "+
-			"notifier, to try a voice or to let macOS ask whether terminal-notifier may post. It runs while [nudge] enabled is "+
+			"notifier, to try a voice or to let macOS ask whether terminal-notifier may post. With [herdr] urgent_push and notify set it "+
+			"also sends a marked message to the phone, with the voice off and no notifier too, and one that its server "+
+			"takes ends a failure of the phone channel that this machine's registry holds (with [nudge] needs_command set "+
+			"nothing is recorded: run it on the machine of the daemons). It runs while [nudge] enabled is "+
 			"false too, and ignores the quiet hours, the snooze and a call (it does not run on_call_command).",
 		func(pos []string) int { return runNudgeTest(c, pos) })
 	status := newCommand("", "status", "whether the nudges are on, snoozed or quiet, and what they would say next",
@@ -292,9 +295,10 @@ func runNudgeTest(c *Context, pos []string) int {
 	if strings.TrimSpace(text) == "" {
 		text = nudgeTestText
 	}
-	if !n.Voice && n.Notifier == "" {
-		fmt.Fprintln(c.Stderr, "magnum nudge test: [nudge] voice is false and no notifier is set: nothing to try\n"+
-			"fix: set voice = true, or notifier = the path of terminal-notifier, under [nudge]")
+	phone := nudgePhone(c.Config)
+	if !n.Voice && n.Notifier == "" && phone == "" {
+		fmt.Fprintln(c.Stderr, "magnum nudge test: [nudge] voice is false, no notifier is set and no phone channel is on: nothing to try\n"+
+			"fix: set voice = true, or notifier = the path of terminal-notifier, under [nudge]; or urgent_push, with notify = true, under [herdr]")
 		return 1
 	}
 	ctx, stop := signalContext()
@@ -322,7 +326,7 @@ func runNudgeTest(c *Context, pos []string) int {
 			fmt.Fprintf(c.Stdout, "said it through %s\n", strings.Join(n.VoiceCommand, " "))
 		}
 	}
-	if phone := nudgePhone(c.Config); phone != "" {
+	if phone != "" {
 		if nudgeTestPhone(ctx, c, phone) {
 			fmt.Fprintln(c.Stdout, "sent a marked message to the phone, and its server took it")
 		} else {

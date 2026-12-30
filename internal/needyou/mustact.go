@@ -140,15 +140,21 @@ func SetupPool(key string) string {
 }
 
 // PhonePause is the phone channel that fails since since: what only you can
-// end no longer reaches the phone. result is its last try's.
+// end no longer reaches the phone. result is its last try's. A program that
+// does not start is one to check; for the rest the phone's own app is
+// paired again.
 func PhonePause(result string, since, now time.Time) Item {
+	fix := "pair the phone with the server again"
+	if result == "program_missing" {
+		fix = "check [herdr] urgent_push"
+	}
 	why := map[string]string{"refused": "its server took none of the last tries", "timed_out": "its last tries got no answer",
 		"program_missing": "its program does not start"}[result]
 	if why == "" {
 		why = "its last tries failed"
 	}
-	return pauseItem(pauseKey+"phone", CausePhone, "the phone channel failed at "+Clock(since, now)+": "+why+
-		"; check [herdr] urgent_push, then `magnum nudge test`", since)
+	return pauseItem(pauseKey+"phone", CausePhone, "Magnum cannot send alerts to your phone since "+Clock(since, now)+": "+why+
+		"; "+fix+", then send a test with `magnum nudge test`", since)
 }
 
 func pauseItem(key, cause, line string, since time.Time) Item {

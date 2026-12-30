@@ -20,7 +20,7 @@ var needPauseWords = map[string]string{
 	needyou.CauseHooks: "its new sessions wait: trust its hooks",
 	needyou.CauseLeak:  "a review went out under the wrong login: check it, then resume the watch",
 	needyou.CauseSetup: "one setup failure stops several slots of its pool",
-	needyou.CausePhone: "the phone channel failed: check it, then send a test",
+	needyou.CausePhone: "Magnum cannot send alerts to your phone: pair it with the server again",
 }
 
 // reviewNeed is it, one of the review daemon's waits, as needs-review.json

@@ -262,17 +262,21 @@ func markStopped(c *Context, daemon string) {
 func unmarkStopped(c *Context, daemon string) { _ = os.Remove(c.Layout.DaemonStopped(daemon)) }
 
 // nudgeTestPhone sends the test message to the phone as a must-act alert and
-// says how it ended: true when the server took it, which also ends a
-// failure of the channel on record.
+// says how it ended: true when the server took it and the registry has that,
+// which also ends a failure of the channel on record.
 func nudgeTestPhone(ctx context.Context, c *Context, prog string) bool {
 	phone := notify.Notifier{Runner: nudgeSys.runner(), Enabled: true, UrgentPush: prog}
 	r := phone.Alert(ctx, "magnum nudge", nudgeTestText)
 	if r == notify.PhoneCut {
 		return false
 	}
-	_ = c.recordPhone(ctx, nudgeSys.now(), []store.PhoneTry{{Alert: needyou.AlertTest, Key: needyou.AlertTest, Try: 1, Result: string(r)}}, false)
+	err := c.recordPhone(ctx, nudgeSys.now(), []store.PhoneTry{{Alert: needyou.AlertTest, Key: needyou.AlertTest, Try: 1, Result: string(r)}}, false)
 	if r == notify.PhoneAccepted {
-		return true
+		if err != nil {
+			fmt.Fprintf(c.Stderr, "magnum nudge test: sent a marked message to the phone, and its server took it, but magnum could not record that: %s\n"+
+				"fix: run the test again; until its result is recorded, magnum needs still lists an earlier failure of the phone\n", execx.Redact(err.Error()))
+		}
+		return err == nil
 	}
 	fmt.Fprintf(c.Stderr, "magnum nudge test: [herdr] urgent_push: %s\n", strings.ReplaceAll(string(r), "_", " "))
 	return false

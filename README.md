@@ -11035,7 +11035,8 @@ What only you can end leads the list, whatever else waited longer:
    expired (`log in to claude: its login expired at 20:29`), an agent kind whose hooks need your trust (`trust the
    hooks of codex: its new sessions wait since 20:29`), and a watch paused since a review went out under the wrong
    login (check that review, then `magnum resume --watch example`). The phone channel is among them while its
-   messages fail (`the phone channel failed at 09:12: its server took none of the last tries`), and `magnum status`
+   messages fail (`Magnum cannot send alerts to your phone since 09:12: its server took none of the last tries; pair the
+   phone with the server again, then send a test with ...`), and `magnum status`
    has a `phone` line that says the same. One setup failure that several slots of a pool share is one such item, with
    its cause, its slots and its number of PRs, until a slot passes
    ([One setup failure in several slots](#one-setup-failure-in-several-slots)). A pause by a usage limit, an overload, the
@@ -11228,8 +11229,10 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   A try that fails is repeated after 1 minute and after 3 more, then at the next step, and does not count as a message.
   Each try is an event of the registry (`phone.alert`: what it was about, the try's number, and `accepted`, `refused`,
   `timed_out` or `program_missing`, never the text). After three failed tries of one message, `phone.failed` is written,
-  and `magnum needs` and `magnum status` say `the phone channel failed` until a message is accepted. `magnum nudge
-  test` also sends such a message to the phone.
+  and `magnum needs` and `magnum status` say `Magnum cannot send alerts to your phone` until a message is accepted.
+  `magnum nudge test` also sends such a message to the phone, with the voice off and no notifier too (a server), and
+  one that is accepted ends the failure (run it on the machine of the daemons: with `[nudge] needs_command` set it
+  records nothing).
 - The nudges and the review daemon share that record, so one message is enough. While the nudges run and read the
   daemon's list, the daemon leaves its alerts to them. It sends an alert itself when no message about it was accepted
   within a minute, or at once when the nudges do not run or cannot read the list. What stood already when the daemon

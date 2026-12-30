@@ -30637,6 +30637,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   and holds the round); one shared spec run per round (each role proves its own findings, with its own mutants); a
   database per role (three schema loads per slot, as before); a wait that does not count while the role's own command
   holds the lock (a role that queues many would have no limit).
+- **The phone's failure says what to do, and its test runs on a server** (2026-12-30). While the phone takes no
+  message, `magnum needs` and `magnum status` said `the phone channel failed at ...; check [herdr] urgent_push, then
+  magnum nudge test`: a config key, where the phone had to be paired again, and a test that stopped with "nothing to
+  try" on a server, whose voice is off and which has no notifier. The line now says `Magnum cannot send alerts to your
+  phone since <time>: <why>; pair the phone with the server again, then send a test with magnum nudge test` (a program
+  that does not start is still one to check), and the test tries the phone alone too: a message that its server takes
+  ends the failure on record.
 
 ## The factory (2026-11-03)
 
