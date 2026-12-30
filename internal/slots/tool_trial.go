@@ -448,7 +448,7 @@ func (m *Manager) markProvisioned(ctx context.Context, sl store.Slot, pool confi
 const trialCauseMax = 200
 
 // trialCause is the line of a failed command's error output that names its
-// cause (attention.OutputCause, as the engine's setup failures read it); its
+// cause (attention.ShownCause, for the trial's record and its events); its
 // exit status when it printed none.
 func trialCause(err error) string {
 	ee, ok := errors.AsType[*execx.ExitError](err)
@@ -458,7 +458,7 @@ func trialCause(err error) string {
 		}
 		return textx.Clip(textx.FirstLine(execx.Redact(err.Error())), trialCauseMax)
 	}
-	if line := attention.OutputCause(execx.Redact(ee.Stderr)); line != "" {
+	if line := attention.ShownCause(execx.Redact(ee.Stderr)); line != "" {
 		return textx.Clip(line, trialCauseMax)
 	}
 	return fmt.Sprintf("exit %d", ee.Code)

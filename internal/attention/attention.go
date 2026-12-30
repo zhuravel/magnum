@@ -439,18 +439,22 @@ func cause(r Reason, chain, output string, lines []string, ref string) (string, 
 
 // salient is the line of a command's output that names the failure: a failed
 // native build's own cause (NativeBuildCause), else the first
-// "error:"/"fatal:" line, else the first line naming a failure, else the last
-// line; noise (progress, hints, version banners) and the frames of a
-// backtrace never count.
+// "error:"/"fatal:" line, else the first line naming a failure, else a failed
+// rake task's error (AfterAborted), else the last line; noise (progress,
+// hints, version banners), rake's trailer and the frames of a backtrace never
+// count.
 func salient(lines []string) string {
 	if c := NativeBuildCause(lines); c != "" {
 		return c
 	}
-	lines = slices.DeleteFunc(slices.Clone(lines), BacktraceFrame)
+	lines = slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return BacktraceFrame(l) || RakeTrailer(l) })
 	for _, re := range []*regexp.Regexp{errorLineRe, failLineRe} {
 		if i := slices.IndexFunc(lines, re.MatchString); i >= 0 {
 			return UncaughtError(lines[i])
 		}
+	}
+	if c := AfterAborted(lines); c != "" {
+		return c
 	}
 	if len(lines) > 0 {
 		return UncaughtError(lines[len(lines)-1])

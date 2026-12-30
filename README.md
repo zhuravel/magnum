@@ -7674,10 +7674,11 @@ stages = [
   out, the head moves or you ask for a fix, which starts at once. Each failure is a `fix.failed` event, and the
   failures of one head and cause raise one alert, naming the cause (`the machine's database refuses`).
   Three failed starts in a row of one cause on one head wait on you while the backoff goes on: the PR is in
-  `needs.json` and in NEEDS YOU, in words that name the cause, the error's first line (no path, no variable's
-  value, no password), how many tries since when and when autofix tries next (or, while your stop `K` holds autofix
-  off that head, that stop), and the alert goes out at the first and the third failure, then at most once an hour
-  while it lasts. The `fix.failed` and `fix.claim` events of a failed start leave out the same paths, values and
+  `needs.json` and in NEEDS YOU, in words that name the cause, the error's first line, or for a command that failed in
+  the copy the line of its error output that says why, such as "bundle install --jobs 4 in factory4: exit 5: fatal error:
+  'jemalloc/jemalloc.h' file not found" (no path, no variable's value, no password), how many tries since when and
+  when autofix tries next (or, while your stop `K` holds autofix off that head, that stop), and the alert goes out at
+  the first and the third failure, then at most once an hour while it lasts. The `fix.failed` and `fix.claim` events of a failed start leave out the same paths, values and
   passwords. The cause comes from the claim's step that failed: reset_db, its load or a recreate of the copy's
   databases is a reset of them, and a MySQL that refuses or cannot be reached (`Can't connect`, `Access denied`)
   is the machine's database, which no recreate cures. Its card lists your moves and the factory's pick: (1) `f`

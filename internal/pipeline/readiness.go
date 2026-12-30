@@ -495,13 +495,13 @@ func lastLine(res execx.Result, failed bool) string {
 		s = bytes.TrimSuffix(s, []byte(execx.TruncationMarker))
 		lines := strings.Split(strings.TrimSpace(string(s)), "\n")
 		if failed {
-			if l := cmp.Or(cleanLine(attention.NativeBuildCause(lines)), afterAborted(lines)); l != "" {
+			if l := cmp.Or(cleanLine(attention.NativeBuildCause(lines)), cleanLine(attention.AfterAborted(lines))); l != "" {
 				return l
 			}
 		}
 		for _, line := range slices.Backward(lines) {
 			if failed {
-				if rakeTrailer(line) || attention.BacktraceFrame(line) {
+				if attention.RakeTrailer(line) || attention.BacktraceFrame(line) {
 					continue
 				}
 				line = attention.UncaughtError(line)
@@ -512,37 +512,6 @@ func lastLine(res execx.Result, failed bool) string {
 		}
 	}
 	return ""
-}
-
-// afterAborted is the first non-empty line, but rake's trailer, after the
-// last line ending in "aborted!" ("rake aborted!", "bin/rails aborted!"),
-// cleaned as lastLine's; "" when there is none.
-func afterAborted(lines []string) string {
-	at := -1
-	for i, line := range lines {
-		if strings.HasSuffix(strings.TrimSpace(line), "aborted!") {
-			at = i
-		}
-	}
-	if at < 0 {
-		return ""
-	}
-	for _, line := range lines[at+1:] {
-		if rakeTrailer(line) || attention.BacktraceFrame(line) {
-			continue
-		}
-		if l := cleanLine(attention.UncaughtError(line)); l != "" {
-			return l
-		}
-	}
-	return ""
-}
-
-// rakeTrailer reports a line of the trailer a failed rake task prints
-// after its cause.
-func rakeTrailer(line string) bool {
-	line = strings.TrimSpace(line)
-	return line == "(See full trace by running task with --trace)" || strings.HasPrefix(line, "Tasks: TOP =>")
 }
 
 // oneLine drops control characters and invalid UTF-8 from s, trims it and

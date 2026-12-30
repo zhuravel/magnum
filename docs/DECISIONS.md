@@ -51447,6 +51447,21 @@ beside calls alone, and the raise's words come before the call's, so the raise h
   would have had no limit.
 - Rejected: taking up any kept commit. A commit kept at your stop of a loop may be what you stopped it for, so only a
   failed turn's counts, and only its merge, whose place in the review git can prove.
+- **A failed command's wait names its cause, not the command** (2026-12-30). A fix copy could not install its gems 7
+  times in 3 and a half hours: a gem without a ready-built file for the new Ruby compiled its Rust code and found no
+  libclang on the server. The wait on you and its alert showed the error's first line, which mise's command with the
+  names of its environment filled, and the output's first line after it ("Your bundle downgrades the following default
+  gems"). `startFailLine` now keeps what the factory did and the exit code, and takes the line of the error output that
+  names the cause, through the same redaction. The class of the failure still reads the whole error, and the
+  `fix.claim` event still keeps the output as the error holds it. `attention.ShownCause` is that line for a person: for
+  a gem built with Rust, "An error occurred while installing X (v)" with the message of the build's first panic, which
+  a failed trial of a newer tool names too. `OutputCause` stays one line as printed, since the engine looks for it in
+  the stored errors of other PRs when the pool's setup works again. When no line of a failed rake task's
+  output names an error or a failure by its words, its cause is the line after "aborted!" (`attention.AfterAborted`,
+  which the readiness check had to itself), no longer the last line: "NoDatabaseError: Unknown database" was passed
+  over for rake's hint about `--trace`. A failed migration's "all later migrations canceled:", the same for every
+  fault, gives way to the error after it. What a command says on stdout is not read: the error
+  holds stderr only. Rejected: a longer tail of the output (the panic stood 70 lines before its end).
 
 ## Learned rules
 

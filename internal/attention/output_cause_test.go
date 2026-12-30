@@ -38,6 +38,66 @@ func TestANativeBuildsCauseIsTheCompilersErrorThenTheGem(t *testing.T) {
 	}
 }
 
+// A gem built with Rust stops with a panic, whose message comes after the
+// place that raised it: what you read is the gem with that message, wherever
+// Bundler broke the lines, while OutputCause stays the gem's line as printed,
+// which the engine looks for in the stored errors of other PRs.
+func TestARustBuildsCauseIsItsPanic(t *testing.T) {
+	const head = "Gem::Ext::BuildError: ERROR: Failed to build gem native extension.\n\nchecking for cargo... no\n"
+	const tail = "\nwarning: build failed, waiting for other jobs to finish...\nmake: *** [Makefile:573: target/release/libexample.so] Error 101\n\n" +
+		"An error occurred while installing example (2.10.1), and Bundler cannot\ncontinue.\n"
+	for name, c := range map[string]struct{ panic, want string }{
+		"broken lines": {"thread 'main' (2593501) panicked at\n/pool/cargo/bindgen-0.72.1/lib.rs:616:27:\n" +
+			"Unable to find libclang: \"couldn't find any valid shared libraries matching:\n['libclang.so', 'libclang-*.so'], set the\n`LIBCLANG_PATH` environment variable\"",
+			"An error occurred while installing example (2.10.1): Unable to find libclang: \"couldn't find any valid shared libraries matching:"},
+		"whole lines": {"thread 'main' panicked at /pool/cargo/bindgen-0.72.1/lib.rs:616:27:\nUnable to find libclang: \"no such library\"",
+			"An error occurred while installing example (2.10.1): Unable to find libclang: \"no such library\""},
+		"the compiler's error first": {"thread 'main' panicked at /pool/cargo/cc/lib.rs:1:2:\ncc failed\nexample.c:3:10: fatal error: 'example.h' file not found",
+			"fatal error: 'example.h' file not found"},
+		"no place": {"thread 'main' panicked at once\nand said no more", "An error occurred while installing example (2.10.1)"},
+	} {
+		out := head + c.panic + tail
+		if got := ShownCause(out); got != c.want {
+			t.Errorf("%s: cause = %q, want %q", name, got, c.want)
+		}
+		if got := OutputCause(out); !strings.Contains(out, got) || strings.Contains(got, "libclang") {
+			t.Errorf("%s: OutputCause = %q, want a line of the output as printed, without the panic", name, got)
+		}
+	}
+	// A panic outside a gem's build is no gem's cause.
+	const run = "error: the check failed\nthread 'main' panicked at src/main.rs:3:1:\nboom\n"
+	if got := ShownCause(run); got != "error: the check failed" {
+		t.Errorf("a panic without a build: cause = %q", got)
+	}
+}
+
+// A failed rake task ends in a trailer, and puts its error on the line after
+// "aborted!": an error whose class holds no "Error:" of its own was passed
+// over for "(See full trace by running task with --trace)".
+func TestAnAbortedRakeTasksCauseIsTheLineAfterAborted(t *testing.T) {
+	const trailer = "\nTasks: TOP => db:schema:load\n(See full trace by running task with --trace)\n"
+	for name, c := range map[string]struct{ out, want string }{
+		"a class of its own": {"bin/rails aborted!\nActiveRecord::NoDatabaseError: Unknown database 'example__review4'\n/example/bin/rails:4:in `<main>'" + trailer,
+			"ActiveRecord::NoDatabaseError: Unknown database 'example__review4'"},
+		"after a warning": {"warning: cannot read the cache\nrake aborted!\n\nMysql2::Error: Table 'offers' doesn't exist" + trailer, "Mysql2::Error: Table 'offers' doesn't exist"},
+		"no aborted!":     {"Run `bin/rails db:migrate` to update your database then try again." + trailer, "Run `bin/rails db:migrate` to update your database then try again."},
+		"a migration": {"bin/rails aborted!\nStandardError: An error has occurred, all later migrations canceled:\n\nMysql2::Error: Duplicate column name 'status'" + trailer,
+			"Mysql2::Error: Duplicate column name 'status'"},
+		"a migration as a newer rake prints it": {"rake aborted!\nStandardError: An error has occurred, this and all later migrations canceled: (StandardError)\n\nNameError: undefined local variable 'x'" + trailer,
+			"NameError: undefined local variable 'x'"},
+		"an error before aborted!": {"psql:db/structure.sql:42: ERROR:  relation \"users\" already exists\nbin/rails aborted!\nfailed to execute:\npsql --file db/structure.sql" + trailer,
+			"psql:db/structure.sql:42: ERROR:  relation \"users\" already exists"},
+		"a migration with no more": {"bin/rails aborted!\nStandardError: An error has occurred, this and all later migrations canceled:\n" + trailer,
+			"StandardError: An error has occurred, this and all later migrations canceled:"},
+		"a bell alone":  {"rake aborted!\n\x07\nMysql2::Error: missing table\ncleanup complete\n", "Mysql2::Error: missing table"},
+		"nothing after": {"loading\nrake aborted!" + trailer, "rake aborted!"},
+	} {
+		if got := OutputCause(c.out); got != c.want {
+			t.Errorf("%s: cause = %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // A line of a Ruby backtrace says where, never what: the error line above the
 // frames is the cause, without its own frame.
 func TestABacktraceFrameIsNeverTheCause(t *testing.T) {

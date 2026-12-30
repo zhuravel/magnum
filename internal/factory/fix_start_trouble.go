@@ -35,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/factory/registry"
 	"github.com/zhuravel/magnum/internal/fixwork"
@@ -309,11 +310,24 @@ func startFailRedact(text string) string {
 // redactedWord stands for a password startFailRedact cuts.
 const redactedWord = "<redacted>"
 
-// startFailLine is the first line of a failed start's why as its wait on
-// you names it, the class's lead left out (the class names it), redacted
-// (startFailRedact) and clipped to startFailLineRunes.
+// startFailCommandRe is a why that ends in the failure of a command mise ran
+// in the copy (execx.ExitError): what the factory did, the exit code and what
+// the command printed.
+var startFailCommandRe = regexp.MustCompile(`(?s)^(.+?): mise -C .+? exited (-?\d+): (.+)$`)
+
+// startFailLine is a failed start's why in one line, as its wait on you
+// names it: its first line, or for a command that failed in the copy what
+// the factory did, the exit code and the line of the output that names the
+// cause (attention.ShownCause), never the command with its environment,
+// which filled the line. The class's lead is left out (the class names it),
+// and the line redacted (startFailRedact) and clipped to startFailLineRunes.
 func startFailLine(why string) string {
 	line := textx.FirstLine(why)
+	if m := startFailCommandRe.FindStringSubmatch(why); m != nil {
+		if cause := attention.ShownCause(m[3]); cause != "" {
+			line = fmt.Sprintf("%s: exit %s: %s", textx.FirstLine(m[1]), m[2], cause)
+		}
+	}
 	for _, lead := range []string{failClaimLead, failStartLead} {
 		line = strings.TrimPrefix(line, lead)
 	}

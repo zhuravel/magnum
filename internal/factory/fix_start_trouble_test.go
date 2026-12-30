@@ -699,6 +699,21 @@ func TestTheLineOfAFailedStartLeavesOutPathsAndValues(t *testing.T) {
 		{`env "APP_LABEL=x y z", then it failed`, `env "APP_LABEL=…", then it failed`},
 		{"RAILS_ENV=development bin/rails db:schema:load failed", "RAILS_ENV=… bin/rails db:schema:load failed"},
 		{"./bin/setup and db/schema.rb in factory4", "./bin/setup and db/schema.rb in factory4"},
+		// A command's failure is its cause, not its environment and what it
+		// printed first (a gem that did not build waited hours behind these).
+		{failClaimLead + "claim factory4 for example/shop#7: bundle install --jobs 4 in factory4: mise -C /work/shop.factory4 exec -- env PORT=4000 " +
+			"REDIS_HOST=127.0.0.1 /bin/sh -c 'bundle install --jobs 4' exited 5: Your bundle downgrades the following default gems shipped with ruby 4.1.0:\n" +
+			"  * json 2.21.2 (default: 3.3.2)\nGem::Ext::BuildError: ERROR: Failed to build gem native extension.\n" +
+			"/work/shop.factory4/ext/example.c:3:10: fatal error: 'jemalloc/jemalloc.h' file not found\n" +
+			"An error occurred while installing example (0.4.2), and Bundler cannot continue.",
+			"claim factory4 for example/shop#7: bundle install --jobs 4 in factory4: exit 5: fatal error: 'jemalloc/jemalloc.h' file not found"},
+		{"bin/check in factory4: mise -C /work/shop.factory4 exec -- /bin/sh -c 'bin/check' exited 3: API_TOKEN=abc123 was refused at /work/shop.factory4/bin",
+			"bin/check in factory4: exit 3: API_TOKEN=… was refused at …"},
+		{"reset_db in factory4: mise -C /work/shop.factory4 exec -- /bin/sh -c 'bin/rails db:reset' exited 1: bin/rails aborted!\n" +
+			"ActiveRecord::NoDatabaseError: Unknown database 'shop_factory4'\n\nTasks: TOP => db:schema:load\n(See full trace by running task with --trace)",
+			"reset_db in factory4: exit 1: ActiveRecord::NoDatabaseError: Unknown database 'shop_factory4'"},
+		{"bin/check in factory4: mise -C /work/shop.factory4 exec -- /bin/sh -c 'bin/check' exited 3: ",
+			"bin/check in factory4: mise -C … exec -- … -c 'bin/check' exited 3:"},
 	} {
 		if got := startFailLine(c.why); got != c.want {
 			t.Errorf("startFailLine(%q) = %q, want %q", c.why, got, c.want)

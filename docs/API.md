@@ -6161,6 +6161,14 @@ const TailLines = 8
 
 FUNCTIONS
 
+func AfterAborted(lines []string) string
+    AfterAborted is the error of a failed rake task: the first non-blank
+    line after the last one that ends in "aborted!" ("rake aborted!",
+    "bin/rails aborted!"), neither rake's trailer nor a frame of a backtrace,
+    without the place Ruby puts before it; "" when there is none. A failed
+    migration's "… all later migrations canceled:", the same for every fault,
+    gives way to the error after it.
+
 func BacktraceFrame(line string) bool
     BacktraceFrame reports a line of a Ruby backtrace: it says where an error
     was raised, never what failed.
@@ -6301,11 +6309,22 @@ func OnMagnumsSide(kind string) bool
 func OutputCause(output string) string
     OutputCause is the line of a failed command's output that names the failure,
     whole: what Explain's cause of such an output is made of. "" for an output
-    with no line but noise.
+    with no line but noise. It is text as the command printed it: the engine
+    looks for it in the stored errors of other PRs.
 
 func PlainOutput(output string) string
     PlainOutput is a command's output without colors, a carriage return as the
     end of a line.
+
+func RakeTrailer(line string) bool
+    RakeTrailer reports a line of the trailer that a failed rake task prints
+    after its error.
+
+func ShownCause(output string) string
+    ShownCause is OutputCause for a person to read, never to look for in an
+    output: the gem of a failed Rust build comes with the message of its panic,
+    which stands elsewhere ("An error occurred while installing X (v): Unable to
+    find libclang").
 
 func UncaughtError(line string) string
     UncaughtError is a line without the place Ruby puts before an uncaught
