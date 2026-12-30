@@ -352,7 +352,8 @@ voice_command = ["say"]           # the argv that speaks, no shell (~ expands in
                                   # 15s, more output or JSON not of that shape leaves the list unknown, never empty:
                                   # nothing new is said, the waits already heard are kept for 15 minutes, and the log
                                   # says each cause once. A notification's click then runs nothing (goto shows this
-                                  # machine's panes)
+                                  # machine's panes). A snooze made on the server (Z there, `magnum nudge snooze`)
+                                  # comes with the list and holds these nudges too
 notifier = ""                     # terminal-notifier's path (~ expands; a bare name is looked up on PATH), such as
                                   # "/opt/homebrew/bin/terminal-notifier"; "" = no notification. macOS must allow
                                   # it: System Settings > Notifications > terminal-notifier > Allow

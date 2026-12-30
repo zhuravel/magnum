@@ -212,7 +212,9 @@ func nudgeUnread(l needyou.List) []string {
 // daemon's list, and whether it could look at both daemons (each daemon
 // leaves its first message to it for a while then: notify.NudgeSends,
 // notify.NudgeWatches),
-// when macOS last refused terminal-notifier (zero once a post went out), and
+// when macOS last refused terminal-notifier (zero once a post went out),
+// until when the nudges are snoozed on needs_command's machine as its last
+// list said (zero: they are not; nudgeSnoozedThere), and
 // the planner's state, which also keeps since when each daemon's list is
 // not read (nudge.State.Unread) and what a call held back.
 type nudgeRecord struct {
@@ -224,6 +226,7 @@ type nudgeRecord struct {
 	Phone          bool        `json:"phone,omitempty"`
 	Watches        bool        `json:"watches,omitempty"`
 	NotifierDenied time.Time   `json:"notifier_denied,omitzero"`
+	SnoozedThere   time.Time   `json:"snoozed_there,omitzero"`
 	State          nudge.State `json:"state"`
 }
 
@@ -260,8 +263,8 @@ type nudgeSnoozeRecord struct {
 	Until time.Time `json:"until"`
 }
 
-// readNudgeSnooze is until when the nudges are snoozed; zero when they are
-// not (no file, or one that does not read).
+// readNudgeSnooze is until when the nudges are snoozed on this machine;
+// zero when they are not (no file, or one that does not read).
 func readNudgeSnooze(l paths.Layout) time.Time {
 	b, err := fsx.ReadRegular(l.NudgeSnooze(), 4096)
 	if err != nil {
@@ -465,8 +468,8 @@ func (n *nudgeLoop) loop(ctx context.Context) error {
 	}
 }
 
-// pass reads the list, the snooze and the screen's lock, whether a call is
-// on and whether another app plays sound (voiceHolds), asks the planner,
+// pass reads the list, the snooze (this machine's and the one on
+// needs_command's: snoozed) and the screen's lock, whether a call is on and whether another app plays sound (voiceHolds), asks the planner,
 // posts and says its line (a line a call holds back, or one shown while
 // other audio plays, only posts), and saves the state. A notification that
 // did not go out does not count (nudge.Unnote), nor does what it alone told
@@ -486,7 +489,8 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 	if n.rebuilt(ctx) {
 		return errNudgeRebuilt
 	}
-	list, why := n.needs(ctx, now)
+	read, why := n.needs(ctx, now)
+	list := read.List
 	if errors.Is(why, store.ErrSchemaNewer) {
 		if n.newBuild() {
 			n.log.Error("nudge: "+errNudgeNewBuild.Error(), "binary", n.bin)
@@ -495,7 +499,7 @@ func (n *nudgeLoop) pass(ctx context.Context) error {
 		n.warn(now, "schema", "nudge: magnum's registry is newer than this build: the review daemon's waits are not read until "+
 			"the new build is installed", "binary", n.bin)
 	}
-	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: readNudgeSnooze(n.c.Layout), Locked: n.locked(ctx, now),
+	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: n.snoozed(read, why, now), Locked: n.locked(ctx, now),
 		Unread: nudgeUnread(list)}
 	p.OnCall, p.Playing = n.voiceHolds(ctx, p, now)
 	p.Alarms = n.alarms(ctx, now) // nudge_phone.go

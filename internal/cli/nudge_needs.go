@@ -7,7 +7,10 @@ package cli
 // place of this machine's registries. A command that gives no list leaves
 // what waits on you unknown, never empty: both daemons' lists count as
 // unread (nudge.Pass.Unread), so nothing new is said and the waits heard are
-// kept for nudge.KeepUnread. Its output is data from another machine: the
+// kept for nudge.KeepUnread. The list also says until when the nudges are
+// snoozed on that machine, where the screens' Z and `magnum nudge snooze`
+// run (nudgeSnoozeThere): the nudges hold for the later of it and of this
+// machine's own snooze. Its output is data from another machine: the
 // nudges say and post its words as they do a PR's title, take only keys
 // magnum makes, and run nothing it names (no item's goto, no click).
 // DECISIONS "Development works on the server, landing stays on the Mac, and
@@ -41,6 +44,10 @@ const (
 	// nudgeKeyMax caps an item's key from needs_command: magnum's keys (a
 	// task's id, a PR's, a staging env's, a blocker's) are far shorter.
 	nudgeKeyMax = 512
+	// nudgeSnoozeSlack is how much further ahead than nudgeMaxSnooze a
+	// snooze from needs_command may end and still count: the other
+	// machine's clock may run ahead of this one's.
+	nudgeSnoozeSlack = 15 * time.Minute
 )
 
 // nudgeMacOnly says where the nudges run: their voice, notifications,
@@ -58,12 +65,23 @@ type nudgeNeedsError struct{ cause, words string }
 
 func (e *nudgeNeedsError) Error() string { return "needs_command gave no list (" + e.words + ")" }
 
+// nudgeNeeds is what the nudges read: the list, and, from needs_command,
+// until when the nudges are snoozed on its machine (zero: they are not, or
+// it is an older build, which does not say), and whether it gave a snooze
+// that does not count (nudgeSnoozeThere).
+type nudgeNeeds struct {
+	needyou.List
+	snoozed   time.Time
+	oddSnooze bool
+}
+
 // nudgeNeedsNow is what waits on you at now for a pass or for `magnum nudge
 // status`: from cfg's needs_command when it is set (nudgeRemoteNeeds), else
 // from this machine's registries (nudgeSys.needs).
-func nudgeNeedsNow(ctx context.Context, c *Context, cfg config.Nudge, run execx.Runner, now time.Time) (needyou.List, error) {
+func nudgeNeedsNow(ctx context.Context, c *Context, cfg config.Nudge, run execx.Runner, now time.Time) (nudgeNeeds, error) {
 	if len(cfg.NeedsCommand) == 0 {
-		return nudgeSys.needs(ctx, c)
+		l, err := nudgeSys.needs(ctx, c)
+		return nudgeNeeds{List: l}, err
 	}
 	return nudgeRemoteNeeds(ctx, run, cfg.NeedsCommand, now)
 }
@@ -73,8 +91,8 @@ func nudgeNeedsNow(ctx context.Context, c *Context, cfg config.Nudge, run execx.
 // start, runs past nudgeNeedsTimeout or prints more than nudgeNeedsMax, and
 // output that is not that list (nudgeNeedsList), give a *nudgeNeedsError
 // and the list of no item that neither daemon's part was read of.
-func nudgeRemoteNeeds(ctx context.Context, run execx.Runner, argv []string, now time.Time) (needyou.List, error) {
-	unknown := needyou.List{At: now.UTC(), HomeUnread: true}
+func nudgeRemoteNeeds(ctx context.Context, run execx.Runner, argv []string, now time.Time) (nudgeNeeds, error) {
+	unknown := nudgeNeeds{List: needyou.List{At: now.UTC(), HomeUnread: true}}
 	if len(argv) == 0 || argv[0] == "" {
 		return unknown, &nudgeNeedsError{cause: "start", words: "[nudge] needs_command names no program"}
 	}
@@ -86,11 +104,47 @@ func nudgeRemoteNeeds(ctx context.Context, run execx.Runner, argv []string, now 
 	if res.Truncated || len(res.Stdout) > nudgeNeedsMax {
 		return unknown, &nudgeNeedsError{cause: "size", words: fmt.Sprintf("its output is more than %d MiB", nudgeNeedsMax>>20)}
 	}
-	l, err := nudgeNeedsList(res.Stdout)
+	l, err := nudgeNeedsList(res.Stdout, now)
 	if err != nil {
 		return unknown, err
 	}
 	return l, nil
+}
+
+// nudgeSnoozeThere is until when the nudges are snoozed on needs_command's
+// machine, as its list gives it in raw: zero when it gives none or one that
+// is over at now. ok is false for one that does not count: no time, or one
+// that ends later than any snooze `magnum nudge snooze` takes
+// (nudgeMaxSnooze) would. Another machine's broken value must not silence
+// the nudges for good, and it costs no list.
+func nudgeSnoozeThere(raw json.RawMessage, now time.Time) (until time.Time, ok bool) {
+	if len(raw) == 0 {
+		return time.Time{}, true
+	}
+	if err := json.Unmarshal(raw, &until); err != nil || until.After(now.Add(nudgeMaxSnooze+nudgeSnoozeSlack)) {
+		return time.Time{}, false
+	}
+	if !until.After(now) {
+		return time.Time{}, true
+	}
+	return until, true
+}
+
+// nudgeSnoozedThere is until when the nudges are snoozed on needs_command's
+// machine at now (zero: they are not, or cfg has no needs_command): as read
+// says, or, while the command gives no list (why), as its last list said
+// (last, nudgeRecord.SnoozedThere), till that snooze's own end.
+func nudgeSnoozedThere(cfg config.Nudge, read nudgeNeeds, why error, last, now time.Time) time.Time {
+	if len(cfg.NeedsCommand) == 0 {
+		return time.Time{}
+	}
+	if _, failed := errors.AsType[*nudgeNeedsError](why); !failed {
+		return read.snoozed
+	}
+	if last.After(now) {
+		return last
+	}
+	return time.Time{}
 }
 
 // nudgeRunCause is the cause of a run that failed, one per way
@@ -113,7 +167,9 @@ func nudgeRunCause(res execx.Result, err error) string {
 
 // nudgeNeedsWire is `magnum needs --json` as needs_command prints it, each
 // field the list needs a pointer, so that one left out is told from its
-// zero value. An item's goto is not read: the nudges never run it.
+// zero value, and the snooze as it stands (nudgeSnoozeThere), so that one
+// that is no time does not cost the list. An item's goto is not read: the
+// nudges never run it.
 type nudgeNeedsWire struct {
 	At         *time.Time      `json:"at"`
 	Factory    *bool           `json:"factory"`
@@ -121,20 +177,22 @@ type nudgeNeedsWire struct {
 	HomeUnread *bool           `json:"home_unread"`
 	Items      *[]needyou.Item `json:"items"`
 	Count      *int            `json:"count"`
+	Snoozed    json.RawMessage `json:"nudges_snoozed_until"`
 }
 
 // nudgeNeedsList reads b as one list `magnum needs --json` prints: one JSON
 // value with every field of the list, a count that is its items', and
-// items whose keys are magnum's (nudgeKeyOK) from a daemon it knows. Fields
-// a newer build adds are left alone. The error never quotes b.
-func nudgeNeedsList(b []byte) (needyou.List, error) {
-	shape := func(format string, a ...any) (needyou.List, error) {
-		return needyou.List{}, &nudgeNeedsError{cause: "shape", words: fmt.Sprintf(format, a...)}
+// items whose keys are magnum's (nudgeKeyOK) from a daemon it knows, with
+// the snooze of its machine at now. Fields a newer build adds are left
+// alone. The error never quotes b.
+func nudgeNeedsList(b []byte, now time.Time) (nudgeNeeds, error) {
+	shape := func(format string, a ...any) (nudgeNeeds, error) {
+		return nudgeNeeds{}, &nudgeNeedsError{cause: "shape", words: fmt.Sprintf(format, a...)}
 	}
 	var w nudgeNeedsWire
 	dec := json.NewDecoder(bytes.NewReader(b))
 	if err := dec.Decode(&w); err != nil || dec.Decode(&struct{}{}) != io.EOF {
-		return needyou.List{}, &nudgeNeedsError{cause: "json", words: "its output is not JSON of one list, as `magnum needs --json` prints it"}
+		return nudgeNeeds{}, &nudgeNeedsError{cause: "json", words: "its output is not JSON of one list, as `magnum needs --json` prints it"}
 	}
 	for _, f := range []struct {
 		name string
@@ -156,7 +214,9 @@ func nudgeNeedsList(b []byte) (needyou.List, error) {
 			return shape("an item's daemon is neither %s nor %s", needyou.DaemonFactory, needyou.DaemonReview)
 		}
 	}
-	return needyou.List{At: *w.At, Factory: *w.Factory, Review: *w.Review, HomeUnread: *w.HomeUnread, Items: *w.Items}, nil
+	until, ok := nudgeSnoozeThere(w.Snoozed, now)
+	return nudgeNeeds{List: needyou.List{At: *w.At, Factory: *w.Factory, Review: *w.Review, HomeUnread: *w.HomeUnread, Items: *w.Items},
+		snoozed: until, oddSnooze: !ok}, nil
 }
 
 // nudgeKeyOK reports whether k can be a key magnum makes: one line of
@@ -181,7 +241,7 @@ func allKeysOK(keys []string) bool {
 // needs_command that gives no list is logged once per cause until it
 // gives one again, which is logged once too; one the shutdown cut short is
 // not logged.
-func (n *nudgeLoop) needs(ctx context.Context, now time.Time) (needyou.List, error) {
+func (n *nudgeLoop) needs(ctx context.Context, now time.Time) (nudgeNeeds, error) {
 	list, err := nudgeNeedsNow(ctx, n.c, n.cfg, n.run, now)
 	if len(n.cfg.NeedsCommand) == 0 || ctx.Err() != nil {
 		return list, err
@@ -201,6 +261,26 @@ func (n *nudgeLoop) needs(ctx context.Context, now time.Time) (needyou.List, err
 	}
 	return list, err
 }
+
+// snoozed is until when the nudges are snoozed for a pass that read read
+// (or no list: why): the later of this machine's own snooze and of the one
+// on needs_command's machine (nudgeSnoozedThere), which the record keeps for
+// the passes that get no list. A snooze there that does not count is logged
+// once an hour.
+func (n *nudgeLoop) snoozed(read nudgeNeeds, why error, now time.Time) time.Time {
+	if read.oddSnooze {
+		n.warn(now, "snooze", "nudge: the snooze that needs_command's list gives "+nudgeOddSnooze)
+	}
+	n.rec.SnoozedThere = nudgeSnoozedThere(n.cfg, read, why, n.rec.SnoozedThere, now)
+	if own := readNudgeSnooze(n.c.Layout); own.After(n.rec.SnoozedThere) {
+		return own
+	}
+	return n.rec.SnoozedThere
+}
+
+// nudgeOddSnooze is what the log and status say of a snooze that
+// nudgeSnoozeThere does not count.
+const nudgeOddSnooze = "is no time, or ends later than the longest snooze (7d) would: it does not count"
 
 // nudgeClickBin is the binary a notification's click runs (`<bin> goto <key>`):
 // none while cfg's needs_command reads the list from another machine,

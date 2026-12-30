@@ -457,7 +457,8 @@ func newNeedsCmd(c *Context) *cobra.Command {
 			"migrates none. "+
 			"--json prints the list: at, whether the factory daemon's list was read (factory: false while it does not run) "+
 			"and magnum's registry (review), whether home was not read in full (home_unread: the factory's registry or your "+
-			"own PRs could not be read), count, and items, each with its key, kind (task, pr, factory, pause), daemon (factory, "+
+			"own PRs could not be read), until when the nudges are snoozed on this machine (nudges_snoozed_until, left out when "+
+			"they are not), count, and items, each with its key, kind (task, pr, factory, pause), daemon (factory, "+
 			"review), line, short wait, each wait of a PR with its lane (waits) and its key (keys), words, topic, the fixer's "+
 			"report of a PR held for you, its repository, task and PR, since when it waits, the lane (qa or fix) of home's "+
 			"item of your own PR whose wait is the factory's (its staging QA, what its fix lane left you), why only you can end it (cause: a pause's reason, the kind of the "+
@@ -470,11 +471,16 @@ func newNeedsCmd(c *Context) *cobra.Command {
 
 // needsJSON is `magnum needs --json`: the list, its items each with the
 // command that shows where it is acted on (Items, which JSON prints in
-// place of the list's own), and its count.
+// place of the list's own), its count, and until when the nudges are
+// snoozed on this machine (left out when they are not), which the nudges
+// of another machine that read this list hold for too (nudgeNeeds). The
+// snooze is this command's alone: the other readers of the list (the
+// screens, the factory's needs_you) do not carry it.
 type needsJSON struct {
 	needyou.List
-	Items []needsJSONItem `json:"items"`
-	Count int             `json:"count"`
+	Items              []needsJSONItem `json:"items"`
+	Count              int             `json:"count"`
+	NudgesSnoozedUntil time.Time       `json:"nudges_snoozed_until,omitzero"`
 }
 
 // needsJSONItem is one item of `magnum needs --json`: the item, and Goto,
@@ -530,7 +536,9 @@ func runNeeds(c *Context, asJSON bool, pos []string) int {
 	}
 	r := gatherNeedsRead(ctx, c, st)
 	if asJSON {
-		if err := writeJSON(c.Stdout, needsJSONOf(r.list, r.calls)); err != nil {
+		out := needsJSONOf(r.list, r.calls)
+		out.NudgesSnoozedUntil = nudgeSnoozedUntil(c.Layout, inspNow()).UTC()
+		if err := writeJSON(c.Stdout, out); err != nil {
 			return cmdFail(c, "needs", err)
 		}
 		return 0

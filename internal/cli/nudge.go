@@ -68,7 +68,8 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"hold ends with an ordinary pass, which says what it held back. A call's end does the same, and posts no "+
 			"notification the call posted already. With [nudge] needs_command set (an ssh to the server where the daemons "+
 			"run, which runs `magnum needs --json` there), the list comes from its output instead of this machine's "+
-			"registries, and a click on a notification runs nothing. With [herdr] urgent_push set, what only you can end (the "+
+			"registries, a snooze set there holds the nudges here too, and a click on a notification runs nothing. With "+
+			"[herdr] urgent_push set, what only you can end (the "+
 			"first lines of `magnum needs`: a pause that waits for your login, a PR in needs_attention) also goes to the "+
 			"phone, in fixed words: at once, in the quiet hours too, then a pause at the reminders' steps until it ends (at most "+
 			"8 messages in 24 hours for one cause), and the PRs in needs_attention after an hour, then once a day, all in one message. A locked screen, a call and audio do not hold it; the quiet "+
@@ -105,7 +106,10 @@ func newNudgeCmd(c *Context) *cobra.Command {
 			"still waits, and a wait that came in it gets its notification with it and is said next, as new; a shorter "+
 			"one's end says what it held back. Z on "+
 			"the PR board and on the factory screen snoozes for 1h; the waits line at the top of both says \"nudges snoozed "+
-			"till 14:30\".",
+			"till 14:30\". On the machine of the daemons it also holds the nudges of a Mac that reads them through [nudge] "+
+			"needs_command, from its next pass on, and `off` there ends that; while the command gives no list, the last "+
+			"snooze it gave stands till its own end. The Mac's nudges hold for the later of that snooze and their own, and "+
+			"a snooze there that is no time, or ends later than 7d from now, does not count.",
 		func(pos []string) int { return runNudgeSnooze(c, pos) })
 	test := newCommand("", strings.TrimPrefix(nudgeTestUsage, "nudge "), "say one line now and post one notification, to try them",
 		"Say text (or a line of its own) now through [nudge] voice_command, and post it as a notification through [nudge] "+
@@ -118,7 +122,8 @@ func newNudgeCmd(c *Context) *cobra.Command {
 		func(pos []string) int { return runNudgeTest(c, pos) })
 	status := newCommand("", "status", "whether the nudges are on, snoozed or quiet, and what they would say next",
 		"Print whether [nudge] is on, its voice and notifier, its LaunchAgent, its last pass, whether it is snoozed (till "+
-			"when) or quiet now, whether a call is on now (it runs [nudge] on_call_command, when set: the voice waits during "+
+			"when, and whether on this machine or on the one [nudge] needs_command reads) or quiet now, whether a call is "+
+			"on now (it runs [nudge] on_call_command, when set: the voice waits during "+
 			"one), whether another app plays sound now (it runs [nudge] audio_playing_command, when set and no call is on: "+
 			"a line is shown as its notifications alone meanwhile), whether macOS refused terminal-notifier (and where to "+
 			"allow it: "+nudgeAllow+"), and what it "+
@@ -262,6 +267,13 @@ func runNudgeSnooze(c *Context, pos []string) int {
 		}
 		fmt.Fprintln(c.Stdout, "nudges: the snooze is off; the next pass says one summary of what waits if the snooze lasted "+
 			"remind_after's first step (15m) or longer, else what it held back")
+		// The nudges here hold for the snooze on needs_command's machine
+		// too, which only that machine ends.
+		now := nudgeSys.now()
+		if rec, _, err := readNudgeRecord(c.Layout); err == nil && rec.SnoozedThere.After(now) {
+			fmt.Fprintf(c.Stdout, "nudges: the server's snooze goes on till %s, as the last list of needs_command said; `magnum nudge snooze "+
+				"off` there ends it\n", nudgeClock(rec.SnoozedThere, now))
+		}
 		return 0
 	}
 	d, err := config.ParseDuration(pos[0])
@@ -392,12 +404,9 @@ func runNudgeStatus(c *Context, pos []string) int {
 		fmt.Fprintf(w, "notifications: macOS refused terminal-notifier at %s; allow it in %s\n", nudgeClock(rec.NotifierDenied, now), nudgeAllow)
 	}
 	set := n.Settings()
-	snoozed := readNudgeSnooze(c.Layout)
-	if snoozed.After(now) {
-		fmt.Fprintf(w, "snoozed till %s (`magnum nudge snooze off` ends it)\n", nudgeClock(snoozed, now))
-	} else {
-		fmt.Fprintln(w, "snoozed: no")
-	}
+	read, why := nudgeNeedsNow(ctx, c, n, nudgeSys.runner(), now)
+	own, there := readNudgeSnooze(c.Layout), nudgeSnoozedThere(n, read, why, rec.SnoozedThere, now)
+	fmt.Fprint(w, nudgeSnoozeSaid(own, there, read, why, now))
 	quiet := "no"
 	switch {
 	case set.Quiet.Days[now.Weekday()]:
@@ -417,8 +426,40 @@ func runNudgeStatus(c *Context, pos []string) int {
 		playing, said = nudgeAudioNow(ctx, n, onCall)
 		fmt.Fprintf(w, "audio playing now: %s\n", said)
 	}
-	fmt.Fprintf(w, "next: %s\n", nudgeNext(ctx, c, set, rec, snoozed, now, onCall, playing))
+	snoozed := own
+	if there.After(own) {
+		snoozed = there
+	}
+	fmt.Fprintf(w, "next: %s\n", nudgeNext(set, rec, nudge.Pass{Now: now, Items: read.Items, Snoozed: snoozed, OnCall: onCall,
+		Playing: playing, Unread: nudgeUnread(read.List)}, why))
 	return 0
+}
+
+// nudgeSnoozeSaid is what `magnum nudge status` says of the snoozes at now,
+// one line each: this machine's own till own, and the one on needs_command's
+// machine till there (nudgeSnoozedThere of read and why), each with where to
+// end it, since the nudges hold until both are over; else that there is
+// none, and that needs_command's list gave one that does not count.
+func nudgeSnoozeSaid(own, there time.Time, read nudgeNeeds, why error, now time.Time) string {
+	said := ""
+	if own.After(now) {
+		said += fmt.Sprintf("snoozed till %s (`magnum nudge snooze off` ends it)\n", nudgeClock(own, now))
+	}
+	if there.After(now) {
+		last := ""
+		if why != nil {
+			last = ", as its last list said"
+		}
+		said += fmt.Sprintf("snoozed till %s on the machine that needs_command reads (`magnum nudge snooze off` there ends it)%s\n",
+			nudgeClock(there, now), last)
+	}
+	switch {
+	case said != "":
+		return said
+	case read.oddSnooze:
+		return "snoozed: no (the snooze that needs_command's list gives " + nudgeOddSnooze + ")\n"
+	}
+	return "snoozed: no\n"
 }
 
 // nudgeCallNow asks [nudge] on_call_command whether a call is on now, for
@@ -577,22 +618,20 @@ func nudgeLaunchdState(ctx context.Context) string {
 	return nudgeLabel + " " + describeLaunchdState(st)
 }
 
-// nudgeNext is what a pass now would say, from the saved state, the snooze,
-// the quiet hours, whether a call is on and whether another app plays sound
-// (onCall, playing: its notifications alone); when it says nothing, why, or
-// when the next reminder falls; and that what waits on you is unknown while
-// needs_command gives no list.
-func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRecord, snoozed, now time.Time, onCall, playing bool) string {
-	list, why := nudgeNeedsNow(ctx, c, c.Config.Nudge, nudgeSys.runner(), now)
+// nudgeNext is what p, a pass now, would say, from the saved state, the
+// snooze, the quiet hours, whether a call is on and whether another app
+// plays sound (p.OnCall, p.Playing: its notifications alone); when it says
+// nothing, why, or when the next reminder falls; and that what waits on you
+// is unknown while needs_command gives no list (why).
+func nudgeNext(set nudge.Settings, rec nudgeRecord, p nudge.Pass, why error) string {
 	if _, unknown := errors.AsType[*nudgeNeedsError](why); unknown {
 		return "unknown: " + why.Error() + "; nothing new is said while it gives none, and the waits heard are kept for " + nudgeKeptFor
 	}
 	st := rec.State.Clone()
-	p := nudge.Pass{Now: now, Items: list.Items, Snoozed: snoozed, OnCall: onCall, Playing: playing, Unread: nudgeUnread(list)}
 	if hold := set.Hold(p); hold != "" {
 		step := cmp.Or(strings.TrimPrefix(nudge.Age(set.FirstStep()), "for "), set.FirstStep().String())
 		return fmt.Sprintf("nothing while %s; its end says one summary of the %d that wait if it lasted %s or more, "+
-			"else what it held back", hold, list.Len(), step)
+			"else what it held back", hold, len(p.Items), step)
 	}
 	line, said := nudge.Plan(set, st, p)
 	switch {
@@ -600,17 +639,17 @@ func nudgeNext(ctx context.Context, c *Context, set nudge.Settings, rec nudgeRec
 		return fmt.Sprintf("nothing aloud while %s; %d notification(s)", line.VoiceHold, len(line.Notes))
 	case said:
 		return fmt.Sprintf("%q (%d notification(s))", line.Text, len(line.Notes))
-	case onCall:
+	case p.OnCall:
 		p.OnCall = false
 		if _, held := nudge.Plan(set, rec.State.Clone(), p); held {
 			return "nothing aloud while " + nudge.HoldOnCall + ", which holds a line back; no notification now"
 		}
 	}
-	if list.Len() == 0 {
+	if len(p.Items) == 0 {
 		return "nothing: nothing waits on you"
 	}
 	if key, at, due := set.NextDue(st); due {
-		return fmt.Sprintf("nothing now; the next reminder at %s (%s)", nudgeClock(at, now), key)
+		return fmt.Sprintf("nothing now; the next reminder at %s (%s)", nudgeClock(at, p.Now), key)
 	}
 	return "nothing now"
 }

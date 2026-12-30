@@ -30730,6 +30730,29 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Accepted: when a nudge must start the agent again, the line can show for the seconds until the row names the new pane.
   - Tests: TestAStagingResolversAgentIsNoForeignAgent (inventory), TestAResolverJobsRowNamesItsPaneForTheInventory (engine),
     TestCleanupLeavesTheSlotOfAStagingResolverAlone (cleanup).
+- **A snooze on the server holds the nudges on the Mac** (2026-12-30). Since the daemons moved to a server, `Z` on both
+  screens and `magnum nudge snooze` run there and write the server's `nudge-snooze.json`. The nudges run on the Mac and
+  read the Mac's file, so a snooze did nothing.
+  - `magnum needs --json`, which `[nudge] needs_command` already reads at each pass, carries the snooze of its machine as
+    `nudges_snoozed_until`. It is left out when nothing is snoozed. The field is this command's own (`needsJSON`), not one
+    of `needyou.List`, so `factory status --json`'s `needs_you` and the screens keep their shapes.
+  - The nudges hold for the later of that snooze and of the Mac's own. The Mac does not write the server's snooze into its
+    own file: then an end on the server could not be told from a snooze made on the Mac. So `off` ends the snooze of the
+    machine it runs on, and `magnum nudge status` names each snooze with the machine to end it on.
+  - While `needs_command` gives no list, the last snooze that the server gave stands till its own end. The nudges say
+    nothing new then in any case. A snooze that is dropped and comes back would count as a new, shorter hold, whose end
+    says a reminder in place of the summary. `nudge.json` keeps it (`snoozed_there`), so a restart of the nudges does not
+    lose it. The price is small: a snooze that you end on the server while the link is down ends for the Mac at the next
+    list.
+  - A value that is no time, or that ends more than 7 days and 15 minutes from now, does not count, and costs no list. 7
+    days is the most that `magnum nudge snooze` takes, and the 15 minutes are for a server whose clock runs ahead. It is
+    ignored and not cut to 7 days: a cut would start anew at each pass and silence the nudges for ever.
+  - A server of an older build gives no field, and an older build on the Mac ignores it: both work as before.
+  - Rejected: a `snooze_command` that the Mac runs, or a `nudge snooze` on the Mac that writes to the server (one more
+    key or one more way into the server, for a value that the list can carry).
+  - Tests: TestNeedsJSONCarriesTheSnoozeOfItsMachine, TestTheNudgesHoldForTheSnoozeOfTheServer,
+    TestAnOddSnoozeOfTheServerNeverSilencesTheNudges, TestTheServersSnoozeStandsWhileNeedsCommandFails and
+    TestNudgeStatusSaysWhereTheSnoozeComesFrom.
 
 ## The factory (2026-11-03)
 
