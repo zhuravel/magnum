@@ -2,6 +2,7 @@ package factory
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/tui"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // sessionOff has the agent session "PR shepherd" switch the shop PR's fixes
@@ -214,6 +216,25 @@ func TestChangesAskedForWhileFixIsOffWaitOnYou(t *testing.T) {
 			tui.GroupNeedsYou, tui.WaitsOnYou, words, "you (on the screen)" + since},
 		"fix on": {[]func(*PRState){func(v *PRState) { reviewedAt(v, [4]int{}, store.VerdictClean) }, blocked, func(v *PRState) { v.OpenWatch = false }},
 			tui.GroupNeedsYou, tui.WaitsOnYou, "no findings at a1b2c3d · rev-ann asked for changes", ""},
+		// You asked for a fix (`magnum fix`), which fixes off leaves alone: the fixer answers the review, not you.
+		"the fixer you asked for at work": {[]func(*PRState){blocked, off(&yours), func(v *PRState) {
+			v.Fixing, v.Fix = true, engine.FixState{Phase: engine.FixPhaseFixing, Cycle: 1, Cap: 5}
+		}}, tui.GroupWaits, "agent", "magnum fixes #4541 (cycle 1 of 5)", ""},
+		"the factory's fixer at work, magnum's daemon down": {[]func(*PRState){blocked, off(&yours), func(v *PRState) {
+			v.owned, v.fixLeased, v.DaemonUp = true, true, false
+			v.Fixing, v.Fix = true, engine.FixState{Phase: engine.FixPhaseFixing, Cycle: 1, Cap: 5}
+		}}, tui.GroupWaits, "agent", "magnum fixes #4541 (cycle 1 of 5)", ""},
+		"the factory's fixer at work when its daemon stopped": {[]func(*PRState){blocked, off(&yours), func(v *PRState) {
+			v.owned, v.Fixing, v.Fix = true, true, engine.FixState{Phase: engine.FixPhaseFixing, Cycle: 1, Cap: 5}
+		}}, tui.GroupNeedsYou, tui.WaitsOnYou, words, "you (on the screen)" + since},
+		"the factory's next cycle in line": {[]func(*PRState){blocked, off(&yours), func(v *PRState) {
+			v.owned, v.Fixing, v.Fix = true, true, engine.FixState{Phase: registry.PRWorkQueued, Cycle: 2, Cap: 5}
+		}}, tui.GroupWaits, "agent", "magnum fixes #4541 (cycle 2 of 5, waits in line)", ""},
+		"the fix you asked for in line": {[]func(*PRState){blocked, off(&yours), func(v *PRState) { v.FixHeld = "after the restart" }},
+			tui.GroupWaits, waitMagnum, "magnum's fixer takes #4541 after the restart", ""},
+		// F switched them on again, and the look's last verdict still says off: F would switch them off.
+		"right after F switched them on": {[]func(*PRState){func(v *PRState) { reviewedAt(v, [4]int{}, store.VerdictClean) }, blocked, off(nil),
+			func(v *PRState) { v.FixOff = false }}, tui.GroupNeedsYou, tui.WaitsOnYou, "no findings at a1b2c3d · rev-ann asked for changes", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newScreenRig(t)
@@ -230,16 +251,94 @@ func TestChangesAskedForWhileFixIsOffWaitOnYou(t *testing.T) {
 				t.Fatalf("group %d, %+v; want group %d, %s: %q with %q", row.Group, w, c.group, c.who, c.what, c.long)
 			}
 			if c.what != words {
+				if said := row.Move + row.Help + w.Long; c.group == tui.GroupNeedsYou && strings.Contains(said, "F turns") {
+					t.Errorf("it offers F, which would switch them off: %q", said)
+				}
 				return
 			}
 			if !strings.HasPrefix(row.Move, "F turns the fixes on") || !row.Waited().Equal(asked) {
 				t.Errorf("move %q, waited since %s; want F, since the review of %s", row.Move, row.Waited(), asked)
 			}
 			items := tui.HomeNeeds(d.Rows)
-			if len(items) != 1 || items[0].Wait != "rev-ann asked for changes, fixes are off" {
+			if len(items) != 1 || items[0].Wait != "rev-ann asked for changes, fixes are off" || !items[0].Stays {
 				t.Errorf("what waits on you: %+v, want the PR once", items)
 			}
 		})
+	}
+}
+
+// What the fixer left you stays with a changes request while the fixes are
+// off: its call card, which enter opens, and its report. The row hid both.
+func TestChangesAskedForWhileFixIsOffKeepTheFixersCallCard(t *testing.T) {
+	asked, yours := screenNow.Add(-90*time.Hour), fixwork.NewFixOff(screenNow.Add(-97*time.Hour), fixwork.OffOnScreen, "")
+	report := filepath.Join(t.TempDir(), "claude-fix.md")
+	r := newScreenRig(t)
+	r.withMagnum()
+	st := PRState{Ref: PRRef{"example/shop", 9}, Found: true, DaemonUp: true, Watched: true, GHState: store.GHOpen, Head: prHead,
+		State: store.PRNeedsAttention, Attention: "fix", AttentionMsg: "fix: decide 1 finding", FixReport: report, FixOff: true, OffBy: &yours,
+		Calls: []FixerCall{{Thread: 4322458360, Place: "app/a.rb:1"}}, Gate: &store.ReviewGate{Decision: "CHANGES_REQUESTED", Complete: true,
+			Opinions: []store.LatestReview{{Login: "rev-ann", State: "CHANGES_REQUESTED", SubmittedAt: &asked}}}}
+	w := magnumWait(st, 9, clockOf(nil, screenNow))
+	if w.on.What != "rev-ann asked for changes, and fixes are off" || w.calls == nil || w.report != report || w.class != waits.ClassChanges {
+		t.Fatalf("the wait: %+v (class %s), report %q, card %+v", w.on, w.class, w.report, w.calls)
+	}
+	if !strings.HasPrefix(w.move, "enter answers its call; F turns the fixes on") || w.moveShort != "enter call" {
+		t.Errorf("move %q (%q)", w.move, w.moveShort)
+	}
+	st.owned = true // the factory refuses an answer while the fixes are off
+	if w = magnumWait(st, 9, clockOf(nil, screenNow)); w.calls == nil || w.move != "F turns the fixes on, then enter answers its call" || w.moveShort != "F fixes on" {
+		t.Errorf("on a PR the factory fixes: move %q (%q), card %+v", w.move, w.moveShort, w.calls)
+	}
+	st.Calls = []FixerCall{{Item: "Rename the bucket in the console."}} // enter opens a card of items alone, whatever the fixes are
+	if w = magnumWait(st, 9, clockOf(nil, screenNow)); w.calls == nil || !strings.HasPrefix(w.move, "enter shows the item it left you; F turns") {
+		t.Errorf("a card of an item alone: move %q, card %+v", w.move, w.calls)
+	}
+}
+
+// A thread magnum stopped arguing in waits on you beside the changes request
+// that its row now leads with: the row and the list say both.
+func TestChangesAskedForWhileFixIsOffNameTheStalemateToo(t *testing.T) {
+	asked, yours := screenNow.Add(-90*time.Hour), fixwork.NewFixOff(screenNow.Add(-97*time.Hour), fixwork.OffOnScreen, "")
+	st := PRState{Ref: PRRef{"example/shop", 9}, Found: true, DaemonUp: true, Watched: true, GHState: store.GHOpen, Head: prHead,
+		State: store.PRReviewed, Stalemate: true, FixOff: true, OffBy: &yours, Gate: &store.ReviewGate{Decision: "CHANGES_REQUESTED", Complete: true,
+			Opinions: []store.LatestReview{{Login: "rev-ann", State: "CHANGES_REQUESTED", SubmittedAt: &asked}}}}
+	w := magnumWait(st, 9, clockOf(nil, screenNow))
+	if w.on.What != "rev-ann asked for changes, and fixes are off; a thread magnum stopped arguing in is yours too" ||
+		w.on.Short != "rev-ann asked for changes, fixes are off, a thread is yours too" {
+		t.Errorf("the wait: %+v", w.on)
+	}
+	st.State, st.Attention, st.AttentionMsg = store.PRNeedsAttention, "judge_blocked", "judge blocked"
+	if w = magnumWait(st, 9, clockOf(nil, screenNow)); !strings.HasSuffix(w.on.Short, ", a thread is yours too") {
+		t.Errorf("in needs_attention: %+v", w.on)
+	}
+}
+
+// A switch on a PR that went back to magnum after you asked is refused: the
+// factory said that the fixes are off, and magnum went on fixing.
+func TestASwitchOnAPRThatWentBackIsRefused(t *testing.T) {
+	h, fixes := fixHarness(t)
+	fixes.handOver(shopPR)
+	h.tick()
+	h.tick()
+	for name, c := range map[string]struct {
+		owner *fixwork.FixOwner
+		want  string
+	}{
+		"on its way back": {&fixwork.FixOwner{Owner: fixwork.OwnerReturning, At: flipAt}, "example/shop#7 is returning to magnum: nothing was done; ask again when magnum has it"},
+		"magnum's again":  {nil, "magnum fixes example/shop#7, not the factory any more: nothing was done; ask again"},
+	} {
+		fixes.mu.Lock()
+		delete(fixes.owners, shopPR)
+		if c.owner != nil {
+			fixes.owners[shopPR] = *c.owner
+		}
+		fixes.mu.Unlock()
+		if q := h.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR, Surface: fixwork.OffAtTerminal}); q.State != registry.RequestFailed || q.Result != c.want {
+			t.Errorf("%s: %s %q, want %q", name, q.State, q.Result, c.want)
+		}
+	}
+	if w, err := h.reg.PRWorkOf(h.ctx, shopPR.Repo, shopPR.Number); err != nil || w.FixOff != nil {
+		t.Errorf("opt-out %+v, %v; want none", w.FixOff, err)
 	}
 }
 

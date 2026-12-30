@@ -257,7 +257,7 @@ func gotoFind(l needyou.List, key string) (it needyou.Item, found bool, many []s
 // gotoKeyOf reports whether key is item x's key or the key of a wait it
 // joins (needyou.Item.Keys), the case aside.
 func gotoKeyOf(x needyou.Item, key string) bool {
-	return strings.EqualFold(x.Key, key) || slices.ContainsFunc(x.Keys, func(k string) bool { return strings.EqualFold(k, key) })
+	return x.Named(key)
 }
 
 // gotoKind is the screen where you act on it: the factory screen for a

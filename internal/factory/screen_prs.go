@@ -439,7 +439,13 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 	fresh := st.HasOpen && !st.Stale
 	off := offOf(st, c)
 	if w, ok := offChangesWait(st, n, c); ok && off == "" && st.Found {
-		return w // before magnum's own work and a daemon that is down: neither answers the review
+		switch { // before magnum's own work and a daemon that is down, which answer no review; a fix you asked for does
+		case offFixRuns(st):
+			return fixingSince(st, n)
+		case st.FixHeld != "":
+			return heldFixWait(st, n)
+		}
+		return w
 	}
 	switch {
 	case off != "":
@@ -457,9 +463,7 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 		// stays in NEEDS YOU, as needs.json keeps it, for the minutes the claim takes
 		return startFailWait(st, n, c)
 	case st.Fixing:
-		w := fixingWait(st, n)
-		w.since = st.Fix.StartedAt
-		return w
+		return fixingSince(st, n)
 	case (st.State == store.PRNeedsAttention || st.Stalemate) && st.FixHeld != "":
 		// the fix you asked for (your replies' too) waits in line: the
 		// fixer takes the PR, not you (magnum's held fix, the factory's
@@ -472,8 +476,7 @@ func magnumWaitOf(st PRState, n int, c prClock) prWait {
 	case fresh && st.Open.Verdict == engine.OpenOff && (st.State == store.PRNeedsAttention || st.Stalemate):
 		return attentionWait(st, n) // the look leaves it alone before it reads the attention
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off == engine.OpenOffFixOff:
-		st.FixOff = true // an opt-out the look could not read counts as one, as the look has it
-		return rowWait(st, n, c)
+		return rowWait(st, n, c) // by your recorded opt-out: this verdict may be from before F
 	case fresh && st.Open.Verdict == engine.OpenOff && st.Open.Off == engine.OpenOffMuted:
 		if mutedOff(st) { // offOf leaves the PR to you only for your merge
 			return mutedWait(st, n, c)
@@ -576,14 +579,21 @@ func when(t, now time.Time) string {
 // too: `magnum review` queues it as rereview_pending, and magnum's last
 // outcome is not what the PR waits on; the review of 94f895e2, P3-4), else
 // magnum's outcome at the head (outcomeWait). With fix off, the long form
-// and the help line say so, by whom, and that F turns it on; and changes a
-// reviewer asked for that nobody answered come before all of these, since
-// nothing but you moves the PR then (offChangesWait).
-func rowWait(st PRState, n int, c prClock) prWait {
-	if w, ok := offChangesWait(st, n, c); ok {
-		return w
+// and the help line say so, by whom, and that F turns it on.
+func rowWait(st PRState, n int, c prClock) prWait { return withFixOff(st, n, rowWaitOf(st, n, c)) }
+
+// offFixRuns reports whether a fixer works on the PR though its fixes are off:
+// one you asked for. The factory's at work is one under a lease that has not
+// run out (PRState.fixLeased), whatever magnum's daemon does: the row of a
+// factory that stopped says "fixing" for good.
+func offFixRuns(st PRState) bool {
+	switch {
+	case !st.Fixing || st.Fix.Phase == engine.FixPhaseReviewing:
+		return false
+	case st.owned && registry.PRWorkBusy(st.Fix.Phase):
+		return st.fixLeased
 	}
-	return withFixOff(st, n, rowWaitOf(st, n, c))
+	return st.DaemonUp
 }
 
 // offChangesWait is the wait of PR #n (st) whose reviewer asked for changes
@@ -595,7 +605,11 @@ func rowWait(st PRState, n int, c prClock) prWait {
 // keeps open there said only "3 findings open", for four days, on a PR whose
 // fixes an agent session had switched off. A review its reviewer was asked
 // for again waits on them (changesWait). A PR magnum leaves alone never
-// gets here (offOf).
+// gets here (offOf), and one a fix you asked for works on, or waits in line
+// for, waits on that (magnumWaitOf). It reads your opt-out alone, never the
+// look's last verdict: right after F that still says off, and F would switch
+// the fixes off again. What the fixer left you stays: its report, its items
+// and its call card, which enter opens.
 func offChangesWait(st PRState, n int, c prClock) (prWait, bool) {
 	if !st.FixOff || st.Gate == nil ||
 		!slices.ContainsFunc(st.Gate.Opinions, func(o store.LatestReview) bool { return o.State == "CHANGES_REQUESTED" }) {
@@ -607,9 +621,28 @@ func offChangesWait(st PRState, n int, c prClock) (prWait, bool) {
 	}
 	asked := w.on.What
 	w.on.What, w.on.Short = asked+", and fixes are off", asked+", fixes are off"
+	if st.Stalemate { // the row's other wait, which this one stands before
+		w.on.What, w.on.Short = w.on.What+"; a thread magnum stopped arguing in is yours too", w.on.Short+", a thread is yours too"
+	}
 	w.move, w.moveShort = "F turns the fixes on, or "+w.move, "F fixes on"
+	if left := fixerWait(st, w); left.report != "" {
+		w.report, w.needs, w.calls = left.report, left.needs, left.calls
+		switch {
+		case left.class == waits.ClassFixerCalls && st.owned: // the factory takes no answer while the fixes are off (fixWorkAskable)
+			w.move = "F turns the fixes on, then " + left.move
+		case w.calls != nil:
+			w.move, w.moveShort = left.move+"; "+w.move, left.moveShort
+		}
+	}
 	w.since = asksSince(st)
 	return withFixOff(st, n, w), true
+}
+
+// fixingSince is fixingWait since the loop's start.
+func fixingSince(st PRState, n int) prWait {
+	w := fixingWait(st, n)
+	w.since = st.Fix.StartedAt
+	return w
 }
 
 // asksSince is when the first of the changes requests PR st owes an answer

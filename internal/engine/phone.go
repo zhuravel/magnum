@@ -281,14 +281,17 @@ func (e *Engine) fixerHas(ctx context.Context, row phoneRow) bool {
 	if err != nil {
 		return false
 	}
+	if v, ok := e.leaseOf(ctx, pr); ok && v.owned { // the factory's: what magnum held before the handover starts nothing
+		return v.fixing() || v.queued()
+	}
 	if loop, ok, err := e.fixState(ctx, pr.ID); err == nil && ok && loop.Phase == FixPhaseFixing {
 		return true
 	}
-	if raw, ok, err := e.st.GetKV(ctx, KVPRFixHeld(pr.ID)); err == nil && ok && HeldFixTakes(raw, pr.Muted) {
-		return true
+	if raw, ok, err := e.st.GetKV(ctx, KVPRFixHeld(pr.ID)); err == nil && ok {
+		_, off, err := e.fixOff(ctx, pr.ID)
+		return HeldFixTakes(raw, pr.Muted || off || err != nil)
 	}
-	v, ok := e.leaseOf(ctx, pr)
-	return ok && (v.fixing() || v.queued())
+	return false
 }
 
 // sendPhoneRow sends row's message when it is due, one try on a goroutine of

@@ -14224,11 +14224,12 @@ func HeldFixStarts(raw string) string
     budget recovers" for the GitHub budget's, "when claude's pause ends" for the
     fixer's pause.
 
-func HeldFixTakes(raw string, muted bool) bool
+func HeldFixTakes(raw string, stopped bool) bool
     HeldFixTakes reports whether the held fix raw (a KVPRFixHeld value) takes
-    its PR off what waits on you: it does, but for autofix's on a PR you muted
-    since, which its start drops. The board (so `magnum needs`) and the phone's
-    alerts read a held fix through it.
+    its PR off what waits on you: it does, but for autofix's on a PR whose
+    automatic fixes ended since (stopped: you muted it, or its fixes were
+    switched off), which its start drops. Every screen and the phone's alerts
+    read a held fix through it.
 
 func HeldMergeRef(prID int64) string
     HeldMergeRef is the ref that keeps the held merge of the PR whose
@@ -29027,6 +29028,9 @@ type FixLoop struct {
 	// registry older than the column), kept until magnum's flag of the PR
 	// reads back: the factory screen names it as the PR's flag.
 	CodexMark *fixwork.CodexMark
+	// LeaseUntil is when the lease of the daemon at work on it runs out, which
+	// that daemon keeps moving on (zero for none).
+	LeaseUntil time.Time
 }
     FixLoop is the factory's fix work on one of your PRs, as a reader of the
     PR's fix data shows it: the PR, its PR work row (Work, its id), where the
@@ -29131,6 +29135,10 @@ func (l FixLoop) State(role string) fixwork.FixState
     calls of its cycles, what the cycle did to the fixer's conversation, the
     push its settle confirms and what of the other reviewers' items its fixer
     did not get.
+
+func (l FixLoop) Takes() string
+    Takes is Starts for a screen that says who takes the PR: "" also with the
+    PR's fixes off, since the factory's next tick drops the fix in line.
 
 type FixLoops struct {
 	// Has unexported fields.
@@ -40735,31 +40743,35 @@ type Item struct {
 	Keys   []string  `json:"keys,omitempty"`
 	From   string    `json:"lane,omitempty"`
 	Cause  string    `json:"cause,omitempty"`
+	Stays  bool      `json:"-"`
 }
     Item is one thing that waits on you: its stable key (a task's id, "13";
     a PR's key, "example/shop#7"; a PR's key and a staging env whose QA of your
     own PR waits on you, "example/shop#7 QA on void"; "factory:" and a blocker's
     hold key, scrubbed), its kind (KindTask, KindPR, KindFactory, KindPause),
     its line in a toast ("PR-12345 questions", "example/shop#7 your call"),
-    its short wait ("questions", "your call"), its full words ("PR-12345: you:
-    3 questions before coding", "example/shop#7 needs you: fix: …"), the report
-    of the fixer whose loop holds a PR for you (Report, none for any other),
-    its repository, its task's id and PR number when it has them, since when it
-    waits (zero when unknown), the daemon it comes from (Daemon: set by Merge;
-    the factory's needs.json leaves it out), what it is about (Topic: its PR's
-    title or its task's ticket summary as Topic shortens it, "" when neither is
-    known), which every surface shows beside its key, since a key alone does
-    not say which of many tasks it is, and, for an item Merge made of several
-    waits of one PR, each of them with its lane (Waits: "your call (fix)"),
-    which its Wait joins, and its key (Keys, its own first: `magnum goto` finds
-    the item by any of them). From is the lane of its wait when its source knows
+    its short wait ("questions", "your call"), its full words ("PR-12345:
+    you: 3 questions before coding", "example/shop#7 needs you: fix: …"),
+    the report of the fixer whose loop holds a PR for you (Report, none for
+    any other), its repository, its task's id and PR number when it has them,
+    since when it waits (zero when unknown), the daemon it comes from (Daemon:
+    set by Merge; the factory's needs.json leaves it out), what it is about
+    (Topic: its PR's title or its task's ticket summary as Topic shortens it,
+    "" when neither is known), which every surface shows beside its key,
+    since a key alone does not say which of many tasks it is, and, for an item
+    Merge made of several waits of one PR, each of them with its lane (Waits:
+    "your call (fix)"), which its Wait joins, and its key (Keys, its own first:
+    `magnum goto` finds the item by any of them; that of a wait that Stays
+    ends in " changes"). From is the lane of its wait when its source knows
     it better than its key and daemon tell, which Lane gives first: home's
     row of your own PR whose wait is the factory's ("qa" for its staging QA,
     "fix" for what its fix lane left you), on the review side of the list;
     "" for any other, and for an item of several waits, whose Waits name each
     one's. Cause says that only you can end the wait, and why (mustact.go):
     a pause's reason (CauseLogin) or the kind of its PR's attention ("blocked");
-    "" for any other item.
+    "" for any other item. Stays says that no other wait of its PR says this
+    one, so Merge never drops it (a changes request on a PR whose fixes are
+    off); its source sets it, and no file keeps it.
 
 func Merge(factory, review []Item) []Item
     Merge is the factory's items and the review daemon's as one list,
@@ -40771,10 +40783,11 @@ func Merge(factory, review []Item) []Item
     key, name and topic), each wait in Waits with its lane, the words of each,
     the fixer's report. The review side (its registry's waits, the factory
     screen's rows of your own PRs) adds a PR the factory side does not name,
-    its first item; a PR both name keeps the factory's words, and says too
-    that it is in needs_attention (withAttention). A PR named more than once
-    waits since the oldest of its starts. What only you can end comes first,
-    then the oldest wait (Sort).
+    its first item; a PR both name keeps the factory's words, and says too that
+    it is in needs_attention (withAttention); a wait that Stays is joined to
+    them as another of the factory's is. A PR named more than once waits since
+    the oldest of its starts. What only you can end comes first, then the oldest
+    wait (Sort).
 
 func Pause(name, cause string, since, now time.Time) Item
     Pause is the pause of agent kind name for cause (CauseLogin, CauseHooks)
@@ -40806,6 +40819,11 @@ func (it Item) Lane() string
 
 func (it Item) MustAct() bool
     MustAct reports whether only you can end the wait: it has a Cause.
+
+func (it Item) Named(key string) bool
+    Named reports whether key is the item's or that of a wait it joins, the case
+    aside. The key a wait that Stays had beside the PR's other waits still names
+    it once those ended.
 
 func (it Item) PRKey() string
     PRKey is the PR the item is of, as "owner/name#N" with the repository in
@@ -56828,8 +56846,10 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item
     you: <what>"), since the row's wait began as its WAITED cell counts it
     (FactoryRow.Waited), about its title without its key (needyou.Topic),
     your own PR's in the lane of its row's wait (FactoryRow.Lane: the factory's
-    staging QA or fix lane). The list takes every row the screen's builders put
-    there, so the line never says nothing waits while NEEDS YOU lists something.
+    staging QA or fix lane), and one whose reviewer asked for changes while
+    its fixes are off stays beside any other wait of it (needyou.Item.Stays).
+    The list takes every row the screen's builders put there, so the line never
+    says nothing waits while NEEDS YOU lists something.
 
 func HumanAgo(d time.Duration) string
     HumanAgo renders how long ago something happened: "12s ago". Zero or a

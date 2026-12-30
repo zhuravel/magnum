@@ -34,6 +34,38 @@ func TestMergePutsWhatOnlyYouCanEndFirst(t *testing.T) {
 	}
 }
 
+// A wait that nothing else of its PR says (Item.Stays: changes asked for while
+// the fixes are off) stands beside the factory's staging QA of the PR, in one
+// item. The merge dropped it, and the review stood still in silence.
+func TestMergeJoinsAWaitThatStays(t *testing.T) {
+	changes := Item{Key: "example/shop#7", Kind: KindPR, Line: "example/shop#7 rev-ann asked for changes, fixes are off",
+		Wait: "rev-ann asked for changes, fixes are off", Repo: "example/shop", PR: 7, Stays: true}
+	qa := Item{Key: "example/shop#7 QA on void", Kind: KindPR, Line: "example/shop#7 QA on void", Wait: "QA on void", Repo: "example/shop", PR: 7}
+	got := Merge([]Item{qa}, []Item{changes})
+	if want := []string{"QA on void (qa)", changes.Wait + " (review)"}; len(got) != 1 || !slices.Equal(got[0].Waits, want) {
+		t.Errorf("beside a staging QA: %+v, want one item of %q", got, want)
+	}
+	call := Item{Key: "example/shop#7", Kind: KindPR, Line: "example/shop#7 your call", Wait: "your call", Repo: "example/shop", PR: 7}
+	got = Merge([]Item{call}, []Item{changes}) // a key of its own: a nudge that said the call says the changes too
+	if len(got) != 1 || got[0].Key != "example/shop#7" || !slices.Equal(got[0].Keys, []string{"example/shop#7", "example/shop#7 changes"}) {
+		t.Errorf("beside a fixer's call: %+v", got)
+	}
+	if got = Merge(nil, []Item{changes}); !got[0].Named("Example/shop#7 changes") || !got[0].Named("example/shop#7") || got[0].Named("example/shop#7 qa") {
+		t.Errorf("once the call ended, %+v is not named by its key beside the call", got[0])
+	}
+	if call.Named("example/shop#7 changes") {
+		t.Error("the call is named by the key of the changes request that ended")
+	}
+	blocked := AttentionWait("blocked")
+	got = Merge([]Item{qa}, []Item{changes, {Key: "example/shop#7", Kind: KindPR, Wait: blocked, Repo: "example/shop", PR: 7, Cause: "blocked"}})
+	if len(got) != 1 || !slices.Equal(got[0].Waits, []string{blocked + " (review)", "QA on void (qa)", changes.Wait + " (review)"}) {
+		t.Errorf("beside an attention too: %+v", got)
+	}
+	if got = Merge(nil, []Item{changes, {Key: "example/shop#7", Kind: KindPR, Wait: "your move", Repo: "example/shop", PR: 7}}); len(got) != 1 || got[0].Waits != nil || got[0].Wait != changes.Wait {
+		t.Errorf("alone: %+v", got)
+	}
+}
+
 // A PR in needs_attention that another item of the same PR hides keeps its
 // place at the top and says what it needs: home's row of your own PR takes
 // its words (and keeps home's long ones), a factory item says it before

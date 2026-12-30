@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/zhuravel/magnum/internal/needyou"
+	"github.com/zhuravel/magnum/internal/waits"
 )
 
 // factoryWaitsKey is the factory screen's key to the oldest wait on you:
@@ -95,7 +96,9 @@ func (m factoryModel) waitRow(it needyou.Item) (int64, bool) {
 // is yours: yoursOf) and in whole ("<key>: you: <what>"), since the row's
 // wait began as its WAITED cell counts it (FactoryRow.Waited), about its
 // title without its key (needyou.Topic), your own PR's in the lane of its
-// row's wait (FactoryRow.Lane: the factory's staging QA or fix lane). The
+// row's wait (FactoryRow.Lane: the factory's staging QA or fix lane), and
+// one whose reviewer asked for changes while its fixes are off stays beside
+// any other wait of it (needyou.Item.Stays). The
 // list takes every row the screen's builders put there, so the line never
 // says nothing waits while NEEDS YOU lists something.
 func HomeNeeds(rows []FactoryRow) []needyou.Item {
@@ -133,6 +136,7 @@ func HomeNeeds(rows []FactoryRow) []needyou.Item {
 			}
 			name = fmt.Sprintf("%s#%d", repo, n)
 			it.Key, it.Kind, it.From = name, needyou.KindPR, r.Lane
+			it.Stays = r.Class == string(waits.ClassChanges) && r.PR != nil && r.PR.FixOff // no other wait of the PR says it
 		}
 		it.Line, it.Words = name+" "+wait, name+": "+WaitsOnYou+": "+what
 		out = append(out, it)

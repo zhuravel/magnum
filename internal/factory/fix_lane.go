@@ -706,7 +706,8 @@ func offLoopWords(phase, label string) string {
 // row, made when it has none, but for a dry run, which makes none (no row:
 // an idle work with no opt-out). A PR whose handover is not imported yet is
 // refused, a dry run too: the import would write magnum's opt-out over the
-// switch.
+// switch. So is one that went back to magnum since you asked: magnum's own
+// opt-out counts there, and nothing reads the factory's.
 func (e *Engine) switchWork(ctx context.Context, p FixSwitchPayload) (registry.PRWork, error) {
 	read := e.reg.EnsurePRWork
 	if p.DryRun {
@@ -722,7 +723,11 @@ func (e *Engine) switchWork(ctx context.Context, p FixSwitchPayload) (registry.P
 	switch o, ok, err := e.d.Fixes.FixOwner(ctx, p.PRRef); {
 	case err != nil:
 		return w, fmt.Errorf("magnum's owner row of %s cannot be read (%w): nothing was done; ask again", prLabel(p.PRRef), err)
-	case ok && o.Factory() && (!w.FlippedAt.Equal(o.At) || w.ImportedAt.IsZero()):
+	case !ok:
+		return w, fmt.Errorf("magnum fixes %s, not the factory any more: nothing was done; ask again", prLabel(p.PRRef))
+	case !o.Factory():
+		return w, fmt.Errorf("%s is %s to magnum: nothing was done; ask again when magnum has it", prLabel(p.PRRef), o.Owner)
+	case !w.FlippedAt.Equal(o.At) || w.ImportedAt.IsZero():
 		return w, fmt.Errorf("%s's records from magnum are not imported yet: ask again after the factory's next tick", prLabel(p.PRRef))
 	}
 	return w, nil

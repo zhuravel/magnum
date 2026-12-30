@@ -119,10 +119,18 @@ func TestAPRWhoseFixerWorksIsHeldNotEnded(t *testing.T) {
 		"a fix in line":                 {kv(KVPRFixHeld, `{"by":"zhuravel"}`), false, true},
 		"autofix in line":               {kv(KVPRFixHeld, `{"by":"autofix"}`), false, true},
 		"autofix in line on a muted PR": {kv(KVPRFixHeld, `{"by":"autofix"}`), true, false},
-		"the factory's fixer works":     {lease(FixLease{Fixing: true, Phase: FixPhaseFixing}, nil), false, true},
-		"the factory's fix in line":     {lease(FixLease{Queued: true}, nil), false, true},
-		"the factory's fixer does not":  {lease(FixLease{}, nil), false, false},
-		"its lease does not read":       {lease(FixLease{Fixing: true}, errors.New("no")), false, false},
+		"autofix in line, fixes off": {func(h *harness, pr store.PR, _ *fakeLease) {
+			h.e.setKV(h.ctx, KVPRFixHeld(pr.ID), `{"by":"autofix"}`)
+			h.e.setKV(h.ctx, KVPRFixOff(pr.ID), "1")
+		}, false, false},
+		"the factory's fixer works": {lease(FixLease{Fixing: true, Phase: FixPhaseFixing}, nil), false, true},
+		"the factory's fix in line": {lease(FixLease{Queued: true}, nil), false, true},
+		"held before the handover": {func(h *harness, pr store.PR, f *fakeLease) {
+			h.e.setKV(h.ctx, KVPRFixHeld(pr.ID), `{"by":"autofix"}`)
+			lease(FixLease{}, nil)(h, pr, f)
+		}, false, false},
+		"the factory's fixer does not": {lease(FixLease{}, nil), false, false},
+		"its lease does not read":      {lease(FixLease{Fixing: true}, errors.New("no")), false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeLease{}

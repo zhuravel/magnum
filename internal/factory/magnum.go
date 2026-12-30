@@ -331,8 +331,10 @@ type PRState struct {
 	// is magnum's attention (fillOwnedFixer): the row keeps the look's words.
 	// loopNeeds says they are those of the factory's loop held for you
 	// while magnum's row holds no attention yet (fillLoopNeeds), since
-	// loopNeedsAt, the loop's raise.
+	// loopNeedsAt, the loop's raise. fixLeased says the factory's loop holds
+	// a lease that has not run out.
 	owned       bool
+	fixLeased   bool
 	lastError   string
 	heldBeside  bool
 	loopNeeds   bool
@@ -890,7 +892,7 @@ func (m *magnumRegistry) fillMagnumFix(ctx context.Context, st *store.Store, v *
 	switch raw, held, err := st.GetKV(ctx, engine.KVPRFixHeld(pr.ID)); {
 	case err != nil:
 		return err
-	case held && engine.HeldFixTakes(raw, pr.Muted):
+	case held && engine.HeldFixTakes(raw, pr.Muted || v.FixOff):
 		v.FixHeld = engine.HeldFixStarts(raw)
 	}
 	return nil
@@ -976,7 +978,7 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 			continue
 		}
 		loop, _ := loops.Of(v.Ref.Repo, v.Ref.Number)
-		v.FixUnread, v.FixOff, v.FixHeld, v.Defaults = loop.Unread, loop.Off != nil, loop.Starts(), loop.Defaults
+		v.FixUnread, v.FixOff, v.FixHeld, v.Defaults = loop.Unread, loop.Off != nil, loop.Takes(), loop.Defaults
 		v.OffBy = loop.Off
 		v.LocalDefaults = loop.LocalDefaults
 		if loop.Off == nil { // fix_start_trouble.go: failed starts whose run may wait on you
@@ -990,7 +992,7 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 			v.CodexFlag = o.rowWords(m.cfg)
 		}
 		if loop.Running() {
-			v.Fix, v.Fixing = loop.State(m.fixerRole(v.Ref.Repo)), true
+			v.Fix, v.Fixing, v.fixLeased = loop.State(m.fixerRole(v.Ref.Repo)), true, loop.LeaseUntil.After(time.Now())
 		}
 		m.fillOwnedFixer(ctx, st, v, loop)
 		if loop.HeldDiff != "" && v.State == store.PRNeedsAttention {

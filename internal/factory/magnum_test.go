@@ -464,30 +464,35 @@ func TestPRStatesReadsARoundYouForcedOnAMutedPR(t *testing.T) {
 // and so does autofix's on a PR you did not mute; an autofix held before
 // you muted the PR starts nothing, since autofix refuses a muted PR at its
 // start and drops the hold, so it reads as no fix held (the review of
-// 94f895e2, P3-1: the row said magnum's fixer takes the findings).
+// 94f895e2, P3-1: the row said magnum's fixer takes the findings). Fixes
+// switched off after the hold read the same way.
 func TestPRStatesReadsAnAutofixHeldOnAMutedPRAsNoFix(t *testing.T) {
 	l, st := magnumLayout(t)
 	ctx := t.Context()
 	now := time.Now()
 	head := strings.Repeat("ab", 20)
 	for n, c := range map[int]struct {
-		by    string
-		muted bool
-	}{15: {"autofix", true}, 16: {"magnum fix", true}, 17: {"autofix", false}, 18: {"", true}} {
+		by         string
+		muted, off bool
+	}{15: {"autofix", true, false}, 16: {"magnum fix", true, false}, 17: {"autofix", false, false}, 18: {"", true, false},
+		19: {"autofix", false, true}, 20: {"magnum fix", false, true}} {
 		pr := magnumPR(t, st, n, head, nil)
 		if err := st.TransitionPR(ctx, pr.ID, nil, store.PRReviewed, func(u *store.PRUpdate) { u.Set("muted", c.muted) }); err != nil {
 			t.Fatal(err)
 		}
 		setKV(t, st, engine.KVPRFixHeld(pr.ID), map[string]any{"at": now, "head": head, "by": c.by, "why": "github_budget"})
+		if c.off {
+			setKV(t, st, engine.KVPRFixOff(pr.ID), "1")
+		}
 	}
-	refs := []PRRef{{"example/shop", 15}, {"example/shop", 16}, {"example/shop", 17}, {"example/shop", 18}}
+	refs := []PRRef{{"example/shop", 15}, {"example/shop", 16}, {"example/shop", 17}, {"example/shop", 18}, {"example/shop", 19}, {"example/shop", 20}}
 	views, err := NewMagnum(l, openWatchConfig()).PRStates(ctx, refs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, ref := range refs {
 		want := "when the GitHub budget recovers"
-		if ref.Number == 15 {
+		if ref.Number == 15 || ref.Number == 19 {
 			want = ""
 		}
 		if got := views[ref].FixHeld; got != want {

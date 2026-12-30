@@ -420,7 +420,7 @@ func TestAPublishedTasksRowFollowsItsPR(t *testing.T) {
 				Long: "PR #4540 closed without a merge: reopen it, or x drops the task"}},
 		"fix off": {func(v *PRState) {
 			v.HasOpen, v.Open = true, verdict(engine.OpenOff, "fix is off (F)")
-			v.Open.Off = engine.OpenOffFixOff
+			v.Open.Off, v.FixOff = engine.OpenOffFixOff, true
 		}, nil, tui.GroupWaits, tui.MarkWaits,
 			tui.WaitsOn{Who: "magnum", What: "review of #4540", Long: "review of #4540 · fix is off for #4540 (F turns it on)"}},
 		"a draft": {func(v *PRState) {

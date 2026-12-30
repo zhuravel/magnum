@@ -8,6 +8,7 @@ import (
 
 	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
+	"github.com/zhuravel/magnum/internal/fixwork"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/pipeline"
 	"github.com/zhuravel/magnum/internal/store"
@@ -289,9 +290,10 @@ func TestANextFixCycleWaitsForTheGitHubBudget(t *testing.T) {
 	}
 }
 
-// An autofix below the floor is held as `magnum fix` would be, and starts
-// once the budget recovers.
-func TestAnAutofixBelowTheFloorStartsOnceTheBudgetRecovers(t *testing.T) {
+// heldAutofix is a harness whose PR 2 has an autofix that the GitHub budget
+// holds for another 30 minutes.
+func heldAutofix(t *testing.T) (*harness, store.PR) {
+	t.Helper()
 	h, git := autofixHarness(t, "zhuravel", findings(map[string]int{"P2": 2}, "COMMENTED"))
 	fixer(h, git, "", func(run store.Run) string { return fixReport(run.ID, "nothing", fixReplied, "none") })
 	h.rd.mu.Lock()
@@ -316,7 +318,13 @@ func TestAnAutofixBelowTheFloorStartsOnceTheBudgetRecovers(t *testing.T) {
 	if !ok || !strings.Contains(raw, `"by":"autofix"`) {
 		t.Fatalf("held fix = %q, %v; want the autofix held", raw, ok)
 	}
+	return h, pr
+}
 
+// An autofix below the floor is held as `magnum fix` would be, and starts
+// once the budget recovers.
+func TestAnAutofixBelowTheFloorStartsOnceTheBudgetRecovers(t *testing.T) {
+	h, pr := heldAutofix(t)
 	h.advance(31 * time.Minute)
 	h.tick()
 	if n := len(h.fixRuns(pr.ID)); n != 1 {
@@ -324,6 +332,28 @@ func TestAnAutofixBelowTheFloorStartsOnceTheBudgetRecovers(t *testing.T) {
 	}
 	if by := h.fixStartBy(); by != "autofix" {
 		t.Errorf("the loop was started by %q, want autofix", by)
+	}
+}
+
+// A fix you ask for takes the place of an autofix held on the PR. It was
+// answered "held already", and with the PR's fixes off the start then
+// dropped it, as it drops an autofix.
+func TestYourFixTakesThePlaceOfAHeldAutofix(t *testing.T) {
+	h, pr := heldAutofix(t)
+	h.fix(FixPayload{Off: true, OffAt: fixwork.OffAtTerminal})
+	h.handle()
+	if raw, _ := kvValue(h, KVPRFixHeld(pr.ID)); !strings.Contains(raw, `"by":"autofix"`) {
+		t.Fatalf("held fix = %q once the fixes are off; want the autofix still held", raw)
+	}
+	id := h.fix(FixPayload{})
+	h.handle()
+	if res := h.wantDone(id); !strings.HasPrefix(res, "held in place of autofix's; the fix of ") || !strings.Contains(res, " starts when the GitHub budget recovers if ") {
+		t.Fatalf("magnum fix beside a held autofix = %q", res)
+	}
+	h.advance(31 * time.Minute)
+	h.tick()
+	if n, by := len(h.fixRuns(pr.ID)), h.fixStartBy(); n != 1 || by != "magnum fix" {
+		t.Errorf("fix runs after the recovery = %d, started by %q; want yours", n, by)
 	}
 }
 

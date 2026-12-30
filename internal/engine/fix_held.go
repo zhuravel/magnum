@@ -72,12 +72,13 @@ func HeldFixStarts(raw string) string {
 }
 
 // HeldFixTakes reports whether the held fix raw (a KVPRFixHeld value) takes
-// its PR off what waits on you: it does, but for autofix's on a PR you muted
-// since, which its start drops. The board (so `magnum needs`) and the phone's
-// alerts read a held fix through it.
-func HeldFixTakes(raw string, muted bool) bool {
+// its PR off what waits on you: it does, but for autofix's on a PR whose
+// automatic fixes ended since (stopped: you muted it, or its fixes were
+// switched off), which its start drops. Every screen and the phone's alerts
+// read a held fix through it.
+func HeldFixTakes(raw string, stopped bool) bool {
 	var h heldFix
-	return !muted || json.Unmarshal([]byte(raw), &h) != nil || h.By != AutofixBy
+	return !stopped || json.Unmarshal([]byte(raw), &h) != nil || h.By != AutofixBy
 }
 
 // heldKind is the paused agent kind a pause hold waits for, in words.
@@ -116,7 +117,8 @@ var kindFixDropped = notify.Kind{One: "held fix dropped", Many: "held fixes drop
 // (fixBy; autofixBy for an autofix the floor held, which answers nobody).
 // The PR joins drainHeld (budgetHeld for the floor), so a drain lifted
 // without a restart (the budget's recovery) starts it too. One request is
-// held per PR: another answers that it is held already. A dry run (the
+// held per PR: another answers that it is held already, and yours takes the
+// place of an autofix's. A dry run (the
 // request's or the daemon's) says it would hold it and holds nothing.
 func (e *Engine) holdFix(ctx context.Context, pr store.PR, dry bool, by string, hold fixHold) (string, error) {
 	job := hold.job
@@ -139,13 +141,26 @@ func (e *Engine) holdFix(ctx context.Context, pr store.PR, dry bool, by string, 
 		when, why, cause, what = "once the GitHub budget of "+hold.low.identity+" recovers", hold.low.text(), hold.low.text(), "until the GitHub budget recovers"
 		rec.Why = heldBudget
 	}
-	stands := fmt.Sprintf("the fix of %s starts %s if the review on %s still stands", label, when, textx.ShortSHA(job.review.SHA))
+	starts := func(when string) string {
+		return fmt.Sprintf("the fix of %s starts %s if the review on %s still stands", label, when, textx.ShortSHA(job.review.SHA))
+	}
+	stands := starts(when)
 	if dry {
 		e.rec.Record(ctx, job.subject(), "fix", "hold the fix of "+label+" "+what)
 		return "dry run: would hold the fix " + what + " (" + why + "): " + stands, nil
 	}
 	key := KVPRFixHeld(pr.ID)
 	if h, ok, err := readKVJSON[heldFix](ctx, e, key, "held fix"); err == nil && ok {
+		if h.By == autofixBy && by != autofixBy { // yours from now on: its start asks nothing of autofix, which a mute and fixes off end
+			h.At, h.Head, h.By = rec.At, rec.Head, rec.By
+			if err := writeKVJSON(ctx, e, key, "held fix", h); err != nil {
+				return "", fmt.Errorf("%s: autofix's fix is held, and yours could not take its place: %w", label, err)
+			}
+			if b, err := json.Marshal(h); err == nil { // it waits for what autofix's waited for, whatever holds a fix now
+				stands = starts(HeldFixStarts(string(b)))
+			}
+			return "held in place of autofix's; " + stands, nil
+		}
 		return fmt.Sprintf("held already (asked %s); %s", h.At.Local().Format("15:04"), stands), nil
 	}
 	if err := e.ownerRefusal(ctx, label, pr.ID); err != nil { // fix_owner.go: a held fix is one a fixer starts from

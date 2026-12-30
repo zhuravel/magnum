@@ -140,6 +140,9 @@ type FixLoop struct {
 	// registry older than the column), kept until magnum's flag of the PR
 	// reads back: the factory screen names it as the PR's flag.
 	CodexMark *fixwork.CodexMark
+	// LeaseUntil is when the lease of the daemon at work on it runs out, which
+	// that daemon keeps moving on (zero for none).
+	LeaseUntil time.Time
 }
 
 // Busy reports whether the loop holds an agent or a push (fixing,
@@ -191,6 +194,15 @@ func (l FixLoop) Starts() string {
 		}
 	}
 	return fixwork.QueuedFixNextTick
+}
+
+// Takes is Starts for a screen that says who takes the PR: "" also with the
+// PR's fixes off, since the factory's next tick drops the fix in line.
+func (l FixLoop) Takes() string {
+	if l.Off != nil {
+		return ""
+	}
+	return l.Starts()
 }
 
 // Starting reports whether the loop waits to start: in phase fixing with
@@ -323,7 +335,7 @@ const unreadMax = 200
 
 // fixLoopColumns are the pr_work columns ReadFixLoops reads, as the
 // factory's schema names them; a registry that lacks one reads it as NULL.
-var fixLoopColumns = []string{"id", "repo", "number", "fix_off", "phase", "phase_at", "head", "cycle", "cap", "ledger_json", "codex_mark"}
+var fixLoopColumns = []string{"id", "repo", "number", "fix_off", "phase", "phase_at", "head", "cycle", "cap", "ledger_json", "codex_mark", "lease_until"}
 
 // ReadFixLoops reads the factory's fix loops of prs from layout l: the
 // registry (Layout.FactoryDB) opened once, read only and never migrated,
@@ -435,14 +447,17 @@ func tableColumns(ctx context.Context, db querier, table string) (map[string]boo
 // raise (lookRaise).
 func scanFixLoop(rows *sql.Rows) (FixLoop, error) {
 	var id, number, cycle, capN sql.NullInt64
-	var repo, off, phase, phaseAt, head, ledger, mark sql.NullString
-	if err := rows.Scan(&id, &repo, &number, &off, &phase, &phaseAt, &head, &cycle, &capN, &ledger, &mark); err != nil {
+	var repo, off, phase, phaseAt, head, ledger, mark, lease sql.NullString
+	if err := rows.Scan(&id, &repo, &number, &off, &phase, &phaseAt, &head, &cycle, &capN, &ledger, &mark, &lease); err != nil {
 		return FixLoop{}, err
 	}
 	fl := FixLoop{PR: PR{Repo: repo.String, Number: int(number.Int64)}, Work: id.Int64, Phase: phase.String, Head: head.String,
 		Cycle: int(cycle.Int64), Cap: int(capN.Int64)}
 	if phaseAt.String != "" {
 		fl.PhaseAt, _ = store.ParseTime(phaseAt.String)
+	}
+	if lease.String != "" {
+		fl.LeaseUntil, _ = store.ParseTime(lease.String)
 	}
 	if off.String != "" {
 		fl.Off = &fixwork.FixOff{}

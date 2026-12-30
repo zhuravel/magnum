@@ -56,14 +56,18 @@ const (
 // its key, since a key alone does not say which of many tasks it is, and,
 // for an item Merge made of several waits of one PR, each of them with its
 // lane (Waits: "your call (fix)"), which its Wait joins, and its key (Keys,
-// its own first: `magnum goto` finds the item by any of them). From is the
+// its own first: `magnum goto` finds the item by any of them; that of a wait
+// that Stays ends in " changes"). From is the
 // lane of its wait when its source knows it better than its key and daemon
 // tell, which Lane gives first: home's row of your own PR whose wait is the
 // factory's ("qa" for its staging QA, "fix" for what its fix lane left
 // you), on the review side of the list; "" for any other, and for an item
 // of several waits, whose Waits name each one's. Cause says that only you
 // can end the wait, and why (mustact.go): a pause's reason (CauseLogin) or
-// the kind of its PR's attention ("blocked"); "" for any other item.
+// the kind of its PR's attention ("blocked"); "" for any other item. Stays
+// says that no other wait of its PR says this one, so Merge never drops it
+// (a changes request on a PR whose fixes are off); its source sets it, and
+// no file keeps it.
 type Item struct {
 	Key    string    `json:"key"`
 	Kind   string    `json:"kind"`
@@ -81,6 +85,7 @@ type Item struct {
 	Keys   []string  `json:"keys,omitempty"`
 	From   string    `json:"lane,omitempty"`
 	Cause  string    `json:"cause,omitempty"`
+	Stays  bool      `json:"-"`
 }
 
 // Parts are the item's name and its short wait as a line shows them apart:
@@ -271,7 +276,8 @@ func (l List) Oldest() (Item, bool) {
 // the words of each, the fixer's report. The review side (its registry's
 // waits, the factory screen's rows of your own PRs) adds a PR the factory
 // side does not name, its first item; a PR both name keeps the factory's
-// words, and says too that it is in needs_attention (withAttention). A PR
+// words, and says too that it is in needs_attention (withAttention); a wait
+// that Stays is joined to them as another of the factory's is. A PR
 // named more than once waits since the oldest of its starts. What only you
 // can end comes first, then the oldest wait (Sort).
 func Merge(factory, review []Item) []Item {
@@ -298,6 +304,10 @@ func Merge(factory, review []Item) []Item {
 		it.Daemon = DaemonReview
 		k := subject(it)
 		if i, ok := at[k]; ok { // the factory's words, or the review side's first
+			if it.Stays && groups[i][0].Daemon == DaemonFactory {
+				groups[i] = append(groups[i], it)
+				continue
+			}
 			groups[i][0].Since = older(groups[i][0].Since, it.Since)
 			if _, has := hidden[i]; !has && it.MustAct() && !groups[i][0].MustAct() {
 				hidden[i] = it
@@ -340,7 +350,11 @@ func joined(g []Item) Item {
 		if lane := p.Lane(); lane != "" {
 			wait += " (" + lane + ")"
 		}
-		out.Waits, out.Keys = append(out.Waits, wait), append(out.Keys, p.Key)
+		key := p.Key
+		if p.Stays { // apart from the PR's other wait of that key, which the nudges may have said already
+			key += changesKey
+		}
+		out.Waits, out.Keys = append(out.Waits, wait), append(out.Keys, key)
 		if p.Words != "" {
 			words = append(words, p.Words)
 		}
@@ -351,6 +365,17 @@ func joined(g []Item) Item {
 	out.Line = name + " " + out.Wait
 	return out
 }
+
+// Named reports whether key is the item's or that of a wait it joins, the
+// case aside. The key a wait that Stays had beside the PR's other waits
+// still names it once those ended.
+func (it Item) Named(key string) bool {
+	return strings.EqualFold(it.Key, key) || it.Stays && strings.EqualFold(it.Key+changesKey, key) ||
+		slices.ContainsFunc(it.Keys, func(k string) bool { return strings.EqualFold(k, key) })
+}
+
+// changesKey ends the key of a wait that Stays beside the PR's others.
+const changesKey = " changes"
 
 // older is the older of two starts, a known one over none.
 func older(a, b time.Time) time.Time {

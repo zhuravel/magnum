@@ -153,12 +153,21 @@ func TestADropThatCannotRemoveTheRecordDropsNothing(t *testing.T) {
 // factory has none; the switches themselves do as before.
 func TestTheSwitchsDryRunsChangeNothing(t *testing.T) {
 	r := newSettleRig(t)
+	if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR, DryRun: true}); q.State != registry.RequestFailed ||
+		!strings.HasPrefix(q.Result, "magnum fixes example/shop#7, not the factory") {
+		t.Fatalf("the dry run of off on a PR magnum fixes: %s %q", q.State, q.Result)
+	}
+	if _, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number); err == nil {
+		t.Fatal("the dry run of off made a PR work row")
+	}
+	r.fixes.handOver(shopPR)
+	r.tick()
 	if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR, DryRun: true}); q.State != registry.RequestDone ||
 		q.Result != "dry run: would switch fix off for example/shop#7" {
 		t.Fatalf("the dry run of off: %s %q", q.State, q.Result)
 	}
-	if _, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number); err == nil {
-		t.Fatal("the dry run of off made a PR work row")
+	if w, err := r.reg.PRWorkOf(r.ctx, shopPR.Repo, shopPR.Number); err != nil || w.FixOff != nil {
+		t.Fatalf("after the dry run of off: %+v, %v; want no opt-out", w, err)
 	}
 	if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone ||
 		q.Result != "the factory no longer fixes example/shop#7" {

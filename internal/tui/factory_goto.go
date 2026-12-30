@@ -55,7 +55,7 @@ func gotoIn(l *needyou.List, want needyou.Item) (needyou.Item, bool) {
 	if l == nil {
 		return needyou.Item{}, false
 	}
-	if i := slices.IndexFunc(l.Items, func(x needyou.Item) bool { return x.Key == want.Key || slices.Contains(x.Keys, want.Key) }); i >= 0 {
+	if i := slices.IndexFunc(l.Items, func(x needyou.Item) bool { return x.Named(want.Key) }); i >= 0 {
 		return l.Items[i], true
 	}
 	if pr := want.PRKey(); pr != "" && !strings.Contains(want.Key, " ") {

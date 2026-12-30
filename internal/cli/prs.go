@@ -1010,7 +1010,7 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 	}
 	if loop, factory, unread := owners.of(r.PRID, full, r.Number); factory {
 		role, login := factoryFixer(cfg, full)
-		row.Fixing, row.FixLoop, row.FixOff, row.FixHeld = loop.Short(role), loop.Running(), loop.Off != nil, loop.Starts()
+		row.Fixing, row.FixLoop, row.FixOff, row.FixHeld = loop.Short(role), loop.Running(), loop.Off != nil, loop.Takes()
 		row.FixOffBy = boardOffBy(loop.Off)
 		if row.Fixing == "" && panes.byFactory(loop.Work, role) {
 			row.Fixing = fixerAtWork(role)
@@ -1022,7 +1022,7 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 		return
 	}
 	row.Fixing, row.FixLoop, row.FixOff, row.FixOffBy = boardFix(ctx, st, r.PRID)
-	row.FixHeld = boardFixHeld(ctx, st, r)
+	row.FixHeld = boardFixHeld(ctx, st, r, row.FixOff)
 	if role := magnumFixer(cfg, full); row.Fixing == "" && panes.byMagnum(r.PRID, role) {
 		row.Fixing = fixerAtWork(role)
 	}
@@ -1075,11 +1075,12 @@ func boardOffBy(o *engine.FixOff) string {
 
 // boardFixHeld is when the fix magnum holds for the board's PR r starts
 // (engine.KVPRFixHeld, in engine.HeldFixStarts' words), "" when none is
-// held, for an autofix held on a PR you muted since (its start drops it),
-// and when the registry cannot say: the factory's PRState.FixHeld.
-func boardFixHeld(ctx context.Context, st *store.Store, r store.BoardRow) string {
+// held, for an autofix held on a PR you muted, or whose fixes were switched
+// off, since (its start drops it), and when the registry cannot say: the
+// factory's PRState.FixHeld.
+func boardFixHeld(ctx context.Context, st *store.Store, r store.BoardRow, off bool) string {
 	raw, ok, err := st.GetKV(ctx, engine.KVPRFixHeld(r.PRID))
-	if err != nil || !ok || !engine.HeldFixTakes(raw, r.Muted) {
+	if err != nil || !ok || !engine.HeldFixTakes(raw, r.Muted || off) {
 		return ""
 	}
 	return engine.HeldFixStarts(raw)

@@ -51635,6 +51635,25 @@ beside calls alone, and the raise's words come before the call's, so the raise h
     (one more wait for a pause that ends by itself). Rejected: an end by time alone (a review inside the hour would wait
     for the rest of it) or by a review alone (a PR nobody reviews again would stay off).
 
+- **A changes request with the fixes off gives way to a fix you asked for, and hides nothing else** (2026-12-31, amends
+  "A switch-off by an agent session is no decision of yours"). A closing review of that change found five faults in it.
+  - A fix you ask for (`magnum fix`) runs on a PR whose fixes are off. While its fixer works, or waits in line, the PR
+    waits on that, not on you. Magnum's re-review of the push answers no reviewer, so there the changes request shows.
+  - The fixer's report and call card stay on the row: enter answers its calls, and the words stay the reviewer's.
+  - The wait reads your recorded opt-out alone. Right after F switched the fixes on, the look's last verdict still said
+    off, and the row offered F to switch them on, which would have switched them off.
+  - `magnum needs` joins the wait to the factory's staging QA of the same PR (`needyou.Item.Stays`); the merge dropped it.
+  - A switch asked of the factory for a PR that went back to magnum meanwhile is refused. It was answered with yes, while
+    magnum went on fixing.
+  - An automatic fix held or in line when its PR's fixes were switched off takes the PR off no list: its start drops it. A
+    fix you asked for by hand (`magnum fix`) still does.
+  - On a PR the factory fixes, the move is F and then the answer: it takes no answer while the fixes are off.
+  - Joined to a fixer's call, the wait keeps a key of its own (`… changes`), so a nudge that said the call says it too.
+  - `magnum fix` takes the place of an automatic fix held on the PR. It was answered "held already", and the start then
+    dropped it, since the fixes were off.
+  - The factory's fixer counts as at work only under a lease that has not run out, so a factory that stopped hides no wait.
+  - A thread magnum stopped arguing in is said in the same line, since the list shows one item per PR.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
