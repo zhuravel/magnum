@@ -22,6 +22,7 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -254,13 +255,18 @@ func doctorSSHNeedsTarget(argv []string) (doctorSSHTarget, bool) {
 	return doctorSSHTarget{name: name, args: slices.Clone(args)}, name != ""
 }
 
-// doctorConfigLines are the keys and values of `git config
-// --get-regexp`'s lines ("key value"), those with no value left out.
+// doctorURLLine is one line of `git config --get-regexp` for a URL's key: the
+// key ends at its variable's name, since a remote's or submodule's name may
+// hold spaces.
+var doctorURLLine = regexp.MustCompile(`^(.+?\.(?:push)?url) +(\S.*)$`)
+
+// doctorConfigLines are the keys and values of `git config --get-regexp`'s
+// lines ("key value") for url and pushurl, those with no value left out.
 func doctorConfigLines(out string) [][2]string {
 	var kvs [][2]string
 	for line := range strings.Lines(out) {
-		if k, v, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.TrimSpace(v) != "" {
-			kvs = append(kvs, [2]string{k, strings.TrimSpace(v)})
+		if m := doctorURLLine.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			kvs = append(kvs, [2]string{m[1], m[2]})
 		}
 	}
 	return kvs

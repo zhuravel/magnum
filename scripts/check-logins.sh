@@ -22,7 +22,9 @@ if [ -z "$db" ]; then # the checkout's registry (MAGNUM_HOME), else the installe
 fi
 mode="${1:-}"
 theirs="$data/server-logins"
-[ "$mode" != --list ] && [ -f "$theirs" ] || theirs=/dev/null
+if [ "$mode" = --list ] || { [ ! -e "$theirs" ] && [ ! -L "$theirs" ]; }; then
+  theirs=/dev/null
+fi
 have=1
 if [ ! -f "$db" ] || ! command -v sqlite3 >/dev/null 2>&1; then
   have=0

@@ -165,7 +165,7 @@ func TestAnOddSnoozeOfTheServerNeverSilencesTheNudges(t *testing.T) {
 		{"past the longest snooze", jsonTime(time.Date(2026, 12, 17, 14, 0, 0, 0, time.Local)), false},
 		{"over", jsonTime(time.Date(2026, 12, 10, 11, 0, 0, 0, time.Local)), false},
 		{"null", `null`, false},
-		{"an offset of a day", `"2026-12-11T13:00:00+24:00"`, true},
+		{"an offset of a day", `"` + time.Date(2026, 12, 10, 13, 0, 0, 0, time.Local).In(time.FixedZone("", 24*60*60)).Format(time.RFC3339) + `"`, true},
 		{"the longest, from a clock ahead", jsonTime(time.Date(2026, 12, 17, 12, 5, 0, 0, time.Local)), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

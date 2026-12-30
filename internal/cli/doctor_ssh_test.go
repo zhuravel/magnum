@@ -170,6 +170,13 @@ func TestDoctorJudgesTheURLGitReallyUses(t *testing.T) {
 		t.Errorf("a submodule the clone itself sets to ssh = %+v (checks %v), want its key checked", c, m)
 	}
 
+	const spaced = "ssh://git@github.com/example/lib.git"
+	m = check("remote.origin.url "+https+"\n", "submodule.shared lib.url "+libs+"\n", map[string]string{
+		"config --get-regexp ^submodule\\..*\\.url$": "submodule.shared lib.url " + spaced, "ls-remote --get-url -- " + spaced: spaced})
+	if c := m["ssh host github.com"]; c.Status != doctorPass {
+		t.Errorf("a submodule with a space in its name, set to ssh = %+v, want its host checked", m)
+	}
+
 	m = check(sshRemote, sshLib, nil) // no answer from git
 	if c := m["ssh key"]; !strings.Contains(c.Detail, "the remotes of") || !strings.Contains(c.Detail, "the submodules of") {
 		t.Errorf("URLs git does not say = %+v (checks %v), want both as the config has them", c, m)
