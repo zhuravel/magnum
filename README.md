@@ -11372,7 +11372,7 @@ terminal-notifier > Allow.
 
 `magnum nudge snooze 1h` (any duration up to 7 days) holds the voice and the notifications; `magnum nudge snooze
 off` ends the hold. `Z` on the PR board and on the factory screen asks y/N, then snoozes them for an hour; a longer
-snooze already set is kept. While `enabled` is false, `Z` says that the nudges are not available. While they are
+snooze already set is kept. On a Mac with `enabled` false, `Z` says that the nudges are not available. While they are
 snoozed, the red line ends with `nudges snoozed till 14:30`. `magnum nudge status` says whether they are on, the
 LaunchAgent, the last pass, the snooze (and on which machine it was made), whether it is quiet now, whether a call
 is on now (with `on_call_command` set), whether another app plays sound now (with `audio_playing_command` set), and
@@ -11397,8 +11397,8 @@ a list of another shape), and once more when the command gives a list again. It 
 `magnum nudge status` runs the command and says that the list is unknown, and why. A list from the server without
 the factory's part counts as a factory daemon that does not run, which the log says once.
 
-A snooze made on the server holds the nudges on the Mac too. `Z` on both screens (while `[nudge] enabled` is true
-there) and `magnum nudge snooze` run on the server, so they snooze the server. `magnum needs --json` gives that
+A snooze made on the server holds the nudges on the Mac too. `Z` on both screens (also with `[nudge]
+enabled` false there) and `magnum nudge snooze` run on the server, so they snooze the server. `magnum needs --json` gives that
 snooze as `nudges_snoozed_until`, and each pass on the Mac reads it. The nudges are silent until both the server's
 snooze and the Mac's own are over. `magnum nudge snooze off` ends the snooze of the machine it runs on: on the
 server, the Mac's nudges go on at their next pass. While `needs_command` gives no list, the last snooze that the

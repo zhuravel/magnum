@@ -738,10 +738,10 @@ func runNudgeUninstall(c *Context, dry bool, pos []string) int {
 // screenNudges are the screens' reader of the nudges' snooze (for the
 // waits line) and their Z: a snooze of tui.NudgeSnoozeFor from now, or
 // the snooze already set when it lasts longer (Z never cuts
-// `magnum nudge snooze 1d` short). Both are nil while [nudge] enabled is
-// false: the screens then say the nudges are not available.
+// `magnum nudge snooze 1d` short). Both are nil where nothing holds for a
+// snooze (nudgesHeard): the screens then say the nudges are not available.
 func screenNudges(c *Context) (snoozed func() time.Time, snooze func(context.Context) (time.Time, error)) {
-	if !c.Config.Nudge.Enabled {
+	if !nudgesHeard(c) {
 		return nil, nil
 	}
 	snoozed = func() time.Time { return screenNudgeSnoozed(c, nudgeSys.now()) }
@@ -755,10 +755,17 @@ func screenNudges(c *Context) (snoozed func() time.Time, snooze func(context.Con
 	return snoozed, snooze
 }
 
+// nudgesHeard reports whether some nudges hold for a snooze made here: those
+// of this machine ([nudge] enabled), or, off macOS, those of a Mac that reads
+// the list here (needs_command). A server runs no nudges of its own, so
+// [nudge] is off in its config, and it does not know who reads its list.
+func nudgesHeard(c *Context) bool { return c.Config.Nudge.Enabled || !execx.OnMac() }
+
 // screenNudgeSnoozed is until when the nudges are snoozed, for the screens'
-// waits line; zero when they are not, and while [nudge] enabled is false.
+// waits line; zero when they are not, and where no nudges hold for it
+// (nudgesHeard).
 func screenNudgeSnoozed(c *Context, now time.Time) time.Time {
-	if !c.Config.Nudge.Enabled {
+	if !nudgesHeard(c) {
 		return time.Time{}
 	}
 	return nudgeSnoozedUntil(c.Layout, now)

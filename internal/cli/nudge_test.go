@@ -836,10 +836,11 @@ func TestARefusedNotificationLeavesTheSoundToTheFirstThatShows(t *testing.T) {
 	}
 }
 
-// Z on the screens: nothing while [nudge] enabled is false (the screens
-// then say the nudges are not available, and the waits line says no
+// Z on the screens of a Mac: nothing while [nudge] enabled is false (the
+// screens then say the nudges are not available, and the waits line says no
 // snooze), and a snooze already longer than an hour is kept, not cut.
 func TestTheScreensSnoozeIsOffWithTheNudgesAndKeepsALongerOne(t *testing.T) {
+	t.Cleanup(execx.SetHostOS("darwin"))
 	h := newNudgeHarness(t)
 	c := loaded(t, h.ctx)
 	snoozed, snooze := screenNudges(c)
@@ -865,6 +866,27 @@ func TestTheScreensSnoozeIsOffWithTheNudgesAndKeepsALongerOne(t *testing.T) {
 	}
 	if got := screenNudgeSnoozed(c, h.now); !got.IsZero() {
 		t.Errorf("the factory screen's waits line says a snooze till %v while the nudges are off", got)
+	}
+}
+
+// A server runs no nudges, so [nudge] is off in its config, and Z on its
+// screens is there all the same: the Mac that reads its list holds for the
+// snooze, and the waits line says it.
+func TestZOnAServersScreensSnoozesTheMacsNudges(t *testing.T) {
+	t.Cleanup(execx.SetHostOS("linux"))
+	h := newNudgeHarness(t)
+	c := loaded(t, h.ctx)
+	c.Config.Nudge.Enabled = false
+	snoozed, snooze := screenNudges(c)
+	if snoozed == nil || snooze == nil {
+		t.Fatal("Z is not available on a server, whose nudges run on the Mac")
+	}
+	want := h.now.Add(time.Hour)
+	if until, err := snooze(t.Context()); err != nil || !until.Equal(want) || !snoozed().Equal(want) {
+		t.Errorf("Z: %v %v, the board's waits line %v; want %v", until, err, snoozed(), want)
+	}
+	if got := screenNudgeSnoozed(c, h.now); !got.Equal(want) {
+		t.Errorf("the factory screen's waits line: %v, want %v", got, want)
 	}
 }
 

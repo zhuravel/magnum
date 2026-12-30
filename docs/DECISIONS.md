@@ -30748,11 +30748,14 @@ skill versions); people add theirs to the sections before it, at the end of the 
     days is the most that `magnum nudge snooze` takes, and the 15 minutes are for a server whose clock runs ahead. It is
     ignored and not cut to 7 days: a cut would start anew at each pass and silence the nudges for ever.
   - A server of an older build gives no field, and an older build on the Mac ignores it: both work as before.
+  - `Z` was not available where `[nudge] enabled` is false, and a server runs no nudges, so its config has them off. Off
+    macOS `Z` is there all the same: only a Mac that reads the list can hear nudges then. The server does not know whether
+    one does.
   - Rejected: a `snooze_command` that the Mac runs, or a `nudge snooze` on the Mac that writes to the server (one more
     key or one more way into the server, for a value that the list can carry).
   - Tests: TestNeedsJSONCarriesTheSnoozeOfItsMachine, TestTheNudgesHoldForTheSnoozeOfTheServer,
-    TestAnOddSnoozeOfTheServerNeverSilencesTheNudges, TestTheServersSnoozeStandsWhileNeedsCommandFails and
-    TestNudgeStatusSaysWhereTheSnoozeComesFrom.
+    TestAnOddSnoozeOfTheServerNeverSilencesTheNudges, TestTheServersSnoozeStandsWhileNeedsCommandFails,
+    TestNudgeStatusSaysWhereTheSnoozeComesFrom and TestZOnAServersScreensSnoozesTheMacsNudges.
 - **Doctor judges the URL that git uses, not the one in the configuration** (2026-12-30). The SSH checks took a main
   clone's remotes and submodules from the raw values of `git config` and `.gitmodules`. A server with no ssh key has
   `url."https://github.com/".insteadOf = git@github.com:`, so git reaches them over HTTPS, and doctor still failed with "no
