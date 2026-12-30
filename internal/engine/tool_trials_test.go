@@ -3,10 +3,13 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/zhuravel/magnum/internal/agents"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
@@ -117,6 +120,240 @@ func TestAToolTrialLooksForRoomAgainWhenItStarts(t *testing.T) {
 	h.settle()
 	if got := triesOf(h); len(got) != 0 {
 		t.Fatalf("trials = %v", got)
+	}
+}
+
+// holdIdle has a PR of its own hold the slot name, last used idle ago.
+func holdIdle(h *harness, name string, n int, idle time.Duration) {
+	h.t.Helper()
+	repo, err := h.st.UpsertRepo(h.ctx, store.Repo{NodeID: "R_1", Owner: "talkable", Name: "talkable", WatchOwner: "talkable", Mode: store.RepoModePool})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	up, err := h.st.UpsertPRFromGitHub(h.ctx, store.GitHubPR{RepoID: repo.ID, NodeID: fmt.Sprintf("PR_%d", n), Number: n,
+		URL: fmt.Sprintf("https://github.com/talkable/talkable/pull/%d", n), HeadSHA: fmt.Sprintf("a%d", n), GHState: store.GHOpen,
+		InitialState: store.PRReviewed, Identity: "zhuravel"})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	sl := h.slot(name)
+	if _, err := h.st.AssignSlot(h.ctx, up.PR.ID, sl.ID); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.st.TransitionSlot(h.ctx, sl.ID, []string{store.SlotClaimed}, store.SlotHeld, func(u *store.SlotUpdate) {
+		u.Set("last_used_at", h.clock.Now().Add(-idle))
+	}); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// A pool whose slots are all held by reviewed PRs never had two free ones, so
+// it never tried a version. The slots idle for a day, the longest idle first,
+// give the room, and no more of them than the trial needs; once a day at
+// most.
+func TestAFullPoolMakesRoomForAToolTrial(t *testing.T) {
+	h := trialHarness(t)
+	addPoolSlot(h, 3)
+	addPoolSlot(h, 4)
+	holdIdle(h, "review1", 101, time.Hour)
+	holdIdle(h, "review2", 102, 26*time.Hour)
+	holdIdle(h, "review3", 103, 50*time.Hour)
+	holdIdle(h, "review4", 104, 30*time.Hour)
+	lookForTools(h)
+	if got := triesOf(h); len(got) != 1 || got[0] != "try:review3:ruby:4.1.0" && got[0] != "try:review4:ruby:4.1.0" {
+		t.Fatalf("trials = %v, want one in a slot it freed", got)
+	}
+	for name, want := range map[string]string{"review1": store.SlotHeld, "review2": store.SlotHeld, "review3": store.SlotFree, "review4": store.SlotFree} {
+		if got := h.slot(name).State; got != want {
+			t.Errorf("%s is %s, want %s", name, got, want)
+		}
+	}
+	ev := h.events("slot.evict")
+	if len(ev) != 2 || !strings.Contains(ev[0].Message, "review3") || !strings.Contains(ev[0].Message, "to try ruby 4.1.0") {
+		t.Fatalf("events = %+v", ev)
+	}
+	holdIdle(h, "review3", 105, 48*time.Hour)
+	holdIdle(h, "review4", 106, 48*time.Hour)
+	lookForTools(h)
+	if got := triesOf(h); len(got) != 1 {
+		t.Fatalf("a second try the same day: %v", got)
+	}
+	h.clock.Add(roomForTrialEvery)
+	lookForTools(h)
+	if got := triesOf(h); len(got) != 2 {
+		t.Fatalf("no try a day later: %v", got)
+	}
+}
+
+// Nothing is evicted for a trial that could not run or would answer nothing.
+func TestAToolTrialEvictsNothingInVain(t *testing.T) {
+	storetest.Parallel(t)
+	for name, set := range map[string]func(h *harness){
+		"one slot short": func(h *harness) {
+			if err := h.st.UpdateSlotFields(h.ctx, h.slot("review1").ID, func(u *store.SlotUpdate) { u.Set("last_used_at", h.clock.Now()) }); err != nil {
+				h.t.Fatal(err)
+			}
+		},
+		"a pinned slot": func(h *harness) {
+			if err := h.st.UpdateSlotFields(h.ctx, h.slot("review1").ID, func(u *store.SlotUpdate) { u.Set("pinned", true) }); err != nil {
+				h.t.Fatal(err)
+			}
+		},
+		"a pull request that waits for its next round": func(h *harness) { trialPR(h, 101, store.PRRereviewPending) },
+		"a pull request that needs a person":           func(h *harness) { trialPR(h, 101, store.PRNeedsAttention) },
+		// The idle park ends an agent within the hour, unless something kept it: a draft in its composer.
+		"an agent that is still there": func(h *harness) {
+			ses, err := h.st.CreateSession(h.ctx, store.Session{PRID: h.pr(101).ID, Role: "codex-judge", AgentKind: new(agents.KindCodex), State: store.SessionLive})
+			if err == nil {
+				err = h.st.UpdateSession(h.ctx, ses.ID, func(u *store.SessionUpdate) { u.Set("last_prompt_at", h.clock.Now().Add(-48*time.Hour)) })
+			}
+			if err != nil {
+				h.t.Fatal(err)
+			}
+		},
+		"a longer min_warm":                  func(h *harness) { h.e.cfg.Daemon.MinWarm.Duration = 72 * time.Hour },
+		"slots of an older slot_name":        func(h *harness) { h.e.cfg.Pools[0].SlotName = "slot{n}" },
+		"a version that failed on this base": func(h *harness) { h.sl.pointless = true },
+		"a drain":                            func(h *harness) { h.e.setKV(h.ctx, KVDaemonDraining, "1") },
+		"the operator's pause":               func(h *harness) { h.e.setKV(h.ctx, store.KVDaemonPaused, "1") },
+		"the memory hold":                    func(h *harness) { h.e.mem.hold.on.Store(&MemoryHold{HighSince: h.clock.Now()}) },
+		"a broken slot": func(h *harness) {
+			addPoolSlot(h, 3)
+			breakSlot(h, "review3", "x")
+		},
+		"no newer version": func(h *harness) { h.sl.candidate = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := trialHarness(t)
+			holdIdle(h, "review1", 101, 48*time.Hour)
+			holdIdle(h, "review2", 102, 48*time.Hour)
+			set(h)
+			lookForTools(h)
+			if got := triesOf(h); len(got) != 0 || h.slot("review1").State != store.SlotHeld || h.slot("review2").State != store.SlotHeld {
+				t.Fatalf("trials = %v, slots %s and %s; want both held", got, h.slot("review1").State, h.slot("review2").State)
+			}
+		})
+	}
+}
+
+// renameSlots gives slots, by pairs of an old and a new name, the names of an
+// older layout.
+func renameSlots(h *harness, names ...string) {
+	h.t.Helper()
+	for i := 0; i < len(names); i += 2 {
+		if _, err := h.st.DB().ExecContext(h.ctx, "UPDATE slots SET name = ? WHERE name = ?", names[i+1], names[i]); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+}
+
+// "review01" is no slot of "review{n}", though its number reads: taking it
+// back would give the trial nothing.
+func TestAToolTrialTakesBackNoSlotOfAnOlderName(t *testing.T) {
+	h := trialHarness(t)
+	holdIdle(h, "review1", 101, 48*time.Hour)
+	holdIdle(h, "review2", 102, 48*time.Hour)
+	renameSlots(h, "review1", "review01", "review2", "review02")
+	lookForTools(h)
+	if got := triesOf(h); len(got) != 0 || h.slot("review01").State != store.SlotHeld || h.slot("review02").State != store.SlotHeld {
+		t.Fatalf("trials = %v, slots %s and %s; want both held", got, h.slot("review01").State, h.slot("review02").State)
+	}
+}
+
+// Two free slots of an older slot_name are no room for a trial, which needs a
+// slot of the current one: one idle slot of those is taken back.
+func TestAToolTrialNeedsASlotOfTheCurrentName(t *testing.T) {
+	h := trialHarness(t)
+	addPoolSlot(h, 3)
+	renameSlots(h, "review1", "review01", "review2", "review02")
+	holdIdle(h, "review3", 103, 48*time.Hour)
+	lookForTools(h)
+	if got := triesOf(h); !slices.Equal(got, []string{"try:review3:ruby:4.1.0"}) {
+		t.Fatalf("trials = %v", got)
+	}
+}
+
+// A round that takes the first slot as soon as it is free leaves too little
+// room for the trial, and the second slot stays with its PR. An eviction that
+// failed took no slot, so it may be tried again before the day is over.
+func TestAToolTrialStopsTakingSlotsThatAreNotEnough(t *testing.T) {
+	h := trialHarness(t)
+	holdIdle(h, "review1", 101, 49*time.Hour)
+	holdIdle(h, "review2", 102, 48*time.Hour)
+	h.sl.releaseErr = errors.New("the park failed")
+	lookForTools(h)
+	if got := triesOf(h); len(got) != 0 || h.slot("review1").State != store.SlotHeld {
+		t.Fatalf("trials = %v, review1 %s", got, h.slot("review1").State)
+	}
+	h.sl.releaseErr = nil
+	h.sl.onRelease = func(store.Slot) {
+		h.sl.onRelease = nil
+		h.e.setKV(h.ctx, store.KVDaemonPaused, "1") // as good as a round: the pool may no longer be tried in
+	}
+	lookForTools(h)
+	if got := triesOf(h); len(got) != 0 || h.slot("review1").State != store.SlotFree || h.slot("review2").State != store.SlotHeld {
+		t.Fatalf("trials = %v, slots %s and %s; want review2 held", got, h.slot("review1").State, h.slot("review2").State)
+	}
+}
+
+// A round that takes the slot freed first leaves the trial one short, whatever
+// other idle slots there are: the next one it meant to take stays too.
+func TestAToolTrialStopsWhenARoundTakesTheSlotItFreed(t *testing.T) {
+	h := trialHarness(t)
+	addPoolSlot(h, 3)
+	holdIdle(h, "review1", 101, 50*time.Hour)
+	holdIdle(h, "review2", 102, 49*time.Hour)
+	holdIdle(h, "review3", 103, 48*time.Hour)
+	if _, err := h.st.DB().ExecContext(h.ctx, `CREATE TRIGGER a_round AFTER UPDATE OF state ON slots WHEN NEW.state = 'free' AND NEW.name = 'review1'
+		BEGIN UPDATE slots SET state = 'claimed' WHERE id = NEW.id; END`); err != nil {
+		t.Fatal(err)
+	}
+	lookForTools(h)
+	if got := triesOf(h); len(got) != 0 || h.slot("review1").State != store.SlotClaimed || h.slot("review2").State != store.SlotHeld || h.slot("review3").State != store.SlotHeld {
+		t.Fatalf("trials = %v, slots %s, %s and %s; want the last two held", got, h.slot("review1").State, h.slot("review2").State, h.slot("review3").State)
+	}
+}
+
+// trialPR moves the PR with that number to state.
+func trialPR(h *harness, number int, state string) {
+	h.t.Helper()
+	pr := h.pr(number)
+	if err := h.st.TransitionPR(h.ctx, pr.ID, []string{pr.State}, state, nil); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// A person who came to a PR while the other slot was taken back keeps theirs.
+func TestAToolTrialLeavesTheSlotAPersonCameBackTo(t *testing.T) {
+	h := trialHarness(t)
+	holdIdle(h, "review1", 101, 49*time.Hour)
+	holdIdle(h, "review2", 102, 48*time.Hour)
+	h.sl.onRelease = func(store.Slot) {
+		if err := h.st.UpdatePR(h.ctx, h.pr(102).ID, func(u *store.PRUpdate) { u.Set("human_active_at", h.clock.Now()) }); err != nil {
+			t.Error(err)
+		}
+	}
+	lookForTools(h)
+	if got := triesOf(h); len(got) != 0 || h.slot("review1").State != store.SlotFree || h.slot("review2").State != store.SlotHeld {
+		t.Fatalf("trials = %v, slots %s and %s; want review2 held and no trial", got, h.slot("review1").State, h.slot("review2").State)
+	}
+	if ev := h.events("slot.evict"); len(ev) != 1 {
+		t.Fatalf("events = %+v, want review1's alone", ev)
+	}
+}
+
+// A slot whose PR came back between the look and the job stays with it.
+func TestAToolTrialEvictsNoSlotThatWasUsedMeanwhile(t *testing.T) {
+	h := trialHarness(t)
+	holdIdle(h, "review1", 101, 48*time.Hour)
+	holdIdle(h, "review2", 102, 48*time.Hour)
+	h.e.tryTools(h.ctx)
+	if err := h.st.UpdateSlotFields(h.ctx, h.slot("review2").ID, func(u *store.SlotUpdate) { u.Set("last_used_at", h.clock.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if got := triesOf(h); len(got) != 0 || h.slot("review1").State != store.SlotHeld || h.slot("review2").State != store.SlotHeld {
+		t.Fatalf("trials = %v, slots %s and %s; want both held", got, h.slot("review1").State, h.slot("review2").State)
 	}
 }
 

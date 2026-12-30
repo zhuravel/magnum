@@ -3243,7 +3243,10 @@ A selector of more than one version (`"4"`, `"4.0"`, `"latest"`) is not rendered
 exact version and renders that: first the one its base pins (`mise.toml`, `.ruby-version`) when it is installed and
 the selector matches it, else the newest installed match. A newer match that something else installs changes nothing
 by itself. The reconcile looks for one, and tries it in one free slot, when the heavy worker is idle, no memory hold,
-drain or pause (`magnum pause --review` too) is on, two slots or more of the pool are free and none is broken. The
+drain or pause (`magnum pause --review` too) is on, two slots or more of the pool are free and none is broken. A pool
+with fewer free slots makes room for the trial at most once a day: it takes back as many slots as are missing, the
+longest idle first, of those whose reviewed PR left them alone for a day (the next PRs would take them back anyway); it
+takes none when there are not enough of them, or when the trial would tell nothing new. The
 trial sets the slot up at the base on the new version: the pool's `setup`, `post_checkout` and `reset_db`, then the
 `prepare` and `ready` commands and the `ruby -v` check of a round.
 When all pass, the pool adopts the version (a `pool.tool_adopted` event), and each other slot gets it at its next
@@ -3252,7 +3255,7 @@ version and goes back to the pool, or is `broken` when it fails there too. That 
 (`tool_notes` in the JSON) and `magnum doctor` say "ruby 4.1.0 does not work for talkable/talkable yet
 (post_checkout: fatal error: 'jemalloc/jemalloc.h' file not found): slots stay on 4.0.10". The same version is tried
 again only once a lockfile or a pin at the base changed, or the system or its architecture did (a move from macOS to
-Linux), and at most once a day. After a fix on the machine itself (a missing library), name the version (`ruby = "4.1.0"`): an exact version is rendered as it is, with no trial. Magnum
+Linux), and at most once a day; a failure on another system is not shown. After a fix on the machine itself (a missing library), name the version (`ruby = "4.1.0"`): an exact version is rendered as it is, with no trial. Magnum
 never installs a version for a trial, and keeps mise from it. When mise cannot list the installed versions, or git
 cannot read the base's pin, the render fails and is tried again. An adopted version that is no longer installed stays (a `pool.tool_missing`
 warning once), and mise installs it again at its next use. With no installed match the selector itself is rendered.
@@ -13128,7 +13131,7 @@ each with its own time limit. Besides the checks that the sections above name, d
   `MISE_OFFLINE=1`, so mise downloads no version list and installs nothing. This includes a tool that is a mise
   shim, for example `clauth` or `agent-browser`.
 - For each `[[pool]]` with `mise_tools`, the newer tool version that failed its trial there, with the cause and the
-  version that the slots stay on. This is a PASS, because the slots work.
+  version that the slots stay on, when it failed on this system. This is a PASS, because the slots work.
 - Each PostgreSQL that the `services` key of a `[[pool]]` or `[[factory.repo]]` lists, and each Redis that such a
   key lists and the Redis rows above do not read. Doctor connects to the address that the configuration names
   (`PGHOST` and `PGPORT`, or `REDIS_URL`), as the daemons do. That address can be on another host. Doctor closes the

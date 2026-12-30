@@ -146,7 +146,7 @@ func TestHowASlotsIncidentEnded(t *testing.T) {
 	for _, c := range []struct{ kind, msg, want string }{
 		{"cleanup.release", "release slot:review1 (requested, holds example/app#12): ok", "release command release"},
 		{"cleanup.release", "release example/app#12 (merged 14m ago): ok", "release not_known release"},
-		{"slot.evicted", "review1 released for another PR", "release code"},
+		{"slot.evicted", "review1 released", "release code"},
 		{"slot.schema_unchanged", "schema unchanged", "release code"},
 		{"cleanup.remove_slot", "remove_slot slot:review1 (requested): ok", "release command remove_slot"},
 		{"slot.repaired", "review1 repaired (request)", "release command repair_slot"},

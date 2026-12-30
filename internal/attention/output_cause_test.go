@@ -38,6 +38,31 @@ func TestANativeBuildsCauseIsTheCompilersErrorThenTheGem(t *testing.T) {
 	}
 }
 
+// A Ruby file that does not parse prints its path first, and the line and
+// the reason some twenty lines below: what you read has all three.
+func TestARubySyntaxErrorsCauseIsItsLineAndReason(t *testing.T) {
+	const head = "Browserslist: browsers data (caniuse-lite) is 13 months old. Please run:\nbin/rails aborted!\n" +
+		"SyntaxError: --> /pool/review1/lib/tasks/seed.rake\n\nunexpected ')'; expected an argument\nInvalid yield\n\n" +
+		"  377  module Seed\n> 581        yield(\n> 585        )\n  601  end\n\n"
+	const excerpt = "  583 |         'EXAMPLE' => example,\n> 584 | ... ,\n      |     ^ unexpected ')'; expected an argument\n  585 |       )\n"
+	const tail = "/pool/review1/Rakefile:4:in '<main>'\nbin/rails:4:in '<main>'\n(See full trace by running task with --trace)\n"
+	for name, c := range map[string]struct{ out, want string }{
+		"one error": {head + "/pool/review1/lib/tasks/seed.rake:584: syntax error found (SyntaxError)\n" + excerpt + tail,
+			"SyntaxError: /pool/review1/lib/tasks/seed.rake:584: unexpected ')'; expected an argument"},
+		"more errors": {head + "/pool/review1/lib/tasks/seed.rake:584: syntax errors found (SyntaxError)\n" + excerpt +
+			"> 590 | end end\n      |     ^~~ unexpected 'end', ignoring it\n" + tail,
+			"SyntaxError: /pool/review1/lib/tasks/seed.rake:584: unexpected ')'; expected an argument"},
+		"no excerpt": {head + tail, "SyntaxError: --> /pool/review1/lib/tasks/seed.rake"},
+	} {
+		if got := ShownCause(c.out); got != c.want {
+			t.Errorf("%s: cause = %q, want %q", name, got, c.want)
+		}
+		if got := OutputCause(c.out); got != "SyntaxError: --> /pool/review1/lib/tasks/seed.rake" {
+			t.Errorf("%s: OutputCause = %q, want the line as printed", name, got)
+		}
+	}
+}
+
 // A gem built with Rust stops with a panic, whose message comes after the
 // place that raised it: what you read is the gem with that message, wherever
 // Bundler broke the lines, while OutputCause stays the gem's line as printed,

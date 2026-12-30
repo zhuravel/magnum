@@ -2406,8 +2406,9 @@ type fakeSlots struct {
 	onRepair  func(slot store.Slot)
 	// candidate is what ToolCandidate finds (nil: none); tryCause and
 	// tryErr are what TryTool answers, after recording the call and running
-	// onTry.
+	// onTry. pointless makes WorthTrying refuse the candidate.
 	candidate *slots.ToolCandidate
+	pointless bool
 	tryCause  string
 	tryErr    error
 	onTry     func(slot store.Slot)
@@ -2428,6 +2429,11 @@ func (f *fakeSlots) ToolCandidate(_ context.Context, pool config.Pool) (slots.To
 		return slots.ToolCandidate{}, false, nil
 	}
 	return *f.candidate, true, nil
+}
+
+func (f *fakeSlots) WorthTrying(_ context.Context, pool config.Pool, c slots.ToolCandidate, _ []string) (bool, error) {
+	f.record(fmt.Sprintf("worth:%s:%s:%s", pool.Repo, c.Tool, c.Version))
+	return !f.pointless, nil
 }
 
 func (f *fakeSlots) TryTool(_ context.Context, slot store.Slot, _ config.Pool, c slots.ToolCandidate) (string, error) {

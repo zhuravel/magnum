@@ -1969,7 +1969,8 @@ stages = [
 #                                         # an old commit pins. "4", "4.0" and "latest" select: the pool adopts
 #                                         # one exact version (the base's pin when installed, else the newest
 #                                         # installed match), and a newer one installed later is first tried in
-#                                         # one free slot (setup, post_checkout, reset_db, prepare, ready). It
+#                                         # one free slot (setup, post_checkout, reset_db, prepare, ready; a full
+#                                         # pool takes back slots idle for a day for it, once a day). It
 #                                         # becomes the pool's when that passes; else the slots stay where they
 #                                         # are, and `magnum status` says why. An exact "4.0.10" is written as it
 #                                         # is. The trade-off: a pull request that pins a newer version runs on

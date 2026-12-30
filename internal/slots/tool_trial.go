@@ -137,10 +137,33 @@ func (m *Manager) TryTool(ctx context.Context, slot store.Slot, pool config.Pool
 	return m.failTrial(ctx, sl, pool, c, step, err)
 }
 
+// WorthTrying reports whether a trial of c could tell pool something new: c
+// is installed, the disks of paths (the slots the trial may get) have room,
+// and c did not fail before on the base as it is now, which it fetches. The engine asks before it takes slots back for a trial; TryTool
+// looks at the same again.
+func (m *Manager) WorthTrying(ctx context.Context, pool config.Pool, c ToolCandidate, paths []string) (bool, error) {
+	if m.d.DryRun || m.d.Readiness == nil {
+		return false, nil
+	}
+	if there, err := m.toolInstalled(ctx, c); err != nil || !there {
+		return false, err
+	}
+	for _, path := range paths {
+		if err := m.checkDisk(path, pool.MinFreeDiskGB); err != nil {
+			return false, err
+		}
+	}
+	if err := m.git.FetchBranch(ctx, pool.MainClone, pool.Base); err != nil {
+		return false, err
+	}
+	same, err := m.sameBase(ctx, pool, c)
+	return err == nil && !same, err
+}
+
 // failTrial records that c failed at step with err in sl, and takes sl back.
 func (m *Manager) failTrial(ctx context.Context, sl store.Slot, pool config.Pool, c ToolCandidate, step string, err error) (cause string, _ error) {
 	fingerprint, ferr := m.toolFingerprint(ctx, sl.Path, "HEAD") // the commit tried: the base may have moved since
-	t := ToolTrial{Version: c.Version, Cause: step + ": " + trialCause(err), Fingerprint: fingerprint, At: m.now(), Unproven: true}
+	t := ToolTrial{Version: c.Version, Cause: step + ": " + trialCause(err), Fingerprint: fingerprint, Machine: thisMachine, At: m.now(), Unproven: true}
 	serr := errors.Join(ferr, m.saveTrial(ctx, pool, c.Tool, t))
 	// What fails before the version runs anything says nothing about it.
 	answer := serr == nil && step != "reset" && step != "render_mise"

@@ -480,6 +480,98 @@ func TestAVersionThatFailedOnAnotherMachineIsTriedAgain(t *testing.T) {
 	}
 }
 
+// A failure that names another machine, from before the registry moved, holds
+// nothing back here: no note says that the version does not work, and it is
+// tried at once, not a day later. One of this machine does both.
+func TestAFailureOnAnotherMachineIsNoneHere(t *testing.T) {
+	for name, tc := range map[string]struct {
+		machine string
+		here    bool
+	}{"another machine": {"plan9/mips", false}, "this one": {thisMachine, true}, "an older build's record": {"", true}} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			h.provisioned(1)
+			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+			if err := h.m.saveTrial(h.ctx, h.pool, "ruby", ToolTrial{Version: "4.1.0", Cause: "setup: x", Fingerprint: "f", Machine: tc.machine, At: h.now}); err != nil {
+				t.Fatal(err)
+			}
+			notes, err := ToolNotes(h.ctx, h.st, h.pool)
+			if err != nil || (len(notes) == 1) != tc.here {
+				t.Errorf("notes = %q, %v; want one: %v", notes, err, tc.here)
+			}
+			if _, ok := h.candidate(); ok == tc.here {
+				t.Errorf("a candidate at once: %v, want %v", ok, !tc.here)
+			}
+		})
+	}
+}
+
+// The proof of a failure is one machine's: a slot whose way back passes after
+// the registry moved confirms nothing of the machine before.
+func TestAWayBackConfirmsNoFailureOfAnotherMachine(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	ctx, stop := context.WithCancel(h.ctx)
+	h.fails = func(script, dir string) string {
+		if script != bundle {
+			return ""
+		}
+		if rubyAt(t, dir) == "4.0.10" {
+			stop()
+		}
+		return "boom"
+	}
+	if _, err := h.tryCtx(ctx, "review1", h.wantCandidate("4.1.0")); err == nil {
+		t.Fatal("no error")
+	}
+	h.fails = nil
+	trial, err := h.m.failedTrial(h.ctx, h.pool, "ruby", "4.1.0")
+	if err != nil || trial == nil || !trial.Unproven {
+		t.Fatalf("the record = %+v, %v; want an unproven one", trial, err)
+	}
+	trial.Machine = "plan9/mips"
+	if err := h.m.saveTrial(h.ctx, h.pool, "ruby", *trial); err != nil {
+		t.Fatal(err)
+	}
+	if sl := h.provisioned(1); sl.State != store.SlotFree || rubyAt(t, sl.Path) != "4.0.10" {
+		t.Fatalf("slot = %+v on %s", sl, rubyAt(t, sl.Path))
+	}
+	if got := h.kinds("pool.tool_trial_failed"); len(got) != 0 {
+		t.Fatalf("a failure of another machine is said here: %v", got)
+	}
+	h.wantCandidate("4.1.0")
+}
+
+// WorthTrying is the look before slots are taken back for a trial: no for a
+// version that failed on the base as it is, yes once the base changed, and no
+// for one that is no longer installed or without room on the disk.
+func TestATrialIsWorthItOnlyForANewAnswer(t *testing.T) {
+	h := rubyPool(t)
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	c := h.wantCandidate("4.1.0")
+	worth := func(want bool) {
+		t.Helper()
+		if got, err := h.m.WorthTrying(h.ctx, h.pool, c, []string{h.slot("review1").Path}); err != nil || got != want {
+			t.Fatalf("worth it: %v, %v; want %v", got, err, want)
+		}
+	}
+	worth(true)
+	h.failsOn("4.1.0", bundle, headerError)
+	if cause, err := h.try("review1", c); err != nil || cause == "" {
+		t.Fatalf("the trial = %q, %v; want a failure", cause, err)
+	}
+	if trial, err := h.m.failedTrial(h.ctx, h.pool, "ruby", "4.1.0"); err != nil || trial == nil || trial.Machine != thisMachine {
+		t.Fatalf("the record = %+v, %v; want this machine named", trial, err)
+	}
+	worth(false)
+	h.pushRemote("Gemfile.lock", "GEM\n  changed\n")
+	worth(true)
+	h.installed["ruby"] = h.installed["ruby"][:len(h.installed["ruby"])-1]
+	worth(false)
+}
+
 // A slot that fails on the adopted version too, at its installs, its
 // databases or the ready probes, is broken as any slot, and the trial proves
 // nothing: the version is tried again a day later.

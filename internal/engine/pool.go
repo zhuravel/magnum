@@ -519,7 +519,7 @@ func (e *Engine) evictIf(pool config.Pool, slotID int64, may func(store.Slot) bo
 			e.event(ctx, "warn", "slot:"+sl.Name, "slot.evict_failed", err.Error(), nil)
 			return err
 		}
-		e.event(ctx, "info", "slot:"+sl.Name, "slot.evicted", sl.Name+" released for another PR", nil)
+		e.event(ctx, "info", "slot:"+sl.Name, "slot.evicted", sl.Name+" released", nil)
 		return nil
 	}
 }

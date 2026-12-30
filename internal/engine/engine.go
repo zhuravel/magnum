@@ -317,6 +317,7 @@ type Slots interface {
 	// passed a trial in one free slot (tool_trials.go).
 	PinTools(ctx context.Context, pool config.Pool) error
 	ToolCandidate(ctx context.Context, pool config.Pool) (slots.ToolCandidate, bool, error)
+	WorthTrying(ctx context.Context, pool config.Pool, c slots.ToolCandidate, paths []string) (bool, error)
 	TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c slots.ToolCandidate) (cause string, err error)
 }
 

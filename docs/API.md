@@ -6345,8 +6345,10 @@ func RakeTrailer(line string) bool
 func ShownCause(output string) string
     ShownCause is OutputCause for a person to read, never to look for in an
     output: the gem of a failed Rust build comes with the message of its panic,
-    which stands elsewhere ("An error occurred while installing X (v): Unable to
-    find libclang").
+    which stands elsewhere ("An error occurred while installing X (v):
+    Unable to find libclang"), and a Ruby file that does not parse with its line
+    and what Ruby found there ("SyntaxError: /app/a.rake:584: unexpected ')';
+    expected an argument").
 
 func UncaughtError(line string) string
     UncaughtError is a line without the place Ruby puts before an uncaught
@@ -17987,6 +17989,7 @@ type Slots interface {
 	// passed a trial in one free slot (tool_trials.go).
 	PinTools(ctx context.Context, pool config.Pool) error
 	ToolCandidate(ctx context.Context, pool config.Pool) (slots.ToolCandidate, bool, error)
+	WorthTrying(ctx context.Context, pool config.Pool, c slots.ToolCandidate, paths []string) (bool, error)
 	TryTool(ctx context.Context, slot store.Slot, pool config.Pool, c slots.ToolCandidate) (cause string, err error)
 }
     Slots is the part of *slots.Manager the engine drives.
@@ -48032,7 +48035,8 @@ func ToolNote(repo, tool, version, cause, stay string) string
 
 func ToolNotes(ctx context.Context, st *store.Store, pool config.Pool) ([]string, error)
     ToolNotes are the notes of pool's failed trials that still hold a newer
-    version back (ToolNote), in the tools' order.
+    version back (ToolNote), in the tools' order. One that failed on another
+    machine holds nothing back here.
 
 func WorktreeEnv(rc *config.Repo, slug, path, clone string) map[string]string
     WorktreeEnv is the per-PR environment of a worktree (path, main clone clone)
@@ -48689,6 +48693,13 @@ func (m *Manager) Unpin(ctx context.Context, slot store.Slot) error
     or human_active_at after the checkout): commit, stash or discard them first
     (or remove the slot with force).
 
+func (m *Manager) WorthTrying(ctx context.Context, pool config.Pool, c ToolCandidate, paths []string) (bool, error)
+    WorthTrying reports whether a trial of c could tell pool something new:
+    c is installed, the disks of paths (the slots the trial may get) have room,
+    and c did not fail before on the base as it is now, which it fetches.
+    The engine asks before it takes slots back for a trial; TryTool looks at the
+    same again.
+
 type MySQL interface {
 	DBLister
 	SchemaMigrationsMax(ctx context.Context, dbName string) (string, error)
@@ -48877,6 +48888,11 @@ type ToolTrial struct {
 	// system it was tried on (toolFingerprint) at the commit tried: the version
 	// is tried again only once it changed.
 	Fingerprint string `json:"fingerprint"`
+	// Machine is the system and architecture it failed on (thisMachine); ""
+	// in a record of an older build. A failure elsewhere says nothing here:
+	// the registry may have moved, and the version is tried at once
+	// (elsewhere).
+	Machine string `json:"machine,omitempty"`
 	// At is the trial, or the last look that found the base unchanged.
 	At time.Time `json:"at"`
 	// Unproven: the failure says nothing about the version, or not yet: the

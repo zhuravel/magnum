@@ -52,6 +52,10 @@ func TestAToolReportNamesVersionsAndNoEnvironment(t *testing.T) {
 	if n := got["node"]; len(n.Unknown) != 1 || n.Unknown[0] != "the installed versions" {
 		t.Errorf("node %+v, want what could not be read", n)
 	}
+	kv[KVPoolToolTrial(pool.Repo, "ruby")] = `{"version":"4.1.0","cause":"no header","machine":"plan9/mips"}`
+	if r := src.Report(t.Context(), pool, nil)["ruby"]; r.Failed != nil {
+		t.Errorf("a failure of another machine is reported as this one's: %+v", r.Failed)
+	}
 	if b, _ := json.Marshal(got); strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "SECRET") {
 		t.Errorf("the report holds the slot's environment: %s", b)
 	}

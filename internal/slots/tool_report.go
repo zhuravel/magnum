@@ -51,7 +51,7 @@ func (s ToolSource) Report(ctx context.Context, pool config.Pool, sls []store.Sl
 		var trial ToolTrial
 		if raw, err := readToolKV(ctx, s.Get, KVPoolToolTrial(pool.Repo, tool), &trial); err != nil {
 			r.Unknown = append(r.Unknown, "the last failed trial")
-		} else if raw != "" {
+		} else if raw != "" && !trial.elsewhere() {
 			r.Failed = &trial
 		}
 		for name, versions := range rendered {

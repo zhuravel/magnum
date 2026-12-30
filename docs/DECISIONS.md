@@ -30840,6 +30840,31 @@ skill versions); people add theirs to the sections before it, at the end of the 
     analyst asks hundreds, of a registry that changes under them); a copy of the registries with the free text scrubbed
     out (the lenses judge that text: what a ticket asked, what the operator answered).
 
+- **A full pool tries a newer tool version too, and a failed trial names its machine and its line** (2026-12-31, amends
+  "A pool runs an exact version of each of its mise_tools, and a newer one is tried in one free slot first").
+  - Why. A trial needs two free slots, and a busy pool has none: its slots stay with reviewed, open PRs until another PR
+    takes them back. Such a pool stayed on its version without a word. After the move to a server `magnum status` still
+    showed the failure of the machine before, which the trial itself no longer counted. And a Ruby file that does not parse
+    was named "SyntaxError: --> <path>", with neither the line nor what is wrong there.
+  - Room. When too few slots are free, the pool takes back the missing ones for the trial, the longest idle first, of those
+    an ordinary claim may take back (`store.EvictableSlots`) that stood idle for a day (`idleForTrial`), and at most once
+    a day (`roomForTrialEvery`). It asks first whether the trial could tell something new (`WorthTrying`: the version is
+    installed, the disk has room, the base is another one than at the last failure), and takes none when there are too few
+    idle ones, or when the pool changed since the look. The slot's PR is open and reviewed: one that waits for its next
+    round or for a person keeps its slot, and so does one that somebody came back to while the other slot was taken back.
+    One with a live agent keeps it too: the idle park ends an agent long before the day is over, unless something kept it,
+    such as a draft in its composer. The pool is looked at again before each slot, and the trial goes on only while it
+    would still pick the same slots: when a round took the one freed before it, the next one stays too. The day counts
+    from the first slot that was taken back, so an eviction that failed is tried again.
+    `min_warm` counts when it is longer than the day. The PR that loses its slot gets one at its next round, as after every
+    eviction.
+  - The machine. A record keeps the system and architecture its trial failed on (`ToolTrial.Machine`). One of another
+    machine holds no trial back and is not shown. A record of an older build has none and reads as before.
+  - The cause. For a Ruby syntax error it is the file, the line and Ruby's own words ("SyntaxError: <file>:584: unexpected
+    ')'; expected an argument"), read from the excerpt under the first message.
+  - Rejected: one free slot as enough (the trial would leave a full pool none for the next PR), and taking back a slot at
+    the usual idle time (a PR that comes back within the day would pay for the trial with a new setup).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

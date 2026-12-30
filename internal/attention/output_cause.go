@@ -1,6 +1,7 @@
 package attention
 
 import (
+	"cmp"
 	"regexp"
 	"strings"
 	"unicode"
@@ -24,6 +25,13 @@ var (
 	// it, the next one.
 	panicRe      = regexp.MustCompile(`^thread .*\bpanicked at\b`)
 	panicPlaceRe = regexp.MustCompile(`\S:\d+:\d+:$`)
+	// syntaxFileRe is the first line syntax_suggest prints of a Ruby file that
+	// does not parse: the path alone. syntaxLineRe is Ruby's own line, with the
+	// line number; syntaxWhyRe a line of the excerpt below it that says what is
+	// wrong ("      |     ^ unexpected ')'; expected an argument").
+	syntaxFileRe = regexp.MustCompile(`^SyntaxError: --> \S`)
+	syntaxLineRe = regexp.MustCompile(`^(\S+:\d+): syntax errors? found(?: \(SyntaxError\))?$`)
+	syntaxWhyRe  = regexp.MustCompile(`^\|\s*\^[\^~]*\s+(\S.*)$`)
 )
 
 // OutputCause is the line of a failed command's output that names the
@@ -35,9 +43,14 @@ func OutputCause(output string) string { return salient(cleanLines(PlainOutput(o
 // ShownCause is OutputCause for a person to read, never to look for in an
 // output: the gem of a failed Rust build comes with the message of its panic,
 // which stands elsewhere ("An error occurred while installing X (v): Unable
-// to find libclang").
+// to find libclang"), and a Ruby file that does not parse with its line and
+// what Ruby found there ("SyntaxError: /app/a.rake:584: unexpected ')';
+// expected an argument").
 func ShownCause(output string) string {
 	cause := OutputCause(output)
+	if syntaxFileRe.MatchString(cause) || syntaxLineRe.MatchString(cause) {
+		return cmp.Or(syntaxCause(cleanLines(PlainOutput(output))), cause)
+	}
 	if gemInstallRe.FindString(cause) != cause || cause == "" {
 		return cause
 	}
@@ -123,6 +136,20 @@ func AfterAborted(lines []string) string {
 func RakeTrailer(line string) bool {
 	line = strings.TrimSpace(line)
 	return line == "(See full trace by running task with --trace)" || strings.HasPrefix(line, "Tasks: TOP =>")
+}
+
+// syntaxCause is the place of the first Ruby syntax error in lines and what
+// Ruby says is wrong there, "" when they do not name both.
+func syntaxCause(lines []string) string {
+	at := ""
+	for _, l := range lines {
+		if m := syntaxLineRe.FindStringSubmatch(l); m != nil {
+			at = cmp.Or(at, m[1])
+		} else if m := syntaxWhyRe.FindStringSubmatch(l); m != nil && at != "" {
+			return "SyntaxError: " + at + ": " + m[1]
+		}
+	}
+	return ""
 }
 
 // panicMessage is the first line of the message of the first Rust panic in

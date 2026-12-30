@@ -64,6 +64,11 @@ type ToolTrial struct {
 	// system it was tried on (toolFingerprint) at the commit tried: the version
 	// is tried again only once it changed.
 	Fingerprint string `json:"fingerprint"`
+	// Machine is the system and architecture it failed on (thisMachine); ""
+	// in a record of an older build. A failure elsewhere says nothing here:
+	// the registry may have moved, and the version is tried at once
+	// (elsewhere).
+	Machine string `json:"machine,omitempty"`
 	// At is the trial, or the last look that found the base unchanged.
 	At time.Time `json:"at"`
 	// Unproven: the failure says nothing about the version, or not yet: the
@@ -71,6 +76,12 @@ type ToolTrial struct {
 	// is tried again after toolRetryAfter whatever the fingerprint.
 	Unproven bool `json:"unproven,omitempty"`
 }
+
+// thisMachine is the system and architecture magnum runs on.
+const thisMachine = runtime.GOOS + "/" + runtime.GOARCH
+
+// elsewhere reports whether t failed on another system than this one.
+func (t ToolTrial) elsewhere() bool { return t.Machine != "" && t.Machine != thisMachine }
 
 // toolRetryAfter spaces out the trials of one version in one pool, and the
 // looks whether its base changed.
@@ -355,7 +366,7 @@ func (m *Manager) toolFingerprint(ctx context.Context, dir, rev string) (string,
 	if err != nil {
 		return "", err
 	}
-	return hashLines(append(files, runtime.GOOS+"/"+runtime.GOARCH)), nil
+	return hashLines(append(files, thisMachine)), nil
 }
 
 // PinTools writes the adopted version into the local mise file of each slot
@@ -510,10 +521,12 @@ func (m *Manager) noteMissingTool(ctx context.Context, pool config.Pool, tool st
 	return nil
 }
 
-// failedTrial is the recorded failure of version; nil for none.
+// failedTrial is the recorded failure of version on this machine; nil for
+// none, and for one of another machine (ToolTrial.elsewhere), which no proof
+// here may confirm either.
 func (m *Manager) failedTrial(ctx context.Context, pool config.Pool, tool, version string) (*ToolTrial, error) {
 	var t ToolTrial
-	if _, err := readToolKV(ctx, m.d.Store.GetKV, KVPoolToolTrial(pool.Repo, tool), &t); err != nil || t.Version != version {
+	if _, err := readToolKV(ctx, m.d.Store.GetKV, KVPoolToolTrial(pool.Repo, tool), &t); err != nil || t.Version != version || t.elsewhere() {
 		return nil, err
 	}
 	return &t, nil
@@ -537,7 +550,8 @@ func ToolNote(repo, tool, version, cause, stay string) string {
 }
 
 // ToolNotes are the notes of pool's failed trials that still hold a newer
-// version back (ToolNote), in the tools' order.
+// version back (ToolNote), in the tools' order. One that failed on another
+// machine holds nothing back here.
 func ToolNotes(ctx context.Context, st *store.Store, pool config.Pool) ([]string, error) {
 	var out []string
 	for _, tool := range slices.Sorted(maps.Keys(pool.MiseTools)) {
@@ -550,7 +564,7 @@ func ToolNotes(ctx context.Context, st *store.Store, pool config.Pool) ([]string
 		if _, err := readToolKV(ctx, st.GetKV, KVPoolToolTrial(pool.Repo, tool), &t); err != nil {
 			return nil, err
 		}
-		if !openSelectorRe.MatchString(sel) || t.Unproven || !selects(sel, t.Version) || !selects(sel, rec.Version) ||
+		if !openSelectorRe.MatchString(sel) || t.Unproven || t.elsewhere() || !selects(sel, t.Version) || !selects(sel, rec.Version) ||
 			compareVersions(t.Version, rec.Version) <= 0 {
 			continue
 		}
