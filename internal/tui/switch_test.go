@@ -25,15 +25,26 @@ func runWithKeys(t *testing.T, input string, loaded func() bool, run func(ctx co
 		case <-time.After(20 * time.Millisecond):
 		}
 	}
-	if _, err := io.WriteString(w, input); err != nil {
-		t.Fatal(err)
-	}
+	// A pipe's write waits for its reader, which a screen that ended by itself
+	// no longer is; the end of the test closes the pipe.
+	go func() { _, _ = io.WriteString(w, input) }()
 	select {
 	case err := <-done:
 		return err
 	case <-ctx.Done():
 		t.Fatal("the screen did not return")
 		return nil
+	}
+}
+
+// A screen that ends by itself reads no key any more: the keys of its test
+// wait for nobody.
+func TestTheKeysOfAScreenThatEndedBlockNoTest(t *testing.T) {
+	ended := errors.New("ended by itself")
+	for _, keys := range []string{"", "q"} {
+		if err := runWithKeys(t, keys, func() bool { return true }, func(context.Context) error { return ended }); !errors.Is(err, ended) {
+			t.Errorf("keys %q: %v, want the screen's own end", keys, err)
+		}
 	}
 }
 
