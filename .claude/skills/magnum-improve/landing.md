@@ -1,14 +1,11 @@
-# Landing and restarting
+# Landing and installing
 
 You land every agent's work yourself, one commit range at a time, on `master` in the main checkout of the Mac.
 
-Landing happens on the Mac alone. Both machines pull master from origin, and the Mac pushes it there. On the server
-(Linux), a run builds and gates its branches as anywhere else but lands nothing: `scripts/land.sh` refuses off macOS,
-before it touches master, and nothing pushes. Leave each finished branch in the server's checkout and list it with its
-head in the run log (`landed:` names none, `waiting for the operator:` names each branch). The Mac fetches the
-server's branches into a remote-tracking namespace of their own, never into its own branches; the operator reads each
-diff (`skills/`, `prompts/`, `AGENTS.md`, `CLAUDE.md`, `mise.toml`, the Makefile and `.claude/` as code), and a Mac
-session lands it with land.sh, which pushes master, and the server pulls it.
+Landing happens on the Mac alone: the Mac pushes master to origin, and the server fast-forwards to it. `scripts/land.sh`
+refuses off macOS, before it touches master. The server commits too: the daemon's learning loop lands its learned rules on
+the server's `master`. Before a landing, make sure that the server's head is on origin's master; if it is not, fetch and
+merge it, never rebase it, or the server cannot fast-forward.
 
 ## Before landing
 
@@ -20,8 +17,8 @@ session lands it with land.sh, which pushes master, and the server pulls it.
 ## Land
 
 `scripts/land.sh <branch-or-sha>` fast-forwards master when it can, and otherwise cherry-picks the commits. It
-dry-runs every migration the registry lacks on a copy of it, runs the gate, pushes, and builds `bin/magnum` unless
-the registry lacks a migration. Both sides append to `docs/DECISIONS.md`, above its last section, `## Learned
+dry-runs every migration the server's two registries lack on the run's snapshots of them (it refuses a new migration
+when there is none), runs the gate and pushes. It builds nothing. Both sides append to `docs/DECISIONS.md`, above its last section, `## Learned
 rules` (the self-improving loop's), so it conflicts there nearly every time: when the commit only appends there,
 land.sh keeps both sides by itself (master's file, then the commit's entries, then master's Learned rules; read
 them in the diff). A commit that writes into the Learned rules section is not merged by itself: move its entry
@@ -29,16 +26,14 @@ above the section. Any other conflict stops, with DECISIONS.md already resolved 
 config comments: keep both sides' keys; SKILL.md: keep both rules and raise its size cap by the minimum; golden
 files: resolve the files they render first, then `go test ./internal/agents -update`), `git add` it, run
 `git cherry-pick --continue`, then `scripts/land.sh --continue <branch>`: it picks the rest of the range, skipping
-the commits whose subject master already has (a resolved commit no longer matches its patch), then gates, pushes
-and builds.
+the commits whose subject master already has (a resolved commit no longer matches its patch), then gates and pushes.
 
 When the operator has not said that master may go to origin in this run, land with `scripts/land.sh --no-push
-<branch-or-sha>` (and `--continue --no-push`): the landing, the gate and the build as always, and no push. Its last
+<branch-or-sha>` (and `--continue --no-push`): the landing and the gate as always, and no push. Its last
 lines say how many commits master is ahead of origin/master: name that push in the run log's `waiting for the
 operator:` line.
 
-`scripts/selftest.sh` tests land.sh, restart.sh, eval-at.sh and evidence.sh against throwaway repositories with
-fakes; run it after changing a script. `scripts/scrub.py`, evidence.sh's port of the factory's scrub, must mask every
+`scripts/selftest.sh` tests the scripts here (all but `clean-worktrees.sh`) against throwaway repositories with fakes; run it after changing a script. `scripts/scrub.py`, evidence.sh's port of the factory's scrub, must mask every
 byte the Go scrub masks: after changing it or the Go scrub, also fuzz it for a few minutes,
 `go test -run '^$' -fuzz FuzzEvidenceScrubMasksEveryByteScrubMasks ./internal/scrub` (its seeds run in
 `make test`).
@@ -46,7 +41,21 @@ byte the Go scrub masks: after changing it or the Go scrub, also fuzz it for a f
 After landing, tell every running agent that master moved: the new sha, the files the landed work touched, and the
 migration numbers now taken.
 
-## Restart
+## Install
+
+1. Wait for the CI of the pushed commit: `scripts/ci.sh <sha>`, in the background. The Linux and Lint jobs count; a
+   failure is fixed on master first.
+2. Give the session that owns the server's installs the commit, what in it needs a restart (prompts, skills, engine,
+   agents, pipeline, factory) and any migration, and ask for the install at a quiet moment. One install per wave, not
+   one per landing: a drain holds every new round until the rounds in flight end. Push nothing while an install runs.
+3. It is live when that session says so and `magnum status` shows the commit. Then read the warn and error lines of the
+   server's logs since the restart.
+
+Never install, build or restart on the Mac: `scripts/restart.sh` refuses on a machine without an installed daemon.
+
+## Restart, on a machine with the daemon
+
+This section is for an operator whose daemon runs on the machine of the checkout, and for what the server's install does.
 
 The daemon reads prompts and the review skill when it starts, so landed work is live only after a restart.
 Restart once per wave, not once per landing: a drain holds every new round until the rounds in flight end (22 drains
@@ -73,7 +82,7 @@ the warning above it: when it names a volume, macOS may be waiting for an answer
 doctor`'s signature row says why. Do not restart again for it. In a chain, `&&` stops at a 3, so run `magnum factory
 install --drain` after a `daemon-restart` that exited 3 anyway.
 
-The factory daemon is a second daemon with its own launchd job. It loads its prompts (`prompts/factory-*.md`) and
+The factory daemon is a second daemon with its own job. It loads its prompts (`prompts/factory-*.md`) and
 writes this build's review skill as its local review's candidate when it starts. So a landing in `internal/factory`,
 in a factory prompt, or in the review skill or prompts that the local review uses is live there only after
 `magnum factory install --drain`, which waits for the work in flight and starts the daemon on the build (plain
@@ -83,7 +92,8 @@ the warnings of `~/.local/state/magnum/logs/factory.log` since the restart.
 
 ## Run log
 
-Append one entry to `~/.local/share/magnum/improve/runs.md` per run:
+Append one entry to `~/.local/share/magnum/improve/runs.md` on the Mac per run, the one run log (never to a copy on the
+server):
 
 ```md
 ## <run id, e.g. 2026-10-07T08:30>
@@ -93,7 +103,7 @@ Append one entry to `~/.local/share/magnum/improve/runs.md` per run:
 - evidence: <rounds, posted reviews, misses, warn/error kinds: the headline numbers>
 - measures: <PASS@1, 5+, the missed-earlier share and MAGNUM ONLY over the run's window, and the last run's>
 - landed: <sha: one line each>
-- live since: <restart time>
+- live since: <the server's restart time, or "pushed, not installed yet">
 - waiting for the operator: <item: the question>
 - parked: <item: why, and what would justify it>
 - next run: <what to look at first, and the measurements to read>
@@ -116,4 +126,5 @@ magnum stats --since "$day" --json | jq -r '(.convergence.rows[] | select(.repo 
 Compare them with the last run's `measures` line; they are a trend to read next to the misses, never a target.
 
 Keep the run directory (`~/.local/share/magnum/improve/<run id>/`: evidence, plan, specs). It stays on this machine;
-never copy it into the repository.
+never copy it into the repository. The mirror (`~/.local/share/magnum/improve/server/`) holds the last run's data alone, and
+the run's close removes it: it is the server's whole registries. Quote in a spec what it needs from a report.

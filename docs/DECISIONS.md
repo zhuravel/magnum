@@ -30807,6 +30807,39 @@ skill versions); people add theirs to the sections before it, at the end of the 
   of pull requests as magnum already), and the lint over the whole tree (it reports changed lines only, and needed more
   memory than the whole unit may take).
 
+- **`/magnum-improve` works on the Mac with the server's evidence** (2026-12-30, amends "Development works on the
+  server, landing stays on the Mac, and the nudges read the server through `needs_command`").
+  - Why. The daemons moved to the server on 2026-12-28. The skill still read the registry, the reports and the logs of
+    the machine it ran on, so a cycle on the Mac would have judged the reviews of before the move, and its landing would
+    have ended with a build and a restart on a machine whose daemon is uninstalled.
+  - The evidence. `server-evidence.sh` runs the checkout's `evidence.sh` on the server, over SSH and read-only, in a
+    temporary folder it removes. It brings back evidence.sh's files, and into one mirror
+    (`~/.local/share/magnum/improve/server/`) a snapshot of the three registries, the text files up to 2 MB of the
+    reports the evidence lists and of the factory's tasks, and the daemons' logs. The snapshots come first and evidence.sh
+    reads them, so an analyst queries what the numbers were counted from. The paths in the files become the mirror's, so
+    an analyst reads local files, as before. No transcript, configuration, token, image, page or page text is copied, and
+    no task's raw notes (evidence.md has them scrubbed); analysts read those on the server, with read-only commands. The
+    registries are whole, with what people wrote to the factory: the lenses query them, as they did on the machine that
+    held them. So the mirror is its owner's alone, and the run's close removes it.
+  - It stops, with exit 1, when no server is named (`server-host` in the improve folder, or `$MAGNUM_SERVER`), when the
+    server does not answer, when the review daemon there began no tick for an hour, and when the copy breaks off.
+    evidence.md is put in place last, so a run directory without it has no evidence, and one that has it is refused.
+    The mirror is replaced whole, once every file of the new one arrived. Nothing falls back to the registry of the Mac.
+  - The landing ends with the push and a green CI (`ci.sh`: the three Linux jobs and Lint of the push's run, the ones the server's
+    install waits for). `land.sh` builds nothing, and tries a new migration of either registry on its snapshot; without a
+    snapshot it refuses one.
+    `restart.sh` refuses on a machine without an installed review daemon. On the daemon's own machine both work as before,
+    `restart.sh` with the build that `land.sh` made until now.
+  - The proof of a skill change needs the server's corpus and checkouts, so `eval-at.sh` hands itself over: it sends a
+    commit the server lacks as a git bundle into a ref of its own in the checkout there, runs there and brings the log
+    back; the ref and the worktree go at the end.
+  - One run log, `runs.md` on the Mac, since a run starts and lands there. The server's copy is older and says so.
+  - Rejected: running the whole cycle on the server (its landing needs the Mac, its load would sit beside the daemons',
+    and the operator starts it on the Mac); mounting the server's folders (a cut connection hangs every reader, and a
+    registry read over a network mount is not safe); reading the server's registry by one SSH query per question (an
+    analyst asks hundreds, of a registry that changes under them); a copy of the registries with the free text scrubbed
+    out (the lenses judge that text: what a ticket asked, what the operator answered).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

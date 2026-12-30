@@ -35,6 +35,8 @@
 # MAGNUM_EVAL_DIR replace the crash folders and the eval replays' folder, MAGNUM_CRASH_OS the system's name, and
 # MAGNUM_CRASH_COREDUMPCTL the coredumpctl it runs (a path; one that is not there counts as no coredumpctl).
 # It reads the registries read-only (sqlite3 -readonly, and mode=ro in the crash section) and never writes to them.
+# server-evidence.sh runs it on the machine magnum works on, from a folder outside a checkout: MAGNUM_CHECKOUT names the
+# checkout there (default: this script's own).
 # It runs on macOS and on Linux: bash, sqlite3, git and python3 -I, which reads and writes every time, so no flag of date,
 # stat or touch that only BSD's or only GNU's (or uutils') coreutils read is needed (selftest.sh runs it with each).
 set -euo pipefail
@@ -60,7 +62,7 @@ reviews=${MAGNUM_REVIEWS:-$HOME/.local/share/magnum/reviews}
 fdb=${MAGNUM_FACTORY_DB:-$HOME/.local/share/magnum/factory/factory.db}
 adb=${MAGNUM_FACTORY_AGENTS_DB:-$(dirname "$fdb")/agents.db}
 ftasks=${MAGNUM_FACTORY_TASKS:-$HOME/.local/share/magnum/factory/tasks}
-repo=$(cd "$(dirname "$0")/../../../.." && pwd)
+repo=${MAGNUM_CHECKOUT:-$(cd "$(dirname "$0")/../../../.." && pwd)}
 
 # The times are read and written by python3 -I, never by date, touch or stat, whose flags differ between macOS and
 # Linux: the script runs on both.

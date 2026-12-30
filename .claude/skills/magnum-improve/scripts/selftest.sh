@@ -162,6 +162,13 @@ cp "$tmp/uname-Darwin/uname" "$tmp/bin/uname"
 chmod +x "$tmp/bin/mise" "$tmp/bin/go" "$tmp/fake-magnum"
 export PATH=$tmp/bin:$PATH FAKE_MAGNUM=$tmp/fake-magnum FAKE_MAGNUM_ARGS=$tmp/magnum-args FAKE_GO_PWD=$tmp/go-pwd
 export MAGNUM_DB=$tmp/no-registry.db
+# No review daemon is installed in this home, as on the machine a run works on; $tmp/daemon-home has one (its
+# LaunchAgent, which common.sh looks for where uname says Darwin), and "at_daemon <cmd...>" runs a script there.
+mkdir -p "$tmp/home" "$tmp/daemon-home/Library/LaunchAgents"
+: >"$tmp/daemon-home/Library/LaunchAgents/zhuravel.magnum.plist"
+export HOME=$tmp/home
+unset MAGNUM_SERVER MAGNUM_IMPROVE_DIR MAGNUM_CHECKOUT
+at_daemon() { HOME=$tmp/daemon-home "$@"; }
 # No evidence.sh run reads the machine's crash reports, core dumps, eval replays or unified log: the crash folders and
 # the eval folder are empty, and a fake log records its arguments in $FAKE_LOG_ARGS and prints $FAKE_LOG_SHOW (nothing
 # when it is unset) or sleeps $FAKE_LOG_SLEEP seconds. Every run reads crashes as on macOS, on Linux too (31 says Linux
@@ -188,7 +195,8 @@ git init -q --bare -b master "$tmp/origin.git"
 git init -q -b master "$repo"
 mkdir -p "$scripts" "$repo/docs" "$repo/internal/agents/testdata"
 cp "$here"/*.sh "$here/scrub.py" "$scripts/"
-printf 'test:\n\t@true\nbuild:\n\t@mkdir -p bin && cp "$$FAKE_MAGNUM" bin/magnum\n' >"$repo/Makefile"
+cp "$here/../rules.txt" "$repo/.claude/skills/magnum-improve/"
+printf 'test:\n\t@echo here >"$${GATE_RAN:-/dev/null}"\n\t@$${GATE_DOES:-true}\ntest-server:\n\t@echo server >"$${GATE_RAN:-/dev/null}"\nbuild:\n\t@mkdir -p bin && cp "$$FAKE_MAGNUM" bin/magnum\n' >"$repo/Makefile"
 printf 'bin/\n' >"$repo/.gitignore"
 cat >"$repo/docs/DECISIONS.md" <<'EOF'
 # Decisions
@@ -249,16 +257,17 @@ ok "a DECISIONS.md-only conflict lands with both entries whole, master's first"
 [[ -f b.txt && -z $(git status --porcelain --untracked-files=no) ]] || fail "the commit's other file landed and the tree is clean"
 has "kept both sides of docs/DECISIONS.md" || fail "land.sh says it kept both sides"
 ok "no markers, the commit's other files landed, the merge is announced"
-[[ $(git rev-parse origin/master) == $(git rev-parse HEAD) && -x bin/magnum ]] || fail "land.sh pushed and built"
-ok "the gate ran, master was pushed and bin/magnum built"
+[[ $(git rev-parse origin/master) == $(git rev-parse HEAD) && ! -e bin/magnum ]] || fail "land.sh pushed and built nothing"
+has "next: scripts/ci.sh $(git rev-parse --short HEAD), then the server installs it" || fail "land.sh names the CI and the server's install"
+ok "the gate ran, master was pushed, nothing was built, and the CI and the server's install come next"
 
 # 2. A commit that edits an old entry is not merged by itself.
 base=$(git rev-parse HEAD)
 commit_on b2 "branch two" "docs/DECISIONS.md=# Decisions, edited"
 commit_on "" "master two" "docs/DECISIONS.md=+- **Another.** text"
 before=$(git rev-parse HEAD)
-run "$scripts/land.sh" b2
-[[ $rc == 2 ]] && has "not merged by itself" && has "land.sh --continue b2" || fail "an edit of an old entry stops with exit 2"
+run "$scripts/land.sh" --no-push b2
+[[ $rc == 2 ]] && has "not merged by itself" && has "land.sh --continue --no-push b2" || fail "an edit of an old entry stops with exit 2"
 git cherry-pick --abort
 [[ $(git rev-parse HEAD) == "$before" ]] || fail "nothing landed"
 ok "a commit that changes more than the end of DECISIONS.md stops"
@@ -304,7 +313,7 @@ has "skipped" || fail "--continue skips the resolved commit"
 [[ -f y.txt && $(count "- **Entry D2.** text" docs/DECISIONS.md) == 1 && $(count "- **Entry D1.** text" docs/DECISIONS.md) == 1 ]] ||
     fail "the rest of the range landed, each entry once"
 [[ $(git rev-parse origin/master) == $(git rev-parse HEAD) ]] || fail "--continue pushed"
-ok "--continue skips the resolved commit by subject, picks the rest, gates, pushes and builds"
+ok "--continue skips the resolved commit by subject, picks the rest, gates and pushes"
 
 # 4. Golden files in a conflict: the message says how to regenerate them.
 base=$(git rev-parse HEAD)
@@ -354,34 +363,118 @@ git cherry-pick --abort
 [[ $(git rev-parse HEAD) == "$before" ]] || fail "nothing landed"
 ok "a commit that writes into the Learned rules section is not merged by itself"
 
-# 4c. --no-push: the landing, the gate and the build as always, and origin's
-#     master stays where it was; the output says how far ahead master is.
+# 4c. --no-push: the landing and the gate as always, and origin's master
+#     stays where it was; the output says how far ahead master is.
 base=$(git rev-parse HEAD)
 pushed=$(git ls-remote "$tmp/origin.git" refs/heads/master | cut -f1)
 commit_on b9 "branch nine" "b9.txt=b"
-rm -f bin/magnum
-run "$scripts/land.sh" --no-push b9
+MAGNUM_SERVER=example-server GATE_RAN=$tmp/gate-ran run "$scripts/land.sh" --no-push b9
 [[ $rc == 0 ]] || fail "land.sh --no-push b9 exits 0 (got $rc)"
-has "not pushed (--no-push)" && has "commit(s) ahead of origin/master" && ! has "land: pushed" ||
-    fail "land.sh --no-push says that it did not push and how far ahead master is"
-[[ -f b9.txt && -x bin/magnum ]] || fail "--no-push landed and built"
+[[ $(cat "$tmp/gate-ran") == server ]] || fail "with a server named the gate is make test-server"
+has "not pushed (--no-push)" && has "commit(s) ahead of origin/master" && ! has "land: pushed" && ! has "ci.sh" ||
+    fail "land.sh --no-push says that it did not push and how far ahead master is, and names no CI to wait for"
+[[ -f b9.txt ]] || fail "--no-push landed"
 [[ $(git ls-remote "$tmp/origin.git" refs/heads/master | cut -f1) == "$pushed" ]] ||
     fail "--no-push left origin's master as it was"
-ok "--no-push lands, gates and builds, and pushes nothing"
+ok "--no-push lands and gates, and pushes nothing"
 
-# 5. A migration the registry lacks is dry-run on a copy and not built.
+# 4d. Only the commit the gate passed is pushed: one that master got meanwhile stays here. And a server's name that cannot
+#     be used stops the landing before anything lands.
+commit_on b9d "during the gate" "b9d.txt=x"
+was=$(git rev-parse HEAD)
+MAGNUM_SERVER=-oProxyCommand=x run "$scripts/land.sh" b9d
+[[ $rc == 1 && $(git rev-parse HEAD) == "$was" ]] && has "is no SSH host" || fail "land.sh stops at a server's name it cannot use (rc $rc)"
+mkdir -p "$HOME/.local/share/magnum/improve"
+echo >"$HOME/.local/share/magnum/improve/server-host"
+run "$scripts/land.sh" b9d
+rm "$HOME/.local/share/magnum/improve/server-host"
+[[ $rc == 1 && $(git rev-parse HEAD) == "$was" ]] && has "no server is named" || fail "land.sh stops at a file that names no server (rc $rc)"
+printf 'git -C "$1" commit -q --allow-empty -m another-session\ngit log -1 --format=gated:%%s\nexit "$2"\n' >"$tmp/meanwhile"
+GATE_DOES="sh $tmp/meanwhile $repo 1" run "$scripts/land.sh" b9d
+[[ $rc == 1 ]] && has "gated:during the gate" || fail "the gate reads the landed commit, not one that came meanwhile (rc $rc)"
+GATE_DOES="sh $tmp/meanwhile $repo 0" run "$scripts/land.sh" --continue b9d
+[[ $rc == 1 && $(git ls-remote "$tmp/origin.git" refs/heads/master | cut -f1) == "$pushed" ]] && has "master moved while the gate" ||
+    fail "land.sh pushes nothing when master moved during the gate (rc $rc)"
+[[ $(git worktree list | wc -l | tr -d ' ') == 1 ]] || fail "land.sh leaves a worktree"
+was=$(git rev-parse HEAD)
+commit_on b9t "no temporary folder" "b9t.txt=x"
+TMPDIR=$tmp/no-such-folder run "$scripts/land.sh" b9t
+[[ $rc != 0 && $(git rev-parse HEAD) == "$was" && -f $repo/Makefile ]] || fail "land.sh without a temporary folder stops, and removes nothing (rc $rc)"
+ok "land.sh pushes only the commit its gate passed, and takes no server's name it cannot use"
+
+# 5. A migration the registry lacks is dry-run on a copy. The registry is server-evidence.sh's snapshot, and with none a
+#    target that adds a migration is refused before it touches master; on the daemon's own machine it is the live one.
 if command -v sqlite3 >/dev/null; then
     sqlite3 "$tmp/registry.db" "create table t1 (x); pragma user_version = 1;"
     git checkout -q -b b5
     commit_on "" "migration two" "internal/store/migrations/0002_two.sql=create table t2 (y);" \
         "internal/store/migrations/0001_one.sql=create table t1 (x);"
     git checkout -q master
-    rm -f bin/magnum
-    MAGNUM_DB=$tmp/registry.db run "$scripts/land.sh" b5
-    [[ $rc == 0 ]] && has "0002_two.sql applies cleanly" && has "restart.sh --migration" && [[ ! -e bin/magnum ]] ||
-        fail "a new migration is dry-run and bin/magnum is not built"
+    before=$(git rev-parse HEAD)
+    MAGNUM_DB= run "$scripts/land.sh" b5
+    [[ $rc == 1 && $(git rev-parse HEAD) == "$before" ]] && has "0002_two.sql" && has "no copy of the live registry" && has "server-evidence.sh" ||
+        fail "a target with a migration is refused without a snapshot (rc $rc)"
+    mirror=$HOME/.local/share/magnum/improve/server
+    mkdir -p "$mirror"
+    cp "$tmp/registry.db" "$mirror/magnum.db"
+    MAGNUM_DB= run "$scripts/land.sh" b5
+    [[ $rc == 0 ]] && has "0002_two.sql applies cleanly" && has "lacks migration(s) internal/store/migrations/0002_two.sql: say so" && has "then the server installs it" &&
+        [[ ! -e bin/magnum ]] || fail "a new migration is dry-run on the server's snapshot (rc $rc)"
     ! has "0001_one.sql" || fail "a migration the registry has is not dry-run"
-    ok "a migration above the registry's user_version is dry-run on a copy, and nothing is built"
+    commit_on b5f "a factory migration" "internal/factory/registry/migrations/0002_f.sql=create table f2 (y);"
+    before=$(git rev-parse HEAD)
+    MAGNUM_DB= run "$scripts/land.sh" b5f
+    [[ $rc == 1 && $(git rev-parse HEAD) == "$before" ]] && has "0002_f.sql" && has "improve/server/factory.db" ||
+        fail "a factory migration is refused without a snapshot of the factory's registry (rc $rc)"
+    sqlite3 "$mirror/factory.db" "create table f1 (x); pragma user_version = 1;"
+    MAGNUM_DB= run "$scripts/land.sh" --no-push b5f
+    [[ $rc == 0 ]] && has "0002_f.sql applies cleanly" && has "0002_two.sql applies cleanly" || fail "a factory migration is dry-run on its registry (rc $rc)"
+    cp "$tmp/registry.db" "$mirror/agents.db"
+    sqlite3 "$mirror/agents.db" "create table t2 (y);"
+    commit_on b5h "a note on top" "note5h.txt=n"
+    MAGNUM_DB= run "$scripts/land.sh" --no-push b5h
+    [[ $rc == 1 ]] && has "0002_two.sql fails on a copy of agents.db" || fail "a migration is tried on the factory's agents store too (rc $rc)"
+    rm "$mirror/agents.db"
+    commit_on b5i "the migration again" "internal/factory/registry/migrations/0002_f.sql=create table f1 (y);"
+    MAGNUM_DB= run "$scripts/land.sh" --no-push b5i
+    [[ $rc == 1 ]] && has "0002_f.sql fails on a copy of factory.db" || fail "the target's text of a migration master has is the one tried (rc $rc)"
+    # Each side changes another line of one migration: only the text the pick makes of both creates one table twice.
+    m=internal/factory/registry/migrations/0002_f.sql
+    printf '%s\n' "create table f2 (y);" -- -- -- -- "create table f3 (y);" >"$m" && git commit -qam "a longer migration"
+    git checkout -q -b b5j
+    printf '%s\n' "create table f4 (y);" -- -- -- -- "create table f3 (y);" >"$m" && git commit -qam "its first table"
+    git checkout -q master
+    printf '%s\n' "create table f2 (y);" -- -- -- -- "create table f4 (y);" >"$m" && git commit -qam "its last table"
+    MAGNUM_DB= run "$scripts/land.sh" --no-push b5j
+    [[ $rc == 1 ]] && has "0002_f.sql applies cleanly" && has "cherry-picked 1 commit" && has "0002_f.sql fails on a copy of factory.db" ||
+        fail "a migration that both sides changed is tried again as the pick leaves it (rc $rc)"
+    # A conflict you resolved leaves nothing to pick: --continue tries what you wrote all the same.
+    git checkout -q -b b5k
+    printf '%s\n' "create table f5 (y);" >"$m" && git commit -qam "its one table"
+    git checkout -q master
+    printf '%s\n' "create table f6 (y);" >"$m" && git commit -qam "another one table"
+    MAGNUM_DB= run "$scripts/land.sh" --no-push b5k
+    [[ $rc == 2 ]] && has "0002_f.sql applies cleanly" || fail "a conflict in a migration stops (rc $rc)"
+    printf '%s\n' "create table f1 (y);" >"$m" && git add "$m" && git -c core.editor=true cherry-pick --continue >/dev/null
+    MAGNUM_DB= run "$scripts/land.sh" --continue --no-push b5k
+    [[ $rc == 1 ]] && has "master has every commit" && has "0002_f.sql fails on a copy of factory.db" ||
+        fail "the migration a conflict left is tried before the landing goes on (rc $rc)"
+    printf '%s\n' "create table f2 (y);" >"$m" && git commit -qam "the migration as it was"
+    rm "$mirror/factory.db"
+    commit_on b5g "a note on top" "note5g.txt=n"
+    MAGNUM_DB= run "$scripts/land.sh" b5g
+    [[ $rc == 1 ]] && has "0002_f.sql" || fail "a migration master holds unpushed is refused with the next landing too (rc $rc)"
+    git push -q origin master
+    rm -r "$mirror"
+    ok "a migration above a registry's user_version is dry-run on the server's snapshot, the factory's too; without one it is refused"
+    commit_on b5n "a note" "note.txt=n"
+    mkdir -p "$tmp/daemon-home/.local/share/magnum"
+    cp "$tmp/registry.db" "$tmp/daemon-home/.local/share/magnum/magnum.db"
+    MAGNUM_DB= at_daemon run "$scripts/land.sh" b5n
+    [[ $rc == 0 ]] && has "0002_two.sql applies cleanly" && has "next: scripts/restart.sh --migration, which builds" ||
+        fail "on the daemon's machine land.sh reads its registry and names restart.sh (rc $rc)"
+    rm -r "$tmp/daemon-home/.local"
+    ok "on the daemon's own machine land.sh reads the live registry and names restart.sh"
 fi
 
 # 5b. Landing happens on the Mac: off macOS (a fake uname that says Linux) land.sh refuses before it touches master,
@@ -389,7 +482,6 @@ fi
 commit_on b8 "branch eight" "b8.txt=b"
 before=$(git rev-parse HEAD)
 pushed=$(git rev-parse origin/master)
-rm -f bin/magnum
 PATH=$tmp/uname-Linux:$PATH run "$scripts/land.sh" b8
 [[ $rc == 1 ]] && has "landing happens on the Mac" && has "never lands on master nor pushes it" ||
     fail "land.sh off macOS refuses with exit 1 and says landing happens on the Mac (rc $rc)"
@@ -397,65 +489,74 @@ PATH=$tmp/uname-Linux:$PATH run "$scripts/land.sh" b8
     ! -e bin/magnum && ! -f b8.txt ]] || fail "land.sh off macOS left master, origin and bin/magnum as they were"
 ok "off macOS land.sh lands nothing on master, pushes nothing and builds nothing"
 
-# 6. restart.sh: its arguments and the drain.
-run "$scripts/restart.sh" --max-wait soon
+# 6. restart.sh: without an installed daemon it builds and restarts nothing; its arguments and the drain.
+: >"$FAKE_MAGNUM_ARGS"
+for os in Darwin Linux; do # on Linux the review daemon's systemd unit is not there
+    printf '#!/bin/sh\nexit 1\n' >"$tmp/uname-$os/systemctl"
+    chmod +x "$tmp/uname-$os/systemctl"
+    PATH=$tmp/uname-$os:$PATH run "$scripts/restart.sh"
+    [[ $rc == 1 && ! -s $FAKE_MAGNUM_ARGS && ! -e bin/magnum ]] && has "no review daemon is installed on this machine" && has "after its CI is green" ||
+        fail "restart.sh refuses on a machine without the daemon ($os, rc $rc)"
+done
+ok "restart.sh refuses on a machine without an installed daemon and builds nothing"
+at_daemon run "$scripts/restart.sh" --max-wait soon
 [[ $rc == 2 ]] && has "minutes or hours" || fail "restart.sh refuses --max-wait soon"
-run "$scripts/restart.sh" --now
+at_daemon run "$scripts/restart.sh" --now
 [[ $rc == 2 ]] || fail "restart.sh refuses an unknown argument"
 : >"$FAKE_MAGNUM_ARGS"
-run "$scripts/restart.sh"
+at_daemon run "$scripts/restart.sh"
 [[ $rc == 0 && $(tr '\n' ' ' <"$FAKE_MAGNUM_ARGS") == "daemon-restart --drain --timeout 30m " ]] ||
     fail "restart.sh runs daemon-restart --drain --timeout 30m"
 has "draining (pid 1)" && has "restarted the daemon" && ! has "draining: 1 round(s)" ||
     fail "restart.sh passes the drain's lines but its 15-second progress"
 : >"$FAKE_MAGNUM_ARGS"
-run "$scripts/restart.sh" --max-wait 2h
+at_daemon run "$scripts/restart.sh" --max-wait 2h
 [[ $rc == 0 && $(tr '\n' ' ' <"$FAKE_MAGNUM_ARGS") == "daemon-restart --drain --timeout 2h " ]] || fail "--max-wait 2h is the drain's timeout"
 ok "restart.sh drains with --max-wait as the bound (default 30m) and refuses bad arguments"
 
 # daemon-restart's exit 3: the daemon restarted on the build, but the new one has not ticked in 90 s. restart.sh says
 # so and exits 3; with --migration it still lifts its pause (the restart is done), and only another failure is the
 # older schema's.
-FAKE_RESTART_EXIT=3 run "$scripts/restart.sh"
+FAKE_RESTART_EXIT=3 at_daemon run "$scripts/restart.sh"
 [[ $rc == 3 ]] && has "has not ticked in 90s" && has "restart: restarted on the build, but the new daemon has not ticked" ||
     fail "restart.sh passes daemon-restart's exit 3 on and says the restart is done"
 if command -v sqlite3 >/dev/null; then
     sqlite3 "$tmp/rounds.db" "create table repos (id integer, owner text, name text);
         create table prs (repo_id integer, number integer, state text);"
     : >"$FAKE_MAGNUM_ARGS"
-    MAGNUM_DB=$tmp/rounds.db RESTART_SETTLE=0 FAKE_RESTART_EXIT=3 run "$scripts/restart.sh" --migration
+    MAGNUM_DB=$tmp/rounds.db RESTART_SETTLE=0 FAKE_RESTART_EXIT=3 at_daemon run "$scripts/restart.sh" --migration
     args=$(tr '\n' ' ' <"$FAKE_MAGNUM_ARGS")
     [[ $rc == 3 && $args == *"daemon-restart --drain --timeout "*"resume --review --keep-drain"* ]] &&
         has "has not ticked" && ! has "older schema" ||
         fail "restart.sh --migration resumes after daemon-restart's exit 3 and exits 3"
     : >"$FAKE_MAGNUM_ARGS"
-    MAGNUM_DB=$tmp/rounds.db RESTART_SETTLE=0 FAKE_RESTART_EXIT=1 run "$scripts/restart.sh" --migration
+    MAGNUM_DB=$tmp/rounds.db RESTART_SETTLE=0 FAKE_RESTART_EXIT=1 at_daemon run "$scripts/restart.sh" --migration
     args=$(tr '\n' ' ' <"$FAKE_MAGNUM_ARGS")
     [[ $rc == 1 && $args != *resume* ]] && has "older schema" ||
         fail "restart.sh --migration stops on another failed restart, its pause kept"
 fi
 ok "restart.sh exits 3 for a restart whose new daemon has not ticked, and --migration still resumes"
 
-# 7. eval-at.sh.
+# 7. eval-at.sh, on the machine the daemon is installed on (33: from another one).
 run_dir=$tmp/run
 mkdir -p "$run_dir"
 unset MAGNUM_IMPROVE_RUN
-run "$scripts/eval-at.sh" HEAD label case-a
+at_daemon run "$scripts/eval-at.sh" HEAD label case-a
 [[ $rc == 2 ]] && has "no run directory" || fail "eval-at.sh needs a run directory"
 export MAGNUM_IMPROVE_RUN=$run_dir
-run "$scripts/eval-at.sh" HEAD label
+at_daemon run "$scripts/eval-at.sh" HEAD label
 [[ $rc == 2 ]] && has "usage:" || fail "eval-at.sh needs a case"
-run "$scripts/eval-at.sh" --cases HEAD label case-a
+at_daemon run "$scripts/eval-at.sh" --cases HEAD label case-a
 [[ $rc == 2 ]] && has "unknown flag" || fail "eval-at.sh refuses an unknown flag"
-run "$scripts/eval-at.sh" nosuchref label case-a
+at_daemon run "$scripts/eval-at.sh" nosuchref label case-a
 [[ $rc == 2 ]] && has "is not a commit" || fail "eval-at.sh refuses a sha that is not a commit"
-run "$scripts/eval-at.sh" --run-dir "$tmp/missing" HEAD label case-a
+at_daemon run "$scripts/eval-at.sh" --run-dir "$tmp/missing" HEAD label case-a
 [[ $rc == 2 ]] && has "does not exist" || fail "eval-at.sh refuses a missing run directory"
 ok "eval-at.sh refuses missing or bad arguments"
 
 : >"$FAKE_MAGNUM_ARGS"
 sha=$(git rev-parse --short HEAD~1)
-run "$scripts/eval-at.sh" "$sha" "After: miss rules (c107627)" case-a case-b
+at_daemon run "$scripts/eval-at.sh" "$sha" "After: miss rules (c107627)" case-a case-b
 [[ $rc == 0 ]] || fail "eval-at.sh exits 0 (got $rc)"
 wt=$run_dir/tmp/eval-after-miss-rules-c107627
 [[ $(cat "$FAKE_GO_PWD") == "$wt" ]] || fail "the build ran in $wt (it ran in $(cat "$FAKE_GO_PWD"))"
@@ -471,7 +572,7 @@ ok "eval-at.sh prints the report the run ends with, the Codex points included"
 : >"$FAKE_MAGNUM_ARGS"
 run_dir2=$tmp/run2
 mkdir -p "$run_dir2"
-FAKE_MAGNUM_EXIT=3 run "$scripts/eval-at.sh" --run-dir "$run_dir2" HEAD before case-a
+FAKE_MAGNUM_EXIT=3 at_daemon run "$scripts/eval-at.sh" --run-dir "$run_dir2" HEAD before case-a
 [[ $rc == 3 ]] || fail "a failing eval run exits with its code (got $rc)"
 [[ -f $run_dir2/tmp/eval-before.log && ! -e $run_dir2/tmp/eval-before && ! -e $run_dir/tmp/eval-before.log ]] ||
     fail "--run-dir wins over MAGNUM_IMPROVE_RUN, and the worktree is removed after a failure"
@@ -481,7 +582,7 @@ ok "--run-dir wins over MAGNUM_IMPROVE_RUN; a failing eval exits with its code a
 # A baseline that fails (an unknown case, as when zsh passed two guards as one argument on 2026-11-12) stops the
 # proof with a non-zero exit and its error: no replay, no worktree left.
 : >"$FAKE_MAGNUM_ARGS"
-FAKE_BASELINE_EXIT=1 run "$scripts/eval-at.sh" HEAD baseline-fails case-a
+FAKE_BASELINE_EXIT=1 at_daemon run "$scripts/eval-at.sh" HEAD baseline-fails case-a
 [[ $rc != 0 ]] && has "magnum eval baseline failed" && has "unknown case case-x" ||
     fail "a failing eval baseline exits non-zero and shows its error (got $rc)"
 ! grep -qx run "$FAKE_MAGNUM_ARGS" || fail "no eval run after a failed baseline"
@@ -498,16 +599,16 @@ printf '%s\n' eval baseline --case case-a --case case-b --case case-c eval run -
 for sh in bash zsh; do
     command -v "$sh" >/dev/null || continue
     : >"$FAKE_MAGNUM_ARGS"
-    run "$sh" -c '"$1" HEAD guards case-a $(cat "$2")' "$sh" "$scripts/eval-at.sh" "$tmp/guards.txt"
+    at_daemon run "$sh" -c '"$1" HEAD guards case-a $(cat "$2")' "$sh" "$scripts/eval-at.sh" "$tmp/guards.txt"
     [[ $rc == 0 ]] && cmp -s "$FAKE_MAGNUM_ARGS" "$tmp/want" || fail "$sh passes \$(cat <guards file>) as one case per line"
 done
 : >"$FAKE_MAGNUM_ARGS"
-run "$scripts/eval-at.sh" HEAD guards case-a "$(cat "$tmp/guards.txt")"
+at_daemon run "$scripts/eval-at.sh" HEAD guards case-a "$(cat "$tmp/guards.txt")"
 [[ $rc == 0 ]] && cmp -s "$FAKE_MAGNUM_ARGS" "$tmp/want" || fail "a case argument with a name per line counts as each"
 ok "the guards reach eval-at.sh one case each, from \$(cat <file>) in zsh and bash and as one argument"
 
 mkdir -p "$run_dir/tmp/eval-busy"
-run "$scripts/eval-at.sh" HEAD busy case-a
+at_daemon run "$scripts/eval-at.sh" HEAD busy case-a
 [[ $rc == 2 ]] && has "exists" || fail "eval-at.sh refuses a worktree path that exists"
 ok "eval-at.sh refuses a label whose worktree exists"
 rmdir "$run_dir/tmp/eval-busy"
@@ -524,7 +625,7 @@ go_c=$(git rev-parse --short HEAD)
 printf 'inputs\tabc123def456\nreuse\tcase-a\t20261007-100000\t%s\t1/2\nrun\tcase-b\n' "$go_a" >"$tmp/baseline"
 export FAKE_BASELINE=$tmp/baseline
 : >"$FAKE_MAGNUM_ARGS"
-run "$scripts/eval-at.sh" "$go_b" reuse-docs case-a case-b
+at_daemon run "$scripts/eval-at.sh" "$go_b" reuse-docs case-a case-b
 [[ $rc == 0 ]] && has "case-a: reused run 20261007-100000 (magnum $go_a, found 1/2): same skill, prompts, roles and Go code" ||
     fail "case-a is reused at a commit with the same Go files"
 printf '%s\n' eval baseline --case case-a --case case-b eval run --case case-b --label reuse-docs >"$tmp/want"
@@ -532,7 +633,7 @@ cmp -s "$FAKE_MAGNUM_ARGS" "$tmp/want" || fail "only case-b is replayed"
 ok "a stored replay with the same inputs is reused; a case with none is replayed"
 
 : >"$FAKE_MAGNUM_ARGS"
-run "$scripts/eval-at.sh" "$go_c" reuse-code case-a
+at_daemon run "$scripts/eval-at.sh" "$go_c" reuse-code case-a
 printf '%s\n' eval baseline --case case-a >"$tmp/want"
 [[ $rc == 0 ]] && has "case-a: reused run 20261007-100000 (magnum $go_a, found 1/2): same skill, prompts and roles, but other Go code than $go_c (--fresh replays)" &&
     has "every case reused" && cmp -s "$FAKE_MAGNUM_ARGS" "$tmp/want" || fail "a replay at other Go code is reused with a note"
@@ -540,13 +641,13 @@ ok "a stored replay whose commit has other Go files is reused and says so; nothi
 
 printf 'inputs\tabc123def456\nreuse\tcase-a\t20261008-090000\t%s\t2/2\nreuse\tcase-a\t20261007-100000\t%s\t1/2\nreuse\tcase-b\t20261007-100000\t-\t1/1\nrun\tcase-c\n' \
     "$go_c" "$go_a" >"$tmp/baseline"
-run "$scripts/eval-at.sh" "$go_b" reuse-same case-a case-b
+at_daemon run "$scripts/eval-at.sh" "$go_b" reuse-same case-a case-b
 [[ $rc == 0 ]] && has "case-a: reused run 20261007-100000 (magnum $go_a" && has "case-b: reused run 20261007-100000 (magnum -, found 1/1): same skill, prompts and roles, but other Go code" ||
     fail "the newest replay at the same Go code wins over a newer one; an unknown commit is reused with the note"
 ok "a replay at the same Go code wins over a newer one at other code; an unknown commit gets the note"
 
 : >"$FAKE_MAGNUM_ARGS"
-run "$scripts/eval-at.sh" --fresh "$go_b" fresh case-a
+at_daemon run "$scripts/eval-at.sh" --fresh "$go_b" fresh case-a
 printf '%s\n' eval run --case case-a --label fresh >"$tmp/want"
 [[ $rc == 0 ]] && cmp -s "$FAKE_MAGNUM_ARGS" "$tmp/want" || fail "--fresh replays without asking for a baseline"
 ok "--fresh replays every case"
@@ -1730,5 +1831,216 @@ done
 [[ $rc == 0 && $rows_ok == 1 && $(grep -c '^| ' <<<"$got") == 8 ]] && ! grep -q 'OTHER_FIXTURE_TOKEN\|EXAMPLE_FAKE_PLAIN\|cccccccc\|/w' <<<"$got" ||
     fail "the environment values in transcripts per role and day (rc $rc): $(tr '\n' ';' <<<"$got" | cut -c1-900)"
 ok "evidence.sh counts the tool results that show a secret-looking variable of the environment, by name and class, and shows no value"
+
+# 33. server-evidence.sh and eval-at.sh from a machine without a daemon: a fake ssh that runs the command here, in the
+#     server's home, and is down when FAKE_SSH_DOWN is set; rsync is real and goes through it. The server's home has the
+#     registries, reports and tasks of 9 and 21, and a checkout of the throwaway repository.
+srv=$tmp/srv
+sdata=$srv/.local/share/magnum
+mkdir -p "$sdata/factory" "$srv/.local/state/magnum/logs" "$srv/Projects" "$srv/Library/LaunchAgents" "$srv/tmp"
+: >"$srv/Library/LaunchAgents/zhuravel.magnum.plist"
+git clone -q "$repo" "$srv/Projects/magnum"
+cp "$ev/magnum.db" "$sdata/magnum.db"
+cp "$fdb" "$sdata/factory/factory.db"
+cp "$ev/agents.db" "$sdata/factory/agents.db"
+cp -R "$ev/reviews" "$sdata/reviews"
+mkdir -p "$sdata/factory/tasks/7/visual"
+echo "notes of task 7" >"$sdata/factory/tasks/7/notes.md"
+echo "proof of task 7" >"$sdata/factory/tasks/7/handoff.md"
+mkdir -p "$sdata/factory/tasks/7/qa/1/pages" "$sdata/factory/tasks/7/local-review/1" "$sdata/factory/tasks/7/local-review/2"
+echo "{}" >"$sdata/factory/tasks/7/qa/1/pages/page.json"
+for n in 1 2; do sqlite3 "$sdata/factory/tasks/7/local-review/$n/magnum.db" "create table t (x);"; done
+echo "a round at work" >"$sdata/factory/tasks/7/local-review/2/magnum.db-wal"
+echo pixels >"$sdata/factory/tasks/7/visual/page.png"
+report=$sdata/reviews/example/app/1/abc123def456
+echo pixels >"$report/screen.png"
+echo secret-config >"$report/config.toml"
+python3 -c 'import sys; open(sys.argv[1], "w").write("x" * (2 << 20) + "over")' "$report/huge.md"
+ln -s /etc/hosts "$report/link.txt"
+echo daemon-line >"$srv/.local/state/magnum/logs/daemon.log"
+echo factory-line >"$srv/.local/state/magnum/logs/factory.log"
+sqlite3 "$sdata/magnum.db" "create table if not exists kv (key text primary key, value text, updated_at text);"
+ticked() {
+    sqlite3 "$sdata/magnum.db" "delete from kv where key = 'daemon.last_tick';
+        insert into kv (key, value) values ('daemon.last_tick', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '$1'));"
+}
+ticked "-1 minutes"
+cat >"$tmp/bin/ssh" <<'EOF'
+#!/bin/bash
+while [[ $1 == -* ]]; do [[ $1 == -o ]] && shift; shift; done
+echo "$1" >>"$FAKE_SSH_HOSTS"
+shift
+[[ -z ${FAKE_SSH_DOWN:-} ]] || { echo "ssh: connect to host: Operation timed out" >&2; exit 255; }
+[[ -z ${FAKE_SSH_BREAKS:-} || "$*" != *"$FAKE_SSH_BREAKS"* ]] || { echo "ssh: connection lost" >&2; exit 255; }
+if [[ "$*" == *"rsync --server"* && -e $FAKE_SSH_ONCE ]]; then rm "$FAKE_SSH_ONCE"; echo "ssh: connection lost once" >&2; exit 255; fi
+cd "$FAKE_SERVER" && exec env -u MAGNUM_DB -u MAGNUM_IMPROVE_RUN HOME="$FAKE_SERVER" TMPDIR="$FAKE_SERVER/tmp" bash -c "$*"
+EOF
+chmod +x "$tmp/bin/ssh"
+export FAKE_SERVER=$srv FAKE_SSH_HOSTS=$tmp/ssh-hosts FAKE_SSH_ONCE=$tmp/ssh-once COPY_PAUSE=0
+improve=$HOME/.local/share/magnum/improve
+mirror=$improve/server
+mkdir -p "$improve"
+no_evidence() { [[ $rc == 1 && ! -e $1/evidence.md && ! -e $mirror/SNAPSHOT && -z $(ls -A "$srv/tmp") ]] && has "STOP" && has "never read instead"; }
+
+# A registry on this machine is from before a move: it is never read, whatever is wrong with the server.
+mkdir -p "$HOME/.local/share/magnum"
+cp "$ev/magnum.db" "$HOME/.local/share/magnum/magnum.db"
+: >"$FAKE_SSH_HOSTS"
+run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se0"
+no_evidence "$tmp/se0" && has "no server is named" && [[ ! -s $FAKE_SSH_HOSTS ]] || fail "server-evidence.sh stops when no server is named (rc $rc)"
+echo "-oProxyCommand=x" >"$improve/server-host"
+run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se0"
+no_evidence "$tmp/se0" && has "is no SSH host" && [[ ! -s $FAKE_SSH_HOSTS ]] || fail "server-evidence.sh takes no option for a host (rc $rc)"
+echo example-server >"$improve/server-host"
+mkdir -p "$tmp/keep"
+stage=$tmp/keep fresh=$tmp/keep FAKE_SSH_DOWN=1 run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se0"
+[[ -d $tmp/keep ]] || fail "a variable of the caller's environment names a folder the cleanup removes"
+no_evidence "$tmp/se0" && has "Operation timed out" || fail "server-evidence.sh stops when the server does not answer (rc $rc)"
+ticked "-3 hours"
+run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se0"
+no_evidence "$tmp/se0" && has "last tick 180 minutes ago" || fail "server-evidence.sh stops at a server whose daemon stands still (rc $rc)"
+ticked "-1 minutes"
+run "$scripts/server-evidence.sh" yesterday "$tmp/se0"
+[[ $rc == 2 && ! -e $tmp/se0/evidence.md && -z $(ls -A "$srv/tmp") ]] && has "is not a since" ||
+    fail "server-evidence.sh refuses what evidence.sh does (rc $rc)"
+ok "server-evidence.sh stops, reads no registry of this machine and leaves nothing on the server when the server is not named, not there or not live"
+
+: >"$FAKE_SSH_ONCE" # the first copy loses its connection, and the second try passes
+run "$scripts/server-evidence.sh" --factory-since 2026-10-02T00:00:00Z 2026-10-01T00:00:00Z "$tmp/se1"
+has "connection lost once" || fail "the connection was lost once"
+[[ $rc == 0 && -s $tmp/se1/evidence.md && -s $mirror/SNAPSHOT && -z $(ls -A "$srv/tmp") && -z $(find "$tmp/se1" -name '.server.*') ]] ||
+    fail "server-evidence.sh brings the evidence and leaves no folder behind (rc $rc)"
+[[ $(sort -u "$FAKE_SSH_HOSTS") == example-server ]] || fail "it spoke to the server the file names alone"
+! grep -rqF -e "$sdata" -e magnum-evidence. "$tmp/se1" || fail "a path of the server is left in the run directory"
+grep -qx "$mirror/reviews/example/app/1/abc123def456" "$tmp/se1/reports.txt" || fail "reports.txt names the mirror's report folders"
+while IFS= read -r dir; do [[ -d $dir ]] || fail "$dir of reports.txt is in the mirror"; done <"$tmp/se1/reports.txt"
+grep -q '^## Factory tasks (updated since 2026-10-02T00:00:00Z)' "$tmp/se1/evidence.md" || fail "the factory's since reached the server"
+ok "server-evidence.sh writes evidence.sh's files, their paths the mirror's, and removes its folder on the server"
+got=$(cd "$mirror" && find . -type f | sort | tr '\n' ' ')
+[[ $got == *"./reviews/example/app/1/abc123def456/claude-review.md "* && $got == *"./factory/tasks/7/handoff.md "* &&
+    $got == *"./factory/tasks/7/local-review/1/magnum.db "* && $got == *"./logs/daemon.log "* && $got == *"./logs/factory.log "* ]] ||
+    fail "the mirror holds reports, tasks and logs: $got"
+[[ $got != *.png* && $got != *.toml* && $got != *huge.md* && $got != *link.txt* ]] || fail "the mirror holds only small text files: $got"
+[[ $got != *notes.md* && $got != */pages/* && $got != */local-review/2/* ]] ||
+    fail "the mirror holds no raw notes, no page text of a QA run and no registry of a round at work: $got"
+[[ $(sqlite3 -readonly "$mirror/magnum.db" "select count(*) from kv where key = 'daemon.last_tick'") == 1 && -s $mirror/factory.db && -s $mirror/agents.db ]] ||
+    fail "the mirror holds the three registries"
+[[ $(python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o77))' "$mirror") == 0o0 ]] || fail "the mirror is its owner's alone"
+ok "the mirror holds the registries, the logs and the reports' small text files, and no image, configuration, link, page, raw notes or huge file"
+run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se1"
+[[ $rc == 2 ]] && has "name a new directory" || fail "a run directory with evidence is refused, whose old evidence would pass for this run's (rc $rc)"
+
+rm -r "$report"
+FAKE_SSH_BREAKS="rsync --server" run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se2"
+[[ $rc == 1 && ! -e $tmp/se2/evidence.md ]] && has "STOP" || fail "a connection that breaks off leaves no evidence (rc $rc)"
+FAKE_SSH_BREAKS="magnum/logs" run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se2"
+[[ $rc == 1 && ! -e $tmp/se2/evidence.md && -s $mirror/SNAPSHOT && -d $mirror/reviews/example/app/1/abc123def456 &&
+    -z $(find "$improve" "$tmp/se2" -name '.server.*') && -z $(ls -A "$srv/tmp") ]] ||
+    fail "a copy that breaks off at its end leaves the last run's mirror whole (rc $rc)"
+rm "$sdata/factory/agents.db" "$srv/.local/state/magnum/logs/factory.log"
+run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se2"
+[[ $rc == 0 && ! -e $mirror/reviews/example/app/1/abc123def456 && ! -e $mirror/agents.db && -s $mirror/factory.db && ! -e $mirror/logs/factory.log ]] ||
+    fail "a run's mirror replaces the last one's, with nothing of it left (rc $rc)"
+# A stop right after evidence.md is in place: its paths name the mirror, so this run's mirror stays and not the last one's.
+echo "the last run" >"$mirror/SNAPSHOT"
+printf '#!/bin/bash\n/bin/mv "$@" && [[ $1 != */evidence.md ]] || kill -TERM "$PPID"\n' >"$tmp/bin/mv"
+chmod +x "$tmp/bin/mv"
+run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se3"
+rm "$tmp/bin/mv"
+[[ $rc == 130 && -s $tmp/se3/evidence.md && -z $(find "$improve" -name '.server.*') ]] && grep -q '^taken ' "$mirror/SNAPSHOT" ||
+    fail "a stop after the evidence is in place leaves this run's mirror (rc $rc)"
+# A stop right after the last run's mirror moved aside: it comes back.
+echo "the last run" >"$mirror/SNAPSHOT"
+printf '#!/bin/bash\n/bin/mv "$@" && [[ $1 != */server ]] || kill -TERM "$PPID"\n' >"$tmp/bin/mv"
+chmod +x "$tmp/bin/mv"
+run "$scripts/server-evidence.sh" 2026-10-01T00:00:00Z "$tmp/se4"
+rm "$tmp/bin/mv"
+[[ $rc == 130 && ! -e $tmp/se4/evidence.md && $(cat "$mirror/SNAPSHOT") == "the last run" && -z $(find "$improve" -name '.server.*') ]] ||
+    fail "a stop after the last mirror moved aside brings it back (rc $rc)"
+ok "a copy that breaks off leaves no evidence and the last mirror whole; the next run's data replaces all of it"
+
+# eval-at.sh hands itself to the server: a commit origin does not have reaches it, and no ref or worktree stays.
+srv_repo=$srv/Projects/magnum
+commit_on "" "unpushed" "unpushed.txt=u"
+sha=$(git rev-parse HEAD)
+mkdir -p "$tmp/run33" "$tmp/2026-10-07T08:30"
+: >"$FAKE_MAGNUM_ARGS"
+run "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD "On the server" "case-a case-b"
+printf '%s\n' eval run --case case-a --case case-b --label "On the server" >"$tmp/want"
+[[ $rc == 0 ]] && cmp -s "$FAKE_MAGNUM_ARGS" "$tmp/want" && has "codex: +1 points (case-b +1)" ||
+    fail "eval-at.sh runs on the server with its flags, label and cases (rc $rc)"
+[[ $(cat "$FAKE_GO_PWD") == "$sdata/improve/run33/tmp/eval-on-the-server" && -s $tmp/run33/tmp/eval-on-the-server.log ]] ||
+    fail "it built in the server's run directory ($(cat "$FAKE_GO_PWD")) and brought the log back"
+git -C "$srv_repo" cat-file -e "$sha" || fail "the unpushed commit reached the server"
+[[ -z $(git for-each-ref refs/improve) && -z $(git -C "$srv_repo" for-each-ref refs/improve) &&
+    $(git -C "$srv_repo" worktree list --porcelain | grep -c '^worktree ') == 1 ]] || fail "no ref and no worktree is left"
+[[ -z $(ls -A "$srv/tmp") ]] || fail "eval-at.sh leaves a folder on the server: $(ls "$srv/tmp")"
+echo "an earlier run's log" >"$tmp/run33/tmp/eval-lost.log"
+FAKE_SSH_BREAKS="eval.log" run "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD lost case-a
+[[ $rc == 1 && ! -e $tmp/run33/tmp/eval-lost.log ]] && has "did not come back" || fail "a log that does not come back is no success (rc $rc)"
+mkdir -p "$tmp/run 34"
+: >"$FAKE_MAGNUM_ARGS"
+run "$scripts/eval-at.sh" --run-dir "$tmp/run 34" --fresh HEAD spaced case-a
+[[ $rc == 2 && ! -s $FAKE_MAGNUM_ARGS ]] && has "letters, digits" || fail "a run directory whose name a shell splits is refused (rc $rc)"
+rm "$srv/Library/LaunchAgents/zhuravel.magnum.plist"
+run "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD nodaemon case-a
+[[ $rc == 1 && ! -s $FAKE_MAGNUM_ARGS ]] && has "on the server either" || fail "a server without a daemon does not hand the eval on (rc $rc)"
+: >"$srv/Library/LaunchAgents/zhuravel.magnum.plist"
+run "$scripts/eval-at.sh" --run-dir "$tmp/2026-10-07T08:30" --fresh HEAD colon case-a
+[[ $rc == 0 && -s $tmp/2026-10-07T08:30/tmp/eval-colon.log ]] || fail "a run directory named by its time works (rc $rc)"
+echo "a proof at work" >"$sdata/improve/run33/tmp/eval-early.log"
+mkdir "$sdata/improve/run33/tmp/eval-early"
+run "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD early case-a
+[[ $rc == 2 && ! -e $tmp/run33/tmp/eval-early.log && $(cat "$sdata/improve/run33/tmp/eval-early.log") == "a proof at work" ]] && has "pick another label" ||
+    fail "a second proof with the label of one at work is refused and leaves its log alone (rc $rc)"
+rmdir "$sdata/improve/run33/tmp/eval-early"
+echo "an earlier proof's log" >"$sdata/improve/run33/tmp/eval-early.log"
+# Two at once: one gets the label.
+for i in 1 2; do
+    (set +e; "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD twice case-a >"$tmp/twice.$i" 2>&1; echo $? >"$tmp/twice.$i.rc") &
+done
+wait
+[[ $(cat "$tmp/twice.1.rc" "$tmp/twice.2.rc" | sort | paste -sd ' ' -) =~ ^0\ [02]$ ]] || fail "two proofs that start at once: $(cat "$tmp"/twice.*)"
+mv "$srv_repo/.git/worktrees" "$tmp/worktrees" 2>/dev/null || true
+: >"$srv_repo/.git/worktrees" # no worktree can be made, so the proof ends before its build
+run "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD early case-a
+rm "$srv_repo/.git/worktrees"
+[[ ! -d $tmp/worktrees ]] || mv "$tmp/worktrees" "$srv_repo/.git/worktrees"
+[[ $rc != 0 && ! -e $tmp/run33/tmp/eval-early.log ]] || fail "a proof that failed before its build brings no earlier log back (rc $rc)"
+FAKE_MAGNUM_EXIT=3 run "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD fails case-a
+[[ $rc == 3 ]] || fail "eval-at.sh exits with the server's status (got $rc)"
+: >"$FAKE_MAGNUM_ARGS"
+FAKE_SSH_DOWN=1 run "$scripts/eval-at.sh" --run-dir "$tmp/run33" HEAD down case-a
+[[ $rc == 1 && ! -s $FAKE_MAGNUM_ARGS ]] && has "STOP" || fail "eval-at.sh stops when the server does not answer (rc $rc)"
+ok "eval-at.sh runs on the server from a machine without a daemon, an unpushed commit too, and leaves no ref or worktree"
+
+# 34. ci.sh, with a fake gh: it waits for the three Linux jobs and Lint of the push's run alone, takes no list without
+#     one of them for green, says a failure, and stops at its bound.
+cat >"$tmp/bin/gh" <<'EOF'
+#!/bin/sh
+case "$1 $2" in
+"run list") case "$*" in *"--event push --branch master"*) echo 41 ;; esac ;;
+"run view") n=$(cat "$FAKE_GH_N"); echo $((n + 1)) >"$FAKE_GH_N"; [ -f "$FAKE_GH_JOBS.$n" ] || n=last; cat "$FAKE_GH_JOBS.$n" ;;
+esac
+EOF
+chmod +x "$tmp/bin/gh"
+export FAKE_GH_N=$tmp/gh-n FAKE_GH_JOBS=$tmp/gh-jobs CI_POLL=0
+echo 0 >"$FAKE_GH_N"
+: >"$FAKE_GH_JOBS.0"
+engines='Linux engine (a): success\nLinux engine (b): success\n'
+printf "Linux test: running\nLint: success\n$engines" >"$FAKE_GH_JOBS.1"
+printf 'Linux test: success\n' >"$FAKE_GH_JOBS.2"
+printf "Linux test: success\n$engines" >"$FAKE_GH_JOBS.3"
+printf "Linux test: success\nLint: success\n$engines" >"$FAKE_GH_JOBS.last"
+run "$scripts/ci.sh" HEAD
+[[ $rc == 0 && $(cat "$FAKE_GH_N") == 5 ]] && has "Linux test: success" || fail "ci.sh waits for every Linux and Lint job and exits 0 (rc $rc)"
+echo 0 >"$FAKE_GH_N"
+printf "Linux test: failure\nLint: success\n$engines" >"$FAKE_GH_JOBS.last"
+run "$scripts/ci.sh" HEAD
+[[ $rc == 1 ]] && has "Linux test: failure" || fail "ci.sh exits 1 for a failed job (rc $rc)"
+printf 'Lint: success\n' >"$FAKE_GH_JOBS.last"
+CI_WAIT=0 run "$scripts/ci.sh" HEAD
+[[ $rc == 3 ]] && has "did not end in time" || fail "ci.sh stops at its bound (rc $rc)"
+ok "ci.sh waits for the Linux and Lint jobs, and tells passed, failed and not ended apart"
 
 echo "selftest: $checks checks passed"

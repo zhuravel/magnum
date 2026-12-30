@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # restart.sh [--migration] [--max-wait D]
 #
+# Only on a machine that has the review daemon installed, and it refuses on any other: a run on the Mac ends with a push,
+# and the server's own deploy installs it there (landing.md, "Install").
+#
 # Puts the daemon on master's build without cutting a round short, and
 # without new rounds starting while it waits for the ones in flight.
 #   no flag       build bin/magnum, then `daemon-restart --drain`: the daemon
@@ -41,6 +44,14 @@ else
     max_secs=0
 fi
 ((max_secs > 0)) || { echo "restart: --max-wait takes minutes or hours, as 30m or 2h" >&2; exit 2; }
+
+# shellcheck source=common.sh
+. "$(dirname "$0")/common.sh"
+if ! daemon_here; then
+    echo "restart: no review daemon is installed on this machine, so there is nothing to build or restart: the server" \
+        "installs a pushed commit after its CI is green (landing.md, \"Install\")" >&2
+    exit 1
+fi
 
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
 db=${MAGNUM_DB:-$HOME/.local/share/magnum/magnum.db}

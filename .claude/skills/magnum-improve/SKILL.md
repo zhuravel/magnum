@@ -1,6 +1,6 @@
 ---
 name: magnum-improve
-description: Runs one turn of magnum's improvement loop. It gathers evidence of what magnum did since the last run (posted reviews, findings, misses, author replies, failures, operator interventions, and the factory's tasks with their local reviews), dispatches parallel subagents to analyze it and to review and simplify the code, fixes what is wrong, builds justified improvements in isolated worktrees, lands them through the gate and restarts the daemon. Use when the operator runs /magnum-improve or asks for an improvement pass, a review of recent magnum reviews, or "what should magnum do better".
+description: Runs one turn of magnum's improvement loop. It gathers evidence of what magnum did since the last run (posted reviews, findings, misses, author replies, failures, operator interventions, and the factory's tasks with their local reviews), dispatches parallel subagents to analyze it and to review and simplify the code, fixes what is wrong, builds justified improvements in isolated worktrees, lands them through the gate and hands them to the server's install. Use when the operator runs /magnum-improve or asks for an improvement pass, a review of recent magnum reviews, or "what should magnum do better".
 ---
 
 # magnum improvement loop
@@ -12,20 +12,40 @@ Read first, every run: `AGENTS.md` (binding), `docs/DECISIONS.md` (do not re-pro
 without new evidence), and the project memory, which holds operator decisions such as "the board stays one line per
 PR" and "never a second CODEX_HOME".
 
+## Where a run works
+
+Magnum works on the server; a run works on the Mac, where the operator starts it.
+
+- **From the server, read-only:** the evidence. `scripts/server-evidence.sh` brings the registries, the reports, the logs
+  and what evidence.sh counted in the transcripts; the transcripts themselves are read on the server
+  ([analyst-rules.md](analyst-rules.md)). The Mac's own registry and reports are from before the move: never read them.
+- **On the Mac:** the analysts, the code, the tests, the landing and the run log. `~/.local/share/magnum/improve/runs.md`
+  of the Mac is the one run log; a copy on the server is an old one that no run reads or writes.
+- **On the server, through `magnum`:** the operator's `magnum` command on the Mac runs on the server, so `magnum status`,
+  `logs`, `retro`, `misses`, `stats`, `notes` and `eval` in this skill read and act there.
+- **When the server does not answer, stop and say so.** No script falls back to data of the Mac.
+
+An operator whose daemon is installed on the machine of the checkout runs `scripts/evidence.sh` with the same arguments
+instead, reads `~/.local/share/magnum` where this skill says the mirror, and installs with `scripts/restart.sh`.
+
 ## The run
 
 1. **Preflight.** Read `~/.local/share/magnum/improve/runs.md`; the last entry gives `since` (default: 3 days ago),
    `factory since` (the factory's own cursor: the `next:` of its `factory since` line, the start of the last run whose
    lens 13 read the factory's tables; default: `since`) and the items it left pending. Make sure that the checkout is
-   clean on `master`, that `magnum status` shows a running daemon, and that usage leaves room: Claude
-   (`npx -y ccusage@latest blocks --active --json`) and Codex (the `codex:` line). Stop and say so when either window
-   is at or above 90%.
+   clean on `master` and has every commit of the server's `master`, that `magnum status` shows a running daemon, and
+   that usage leaves room: Claude (`npx -y ccusage@latest blocks --active --json`) and Codex (the `codex:` line). Stop
+   and say so when either window is at or above 90%.
 2. **Evidence.** First run `magnum retro --lookback <days since>` and wait for `magnum logs` to show it done, so
    other reviewers' comments on recently closed PRs are classified. PRs closed less than 24 hours ago wait for the
    next run, so that late reviews can arrive. Then
-   `scripts/evidence.sh --factory-since <factory since> <since> <run-dir>` writes `evidence.md`, a list of review report
-   directories, the git log since, and `claude-review-origin.txt` (which rejected findings of claude-review alone
-   are bullets of its own Rejected list, a title match behind the `self` columns). Its last table, "Rules applied",
+   `scripts/server-evidence.sh --factory-since <factory since> <since> <run-dir>` (about 3 minutes; run it in the
+   background) runs `scripts/evidence.sh` on the server and brings back its files and, into the mirror
+   `~/.local/share/magnum/improve/server/`, a snapshot of the registries, the listed reports' text files and the logs.
+   It stops when the server does not answer or its daemon stands still: then the run ends here, and says so.
+   evidence.sh writes `evidence.md`, a list of review report directories (in the mirror), the git log since, and
+   `claude-review-origin.txt` (which rejected findings of claude-review alone are bullets of its own Rejected list, a
+   title match behind the `self` columns). Its last table, "Rules applied",
    counts the reports that hold each review rule's phrase (`rules.txt`, one `<rule> | <pattern>` line per rule; a
    new rule is one line); a rule at 0 for three runs is a cut candidate when the review skill is at its byte cap.
    With a factory registry it ends with the factory's tables, read from `factory since` (tasks, the PRs they
@@ -60,10 +80,11 @@ PR" and "never a second CODEX_HOME".
    reports. A finding that arrives later (a later analyst, a builder's report) in files a running builder owns goes
    to that builder by message (SendMessage, with the evidence); any other becomes a new spec.
 7. **Land.** Follow [landing.md](landing.md) for each finished agent: read the diff, land, gate, push, tell the
-   running agents that master moved, restart the daemon the right way. Only on the Mac: on the server (Linux)
-   `scripts/land.sh` refuses, and the run leaves its branches for the Mac to fetch, read and land.
+   running agents that master moved. The landing ends with a green CI (`scripts/ci.sh <sha>`); then the session that owns
+   the server's installs puts it live at a quiet moment. Nothing is built or restarted on the Mac.
 8. **Close.** Append the run to `runs.md` with [the run log format](landing.md#run-log). Remove finished worktrees
-   with `scripts/clean-worktrees.sh`. Save a durable operator decision in the project memory. End with a short report:
+   with `scripts/clean-worktrees.sh`, and the mirror with `rm -r "${MAGNUM_IMPROVE_DIR:-$HOME/.local/share/magnum/improve}/server"` (whole registries,
+   which only a run needs here). Save a durable operator decision in the project memory. End with a short report:
    what landed, what is live, what waits for the operator, and what the next run should look at first.
 
 ## The evidence standard
@@ -86,12 +107,12 @@ Do without asking:
 - a bug or regression, fixed test first;
 - a simplification with no change of behavior;
 - flaky tests, documentation that is wrong, and new measurements;
-- an eval case for a real P0-P2 miss, added to `~/.config/magnum/eval.toml` (the corpus is local, never tracked).
+- an eval case for a real P0-P2 miss, added to the server's `~/.config/magnum/eval.toml` (the corpus is never tracked).
 
 A skill or prompt change made for a miss counts as visible to authors: ask, and propose to prove it with
 `MAGNUM_IMPROVE_RUN=<run-dir> scripts/eval-at.sh <sha> <label> <the miss's case>...` at master before and at the
-builder's commit after, in the background (it runs `magnum eval run` from a throwaway worktree at that sha and logs
-to `<run-dir>/tmp/`; each replayed case costs a review round of Codex usage). Name the cases the change targets
+builder's commit after, in the background (it hands the commit to the server, runs `magnum eval run` there from a
+throwaway worktree at that sha and logs to `<run-dir>/tmp/`; each replayed case costs a review round of Codex usage). Name the cases the change targets
 plus 2 guard cases, picked as the skill gate picks its guards (cases whose newest replay found a defect, the least
 recently replayed first), so the proof shows what the change loses as well as what it finds: `magnum eval guards`
 prints them one per line and only reads, so take them once into a file and pass the same ones before and after:

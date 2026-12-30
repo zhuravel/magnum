@@ -4,7 +4,8 @@ Start each lens as one read-only subagent; lenses 0 and 1 run in every run, the 
 it: the repository path and master's sha, `<run-dir>/evidence.md` and the review directory list, `since`, its lens
 below, the report path `<run-dir>/analysis/<nn>-<lens>.md`, what the operator declined, and
 [analyst-rules.md](analyst-rules.md) by absolute path: it is binding (read-only work, the limits on `gh api` and the
-registry, the return format), as `common-rules.md` is for builders.
+registry, the return format), as `common-rules.md` is for builders. "The mirror" is this run's copy of the server's data,
+`~/.local/share/magnum/improve/server/`; analyst-rules.md says what it holds and how to read what it lacks.
 
 ## 0. Misses: what others found and magnum did not (every run, first)
 
@@ -50,7 +51,7 @@ Never propose a rule that names the PR, the repository or a person.
 
 Return, besides the format in analyst-rules.md, one line per miss: PR and head, the person's finding in one
 sentence, priority, the why, the proposed change. Each real P0-P2 miss with a clear head and location is also
-proposed as an eval case for `~/.config/magnum/eval.toml` (the format is in `eval.toml.example`): a case is how the
+proposed as an eval case for the server's `~/.config/magnum/eval.toml` (the format is in `eval.toml.example`): a case is how the
 next run proves that a skill or prompt change catches it (`scripts/eval-at.sh`).
 
 ## 1. Declined findings: what magnum posted and people rejected or deferred (every run, second)
@@ -120,7 +121,7 @@ For each group that repeats, find what started the crash: a role's command, a sk
 tool, the sandbox a role runs in, or a magnum step such as a rebuild under a live daemon. Overlap shows which roles
 could have caused a crash, not which did: the roles of one round run side by side and cover the same crashes. Before
 naming a role, find the command near the crash time in that role's transcripts: the Codex rollout's commands within
-seconds of the crash (`~/.codex/sessions`), or the Claude session log. A crash an agent's command caused is a finding
+seconds of the crash (the server's `~/.codex/sessions`), or the Claude session log. A crash an agent's command caused is a finding
 with its fix: the role's instructions, its sandbox setting or a shim for the tool. A crash of magnum's own binary is
 always a finding. A group that no run covers, or whose parent is no agent CLI (a `go test` binary in your terminal),
 is likely the operator's own work, and it is no finding. Compare the counts with the last run's evidence: if a group
@@ -196,7 +197,7 @@ It may start 2 read-only helpers.
 
 What the review instructions cost, and whether they agree. `skills/magnum-review/SKILL.md` has a size cap
 (`skillMaxBytes` in `internal/agents/review_format_test.go`) and the prompts carry more rules. From the Codex rollouts
-of magnum's judges in `~/.codex/sessions/<recent days>/` (their working directory is a review slot or a PR worktree),
+of magnum's judges in the server's `~/.codex/sessions/<recent days>/` (their working directory is a review slot or a PR worktree),
 measure how often a judge reads SKILL.md (each fresh session, each turn) and the input tokens of a session's first
 request. Then audit the text: rules said twice (in SKILL.md and a prompt, or twice in SKILL.md), rules that contradict
 each other or the prompts, rules no evidence supports any more, wording that could be shorter without losing a rule,
@@ -227,8 +228,8 @@ and alerts, operator inputs, the time per stage, the waits on you by cause (the 
 take rate of the recommended answers by role, and the liaison's notes), the `magnum factory stats --since <date>
 --markdown` command evidence.md prints under "Factory tasks" (it only reads: what each task still asked of the
 operator against the frozen baseline; its `--since` takes a date and no time, so the command names the local date of
-`factory since`), `~/.local/state/magnum/logs/factory.log` (its `factory tick` warnings name every wait), and each
-task's folder in `~/.local/share/magnum/factory/tasks/<id>/` (`precheck.md`, `factory-proof.json`, `handoff.md`). For
+`factory since`), the mirror's `logs/factory.log` (its `factory tick` warnings name every wait), and each
+task's folder in the mirror's `factory/tasks/<id>/` (`precheck.md`, `factory-proof.json`, `handoff.md`). For
 each task: how long each stage took, every wait and who it named ("you", "copy", "agent", "magnum"), every failure and
 how it ended (a retry by the operator, a repair, a restart), and each question or step the operator had to give. A
 role whose recommended answers the operator rarely takes recommends what the operator does not want (its prompt's

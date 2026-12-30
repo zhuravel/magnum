@@ -8,17 +8,21 @@
 # resolved by keeping both sides: master's file, then the entries the commit
 # appends, then master's section (none dropped, no markers). A conflict in any other file
 # stops with what to do (DECISIONS.md already resolved and staged). Before
-# landing it dry-runs, on a copy of the live registry, every migration master
-# or the target has that the registry has not applied. Then the gate, a push,
-# and a build unless such a migration exists (scripts/restart.sh --migration
-# builds right before the restart, so the board keeps working until then).
+# landing it dry-runs, on copies of the live registries (the review daemon's,
+# the factory's and its agents store), every migration master or the target has that they have
+# not applied. The registries are server-evidence.sh's snapshots of the
+# server's, on the daemon's own machine the live ones, or $MAGNUM_DB,
+# $MAGNUM_FACTORY_DB and $MAGNUM_FACTORY_AGENTS_DB; without one, a migration for it that origin lacks is
+# refused. Then the gate (on the server where one is named, `make test-server`) and a push. It builds and restarts nothing: the
+# commit goes live when the server installs it, after its CI is green, and on
+# the daemon's own machine with scripts/restart.sh (landing.md, "Install").
 #
 # --continue: after a conflict resolved by hand and `git cherry-pick
 # --continue`, picks the rest of the range, skipping the commits whose subject
 # master already has (a resolved commit no longer matches its original patch,
-# so it would be picked again), then the gate, the push and the build.
+# so it would be picked again), then the gate and the push.
 #
-# --no-push: the landing, the gate and the build as always, and no push: for a
+# --no-push: the landing and the gate as always, and no push: for a
 # run whose operator has not said that master may go to origin. It says how
 # many commits master is ahead of origin/master, so the push that waits for
 # the operator's word is named in the output.
@@ -48,13 +52,22 @@ if [[ $(uname -s) != Darwin ]]; then
 fi
 
 repo=$(cd "$(dirname "$0")/../../../.." && pwd)
-db=${MAGNUM_DB:-$HOME/.local/share/magnum/magnum.db}
+# shellcheck source=common.sh
+. "$(dirname "$0")/common.sh"
+live=$mirror
+if daemon_here; then live=$HOME/.local/share/magnum; fi
+db=${MAGNUM_DB:-$live/magnum.db}
+if daemon_here; then live+=/factory; fi
+fdb=${MAGNUM_FACTORY_DB:-$live/factory.db}
+adb=${MAGNUM_FACTORY_AGENTS_DB:-$live/agents.db}
+again="land.sh --continue"
+$push || again+=" --no-push"
 decisions=docs/DECISIONS.md
 cd "$repo"
 
 [[ $(git rev-parse --abbrev-ref HEAD) == master ]] || { echo "land: the checkout is not on master" >&2; exit 1; }
 if git rev-parse -q --verify CHERRY_PICK_HEAD >/dev/null; then
-    echo "land: a cherry-pick is in progress; resolve it, git add the files, git cherry-pick --continue, then land.sh --continue $target" >&2
+    echo "land: a cherry-pick is in progress; resolve it, git add the files, git cherry-pick --continue, then $again $target" >&2
     exit 1
 fi
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
@@ -63,33 +76,62 @@ if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
     exit 1
 fi
 
+# The full gate runs on the server where one is named (AGENTS.md, "Gate"). A name that cannot be used stops the landing:
+# the smaller gate of this machine would pass for it.
+gate_target=test
+if server_host; then
+    gate_target=test-server
+elif [[ -n $host || -e $improve/server-host ]]; then # a file that names none is a broken setting, not a missing one
+    echo "land: $host_why" >&2
+    exit 1
+fi
+
 sha=$(git rev-parse --verify "$target^{commit}")
 before=$(git rev-parse HEAD)
 work=$(mktemp -d "${TMPDIR:-/tmp}/magnum-land.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+trap 'git -C "$repo" worktree remove --force "$work/src" 2>/dev/null || true; rm -rf "$work"' EXIT
 
-# The migrations the registry has not applied (above its user_version) that
-# master or the target has, oldest first. Without a registry there is none.
+# try_migrations <folder> <registry>: applies the migrations of the folder that the registry has not applied (above its
+# user_version) and master or the target has, oldest first, as the landing leaves them (the target's text of one it
+# changes), to a copy of the registry, and adds them to $pending. Without the registry it refuses those that origin's
+# master lacks.
 pending=
-if [[ -f $db ]]; then
-    schema=$(sqlite3 -readonly "$db" 'PRAGMA user_version')
-    for m in $({ git ls-tree --name-only HEAD internal/store/migrations/; git ls-tree --name-only "$sha" internal/store/migrations/; } | sort -u); do
+fork=$(git merge-base "$before" "$sha")
+try_migrations() {
+    local dir=$1 from=$2 schema m n at added todo=
+    if [[ ! -f $from ]]; then
+        git rev-parse -q --verify origin/master >/dev/null || { echo "land: this checkout has no origin/master: git fetch first" >&2; exit 1; }
+        added=$({ git diff --name-only --diff-filter=AM "$fork" "$sha" -- "$dir"; git diff --name-only --diff-filter=AM origin/master "$before" -- "$dir"; } | sort -u)
+        [[ -n $added ]] || return 0
+        echo "land: $target or master adds $(tr '\n' ' ' <<<"$added")and there is no copy of the live registry to try it on" \
+            "($from): take one with scripts/server-evidence.sh, then land it" >&2
+        exit 1
+    fi
+    schema=$(sqlite3 -readonly "$from" 'PRAGMA user_version')
+    for m in $({ git ls-tree --name-only HEAD "$dir"; git ls-tree --name-only "$sha" "$dir"; } | sort -u); do
         n=${m##*/}
         n=${n%%_*}
-        if [[ $n =~ ^[0-9]+$ ]] && ((10#$n > schema)); then
-            pending+="$m "
-        fi
+        if [[ $n =~ ^[0-9]+$ ]] && ((10#$n > schema)); then todo+="$m "; fi
     done
-fi
-if [[ -n $pending ]]; then
-    sqlite3 -readonly "$db" ".backup '$work/copy.db'"
-    for m in $pending; do
-        { echo "PRAGMA foreign_keys=ON; BEGIN;"; git show "HEAD:$m" 2>/dev/null || git show "$sha:$m"; echo "COMMIT; PRAGMA foreign_key_check;"; } |
-            sqlite3 "$work/copy.db" >"$work/out" 2>&1 || { echo "land: $m fails on a copy of the registry:" >&2; cat "$work/out" >&2; exit 1; }
-        [[ -s $work/out ]] && { echo "land: $m leaves foreign key problems:" >&2; cat "$work/out" >&2; exit 1; }
-        echo "land: $m applies cleanly to a copy of the registry"
+    [[ -n $todo ]] || return 0
+    rm -f "$work/copy.db"
+    sqlite3 -readonly "$from" ".backup '$work/copy.db'"
+    for m in $todo; do
+        at=HEAD
+        git diff --quiet "$fork" "$sha" -- "$m" || at=$sha
+        { echo "PRAGMA foreign_keys=ON; BEGIN;"; git show "$at:$m"; echo "COMMIT; PRAGMA foreign_key_check;"; } |
+            sqlite3 "$work/copy.db" >"$work/out" 2>&1 || { echo "land: $m fails on a copy of ${from##*/}:" >&2; cat "$work/out" >&2; exit 1; }
+        [[ ! -s $work/out ]] || { echo "land: $m leaves foreign key problems:" >&2; cat "$work/out" >&2; exit 1; }
+        echo "land: $m applies cleanly to a copy of ${from##*/}"
     done
-fi
+    [[ $pending == *"$todo"* ]] || pending+=$todo
+}
+try_registries() {
+    try_migrations internal/store/migrations/ "$db"
+    [[ ! -f $adb ]] || try_migrations internal/store/migrations/ "$adb" # the store package migrates it too
+    try_migrations internal/factory/registry/migrations/ "$fdb"
+}
+try_registries
 
 # learned_split <file> <out>: <out>.head is the file up to the self-improving
 # loop's `## Learned rules` section, which ends the log, without the blank
@@ -143,7 +185,7 @@ stop() {
     if [[ -z $conflicted ]]; then
         echo "land: $short did not apply:" >&2
         cat "$work/pick.out" >&2
-        echo "fix: when master already has its change (an empty pick), git cherry-pick --skip; then land.sh --continue $target" >&2
+        echo "fix: when master already has its change (an empty pick), git cherry-pick --skip; then $again $target" >&2
         exit 2
     fi
     subject=$(git log -1 --format=%s "$c")
@@ -155,7 +197,7 @@ stop() {
     fi
     echo "resolve it ($decisions: keep both entries; the config comments: keep both sides' keys; SKILL.md: keep both" \
         "rules and raise its size cap by the minimum), git add the files, git cherry-pick --continue, then" \
-        "land.sh --continue $target (the rest of the range, then the gate, the push and the build)" >&2
+        "$again $target (the rest of the range, then the gate$($push && echo " and the push"))" >&2
     for p in $(printf '%s\n' $conflicted | sed -n -E 's#^(.*)/testdata/[^/]+\.golden$#\1#p' | sort -u); do
         echo "golden files of ./$p conflict: resolve the files they are rendered from first, then regenerate them with" \
             "\`go test ./$p -update\` and git add them before git cherry-pick --continue" >&2
@@ -211,27 +253,38 @@ else
         echo "land: cherry-picked $n commit(s); master is $(git rev-parse --short HEAD)"
     fi
 fi
+if [[ -n $pending && $(git rev-parse HEAD) != "$sha" ]]; then # a file both sides changed, or you resolved, has a text of its own now
+    before=$(git rev-parse HEAD)
+    sha=$before fork=$before
+    try_registries
+fi
 
 gate=$(mktemp "${TMPDIR:-/tmp}/magnum-land-gate.XXXXXX")
-if ! mise exec -- make test >"$gate" 2>&1; then
+# The gate reads a worktree of the commit: another session may commit here while it runs.
+landed=$(git rev-parse HEAD)
+git worktree add -q --detach "$work/src" "$landed"
+if ! mise exec -- make -C "$work/src" "$gate_target" >"$gate" 2>&1; then
     echo "land: the gate failed on master; fix it before pushing (log: $gate)" >&2
     tail -20 "$gate" >&2
     exit 1
 fi
 rm -f "$gate"
+if [[ $(git rev-parse master) != "$landed" ]]; then
+    echo "land: master moved while the gate of $(git rev-parse --short "$landed") ran; nothing is pushed: run $again $target" >&2
+    exit 1
+fi
 echo "land: gate green"
 
+next="scripts/ci.sh $(git rev-parse --short "$landed"), then the server installs it"
 if $push; then
-    git push --quiet origin master
-    echo "land: pushed $(git rev-parse --short HEAD)"
+    git push --quiet origin "$landed:refs/heads/master"
+    echo "land: pushed $(git rev-parse --short "$landed")"
 else
-    ahead=$(git rev-list --count origin/master..HEAD 2>/dev/null || echo "an unknown number of")
-    echo "land: not pushed (--no-push): master $(git rev-parse --short HEAD) is $ahead commit(s) ahead of origin/master"
+    ahead=$(git rev-list --count "origin/master..$landed" 2>/dev/null || echo "an unknown number of")
+    echo "land: not pushed (--no-push): master $(git rev-parse --short "$landed") is $ahead commit(s) ahead of origin/master"
+    next="the push, once the operator says so; the server installs only what is on origin"
 fi
 
-if [[ -n $pending ]]; then
-    echo "land: the registry lacks migration(s) $pending; restart with scripts/restart.sh --migration (it builds right before the restart)"
-else
-    make build >/dev/null
-    echo "land: built bin/magnum; restart with scripts/restart.sh"
-fi
+[[ -z $pending ]] || echo "land: the live registry lacks migration(s) ${pending% }: say so to whoever installs the commit"
+if daemon_here; then next="scripts/restart.sh${pending:+ --migration}, which builds"; fi
+echo "land: nothing was built or restarted; next: $next (landing.md, \"Install\")"
