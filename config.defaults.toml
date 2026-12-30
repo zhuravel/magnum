@@ -1973,9 +1973,10 @@ stages = [
 #                                         # pool takes back slots idle for a day for it, once a day). It
 #                                         # becomes the pool's when that passes; else the slots stay where they
 #                                         # are, and `magnum status` says why. An exact "4.0.10" is written as it
-#                                         # is. The trade-off: a pull request that pins a newer version runs on
-#                                         # the pool's. Each render (provision, checkout, release) writes the
-#                                         # current list; unset or {} renders the file as before
+#                                         # is. A pull request that itself changes the pin is reviewed on the
+#                                         # version it pins, when that is installed and the selector allows it.
+#                                         # Each render (provision, checkout, release) writes the current list;
+#                                         # unset or {} renders the file as before
 # setup = ["bin/worktree-setup"]           # runs once per slot with the [pool.env] below
 # teardown = ["bin/worktree-archive"]
 # schema_paths = ["db/"]                 # a PR that changes these changes the databases' schema

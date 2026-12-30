@@ -48865,6 +48865,16 @@ type ToolSource struct {
 }
     ToolSource resolves a pool's mise_tools to the versions its checkouts run.
 
+func (s ToolSource) HeadVersions(ctx context.Context, pool config.Pool, base, head string, tools map[string]string) (_ map[string]string, notes []string, _ error)
+    HeadVersions is tools (Versions) for a checkout of head, a pull request's
+    commit in pool's main clone. A tool whose pinned version the pull request
+    itself changes, from what the commit it branched from base at pins, runs at
+    the version head pins: on the pool's, the review would run what the pull
+    request replaces. That version has to be installed, and the pool's selector
+    has to select it, so a pin installs nothing and leaves the range the config
+    allows; notes says of each tool what the slot runs and why. One spelled as a
+    range ("1.20") stays out: PinTools takes it for a selector.
+
 func (s ToolSource) Report(ctx context.Context, pool config.Pool, sls []store.Slot) map[string]ToolReport
     Report reads what is known of pool's mise_tools, by tool. It changes
     nothing, and reads of a slot's file the versions alone, never its

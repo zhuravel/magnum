@@ -47,7 +47,7 @@ const (
 var operatorToldKinds = []string{
 	eventSetupStepFailed, eventSharedSetup, eventSharedSetupJoin, eventSharedSetupTry, eventSharedSetupEnded, eventRoundSetupShared,
 	eventAttemptsRefunded, eventOperatorStarted, eventOperatorStep, eventOperatorEnded,
-	"slot.auto_repaired", "slot.tool_trial", "pool.tool_adopted", "pool.tool_missing", "pool.tool_trial_failed",
+	"slot.auto_repaired", "slot.tool_pin", "slot.tool_trial", "pool.tool_adopted", "pool.tool_missing", "pool.tool_trial_failed",
 }
 
 // operatorCleaner cleans what the agent reads, and what it says before a

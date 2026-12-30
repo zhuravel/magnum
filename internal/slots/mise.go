@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/fsx"
+	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -233,6 +235,61 @@ func (m *Manager) renderMise(ctx context.Context, sl store.Slot, pool config.Poo
 		return nil, err
 	}
 	return tools, m.copyOwnFiles(ctx, sl, pool)
+}
+
+// renderHead is renderMise for pr's checkout at sha: own are the versions it
+// rendered, which differ from the pool's tools where pr itself changes a pin
+// (ToolSource.HeadVersions), and an event says so.
+func (m *Manager) renderHead(ctx context.Context, sl store.Slot, pr store.PR, pool config.Pool, sha string) (tools, own map[string]string, err error) {
+	if tools, err = m.renderMise(ctx, sl, pool); err != nil {
+		return nil, nil, err
+	}
+	base, err := m.pinBase(ctx, pr, pool)
+	if err != nil {
+		return nil, nil, err
+	}
+	own, notes, err := m.tools().HeadVersions(ctx, pool, base, sha, tools)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, note := range notes {
+		m.event(ctx, "slot:"+sl.Name, "info", "slot.tool_pin", fmt.Sprintf("PR #%d: %s", pr.Number, note))
+	}
+	if maps.Equal(own, tools) {
+		return tools, own, nil
+	}
+	return tools, own, m.renderMiseFile(ctx, sl, pool, own)
+}
+
+// pinBase is the commit of pool's main clone that pr's own changes of a pin
+// count from: the pool's base for an open pr into it, which every checkout
+// fetches. For any other it is the base of pr's last sync: no checkout
+// fetches another branch, so the clone's may be old, and the branch of a
+// merged pr holds pr itself. A clone without that commit gives the branch as
+// it has it, else the pool's base: at worst the slot then runs the version
+// that pr's own branch pins, which its code expects.
+func (m *Manager) pinBase(ctx context.Context, pr store.PR, pool config.Pool) (string, error) {
+	base, ref, merged := "origin/"+pool.Base, store.Deref(pr.BaseRef), pr.GHState == store.GHMerged
+	if !merged && (ref == "" || "origin/"+ref == base) {
+		return base, nil
+	}
+	revs := []string{store.Deref(pr.BaseSHA)}
+	if !merged {
+		revs = append(revs, "origin/"+ref)
+	}
+	for _, rev := range revs {
+		if rev == "" {
+			continue
+		}
+		_, err := m.git.RevParse(ctx, pool.MainClone, rev)
+		if err == nil {
+			return rev, nil
+		}
+		if !errors.Is(err, gitx.ErrNoSuchRef) {
+			return "", err
+		}
+	}
+	return base, nil
 }
 
 // copyOwnFiles copies the pool's copy_files but the local mise file into the

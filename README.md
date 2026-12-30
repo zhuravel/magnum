@@ -3236,8 +3236,10 @@ into every checkout of the pool: its slots, and the worktrees of eval replays of
 entry of the same name in the main clone's file. The main clone's own file never changes. mise lets a local
 file's `[tools]` override the checkout's `mise.toml`, so that example runs every checkout on one installed
 Ruby 4.x instead of installing the version an old commit pins. A `MISE_RUBY_VERSION` in `[pool.env]`
-would not do this, because the pool's env reaches only the command that `mise exec` runs. The trade-off: a pull
-request that pins a newer version runs on the pool's until the pool moved to it.
+would not do this, because the pool's env reaches only the command that `mise exec` runs. A pull
+request that itself changes the version (its head pins another one in `mise.toml` or `.ruby-version` than the commit it
+branched from) is reviewed on the version it pins, when that is installed and the selector allows it. When it is not, or
+when its setup fails on it, the slot runs the pool's version (as an eval replay always does), and a `slot.tool_pin` event says so (`magnum logs`).
 
 A selector of more than one version (`"4"`, `"4.0"`, `"latest"`) is not rendered as it is. The pool adopts one
 exact version and renders that: first the one its base pins (`mise.toml`, `.ruby-version`) when it is installed and

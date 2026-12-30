@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -200,7 +201,7 @@ func (m *Manager) checkout(ctx context.Context, slot store.Slot, pr store.PR, po
 func (m *Manager) checkoutSteps(ctx context.Context, subject string, sl store.Slot, pr store.PR, pool config.Pool, target, fetched string) error {
 	isPool := sl.Kind == store.SlotKindPool
 	sha := ""
-	var tools map[string]string // the versions render_mise rendered
+	var tools, own map[string]string // the pool's versions, and those render_mise rendered for this PR
 	if err := m.step(ctx, subject, "fetch", func(ctx context.Context) error {
 		var err error
 		if fetched == "" {
@@ -239,12 +240,21 @@ func (m *Manager) checkoutSteps(ctx context.Context, subject string, sl store.Sl
 	}
 	if isPool {
 		if err := m.step(ctx, subject, "render_mise", func(ctx context.Context) (err error) {
-			tools, err = m.renderMise(ctx, sl, pool)
+			tools, own, err = m.renderHead(ctx, sl, pr, pool, sha)
 			return err
 		}); err != nil {
 			return err
 		}
 		if err := m.step(ctx, subject, "deps", func(ctx context.Context) error {
+			err := m.deps(ctx, sl, pool, own)
+			if err == nil || ctx.Err() != nil || maps.Equal(own, tools) {
+				return err
+			}
+			// The versions the PR pins do not set up: it is reviewed on the pool's rather than not at all.
+			m.event(ctx, "slot:"+sl.Name, "warn", "slot.tool_pin", fmt.Sprintf("PR #%d: its pinned tool versions do not set up in %s, which goes back to the pool's: %s", pr.Number, sl.Name, trialCause(err)))
+			if err := m.renderMiseFile(ctx, sl, pool, tools); err != nil {
+				return err
+			}
 			return m.deps(ctx, sl, pool, tools)
 		}); err != nil {
 			return err
@@ -447,7 +457,10 @@ func isCommitID(s string) bool {
 
 // deps reruns pool.post_checkout when the hash of the checkout's LockFiles
 // and the commands, and of tools, the versions its render_mise rendered
-// (postCheckoutLock), differs from lock_sha.
+// (postCheckoutLock), differs from lock_sha. That record goes before they
+// run: commands that fail half way, on the version a pull request pins for
+// one, leave a checkout that the recorded hash no longer describes, and the
+// way back to the pool's versions would find that hash and install nothing.
 func (m *Manager) deps(ctx context.Context, slot store.Slot, pool config.Pool, tools map[string]string) error {
 	sl, err := m.reload(ctx, slot)
 	if err != nil {
@@ -459,6 +472,11 @@ func (m *Manager) deps(ctx context.Context, slot store.Slot, pool config.Pool, t
 	}
 	if sl.LockSHA != nil && *sl.LockSHA == lock {
 		return nil
+	}
+	if sl.LockSHA != nil {
+		if err := m.d.Store.UpdateSlotFields(ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("lock_sha", nil) }); err != nil {
+			return err
+		}
 	}
 	if err := m.runScripts(ctx, sl, pool.SlotEnv(sl.Name), pool.PostCheckout, "deps", SlotLog(sl.Name), DepsTimeout); err != nil {
 		return err

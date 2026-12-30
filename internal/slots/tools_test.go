@@ -1418,3 +1418,161 @@ func TestATrialThatRanNothingProvesNothing(t *testing.T) {
 		t.Fatalf("the version is blamed: %q", notes)
 	}
 }
+
+// A PR that moves the repository to another version of a tool is reviewed on
+// that one: on the pool's, every spec would run on the version it replaces.
+// The version has to be installed and one the pool's selector allows, and the
+// slot is the pool's again for the next PR.
+func TestAPRThatChangesItsRubyRunsOnIt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		base, moved string // what master pins where the PR branched, and later
+		pin         string // what the PR pins; "" = it changes another file
+		want, says  string
+	}{
+		"installed":                 {pin: "4.1.0", want: "4.1.0", says: "PR #7: it pins ruby 4.1.0: the slot runs 4.1.0, not the pool's 4.0.10"},
+		"a selector":                {pin: "4.1", want: "4.1.0", says: "PR #7: it pins ruby 4.1: the slot runs 4.1.0, not the pool's 4.0.10"},
+		"an older one":              {base: "4.0.10", pin: "4.0.9", want: "4.0.9", says: "PR #7: it pins ruby 4.0.9: the slot runs 4.0.9, not the pool's 4.0.10"},
+		"not installed":             {pin: "4.2.0", want: "4.0.10", says: "PR #7: it pins ruby 4.2.0, which is not installed: the slot runs 4.0.10"},
+		"another range":             {pin: "3.4.1", want: "4.0.10", says: `PR #7: it pins ruby 3.4.1, which mise_tools ("4") does not allow: the slot runs 4.0.10`},
+		"spelled as a range":        {pin: "4.2", want: "4.0.10", says: "PR #7: it pins ruby 4.2, which reads as a range here: the slot runs 4.0.10"},
+		"no version":                {pin: "$(reboot)", want: "4.0.10"},
+		"the pool's":                {pin: "4.0.10", want: "4.0.10"},
+		"untouched":                 {want: "4.0.10"},
+		"untouched, and base moved": {base: "4.0.9", moved: "4.0.10", want: "4.0.10"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			work := h.ownOrigin(t)
+			master := func(version string) string {
+				gitT(t, work, "switch", "--quiet", "--detach", "origin/master")
+				writeFile(t, filepath.Join(work, ".ruby-version"), version+"\n")
+				gitT(t, work, "add", "--", ".ruby-version")
+				gitT(t, work, "commit", "--quiet", "-m", "ruby "+version)
+				gitT(t, work, "push", "--quiet", "origin", "HEAD:refs/heads/master")
+				gitT(t, work, "fetch", "--quiet", "origin")
+				return gitT(t, work, "rev-parse", "HEAD")
+			}
+			fork := gitT(t, work, "rev-parse", "origin/master")
+			if tc.base != "" {
+				fork = master(tc.base)
+			}
+			if tc.moved != "" {
+				master(tc.moved)
+			}
+			gitT(t, h.main, "fetch", "--quiet", "origin")
+			file, content := ".ruby-version", tc.pin+"\n"
+			if tc.pin == "" {
+				file, content = "README", "a change\n"
+			}
+			sha := pushPR(t, work, 7, fork, file, content)
+			h.provisioned(1)
+			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0", "3.4.1", "4.2")
+			sl, _ := h.claimedCheckout(7, sha)
+			if got := rubyAt(t, sl.Path); got != tc.want {
+				t.Errorf("the slot runs ruby %s, want %s", got, tc.want)
+			}
+			says := ""
+			for _, e := range h.kinds("slot.tool_pin") {
+				says += e.Message
+			}
+			if says != tc.says {
+				t.Errorf("the event = %q, want %q", says, tc.says)
+			}
+			if err := h.m.Release(h.ctx, sl, h.pool, "closed"); err != nil {
+				t.Fatal(err)
+			}
+			if got := rubyAt(t, sl.Path); got != "4.0.10" {
+				t.Errorf("the released slot runs ruby %s, want the pool's 4.0.10", got)
+			}
+		})
+	}
+}
+
+// A version that does not set up in the slot leaves the PR on the pool's: a
+// review on the version before says more than none.
+func TestAPRWhoseRubyDoesNotSetUpIsReviewedOnThePools(t *testing.T) {
+	h := rubyPool(t)
+	work := h.ownOrigin(t)
+	sha := pushPR(t, work, 7, gitT(t, work, "rev-parse", "origin/master"), ".ruby-version", "4.1.0\n")
+	h.provisioned(1)
+	h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+	h.failsOn("4.1.0", bundle, headerError)
+	fails, installs := h.fails, []string(nil)
+	h.fails = func(s, dir string) string {
+		if s == bundle {
+			installs = append(installs, rubyAt(t, dir))
+		}
+		return fails(s, dir)
+	}
+	sl, _ := h.claimedCheckout(7, sha)
+	if got := rubyAt(t, sl.Path); got != "4.0.10" || store.Deref(sl.CheckedOutSHA) != sha {
+		t.Fatalf("the slot runs ruby %s at %s, want 4.0.10 at %s", got, store.Deref(sl.CheckedOutSHA), sha)
+	}
+	// The install that failed may have taken packages away: the pool's runs again, though its lockfiles are those recorded.
+	if !slices.Equal(installs, []string{"4.1.0", "4.0.10"}) || sl.LockSHA == nil {
+		t.Errorf("installs = %q, lock %v; want one on the PR's version, then one on the pool's", installs, store.Deref(sl.LockSHA))
+	}
+	evs := h.kinds("slot.tool_pin")
+	if len(evs) != 2 || evs[1].Level != "warn" || !strings.Contains(evs[1].Message, "goes back to the pool's: ") || !strings.Contains(evs[1].Message, "jemalloc") {
+		t.Fatalf("events = %+v", evs)
+	}
+}
+
+// What a PR changes is read from the branch it merges into, and once it
+// merged from that branch before it: from the pool's base, a PR into a
+// release branch would take the branch's pin for its own, and a merged PR
+// changes nothing.
+func TestAPRsPinIsReadFromItsOwnBase(t *testing.T) {
+	for name, tc := range map[string]struct {
+		merged, noBase, old bool
+		want                string
+	}{
+		"into a release branch":                {want: "4.0.10"},
+		"into one the clone has as it was":     {old: true, want: "4.0.10"},
+		"into a branch the clone has not":      {noBase: true, want: "4.1.0"},
+		"merged":                               {merged: true, want: "4.1.0"},
+		"merged, its base not in the registry": {merged: true, noBase: true, want: "4.0.10"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			work := h.ownOrigin(t)
+			before := gitT(t, work, "rev-parse", "origin/master")
+			pinned := pushPR(t, work, 7, before, ".ruby-version", "4.1.0\n")
+			base, branch := &before, "master"
+			sha := pinned
+			if tc.merged {
+				gitT(t, work, "push", "--quiet", "origin", pinned+":refs/heads/master")
+			} else { // the release branch moved to 4.1.0, and the PR changes another file of it
+				if tc.old {
+					gitT(t, work, "push", "--quiet", "origin", before+":refs/heads/release-4")
+					gitT(t, h.main, "fetch", "--quiet", "origin")
+				}
+				gitT(t, work, "push", "--quiet", "origin", pinned+":refs/heads/release-4")
+				sha, branch, base = pushPR(t, work, 7, pinned, "README", "a change\n"), "release-4", &pinned
+			}
+			if tc.noBase {
+				base, branch = nil, "gone"
+			}
+			if !tc.old {
+				gitT(t, h.main, "fetch", "--quiet", "origin")
+			}
+			h.provisioned(1)
+			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+			pr := h.pr(h.repo().ID, 7, sha, store.PRQueued)
+			pr.BaseRef, pr.BaseSHA = &branch, base
+			if tc.merged {
+				pr.GHState = store.GHMerged
+			}
+			sl, err := h.m.Claim(h.ctx, pr, h.pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.m.Checkout(h.ctx, sl, pr, h.pool, sha); err != nil {
+				t.Fatal(err)
+			}
+			if got := rubyAt(t, sl.Path); got != tc.want {
+				t.Errorf("the slot runs ruby %s, want %s", got, tc.want)
+			}
+		})
+	}
+}

@@ -32,6 +32,7 @@ import (
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/textx"
 )
 
 // KVPoolTool holds the version of tool that pool repo's checkouts run
@@ -306,9 +307,69 @@ func (s ToolSource) listInstalled(ctx context.Context, tool string) ([]installed
 // in the order they win.
 var toolPinFiles = []string{".mise.toml", "mise.toml", ".ruby-version"}
 
+// HeadVersions is tools (Versions) for a checkout of head, a pull request's
+// commit in pool's main clone. A tool whose pinned version the pull request
+// itself changes, from what the commit it branched from base at pins, runs at
+// the version head pins: on the pool's, the review would run what the pull
+// request replaces. That version has to be installed, and the pool's selector
+// has to select it, so a pin installs nothing and leaves the range the config
+// allows; notes says of each tool what the slot runs and why. One spelled as
+// a range ("1.20") stays out: PinTools takes it for a selector.
+func (s ToolSource) HeadVersions(ctx context.Context, pool config.Pool, base, head string, tools map[string]string) (_ map[string]string, notes []string, _ error) {
+	if len(pool.MiseTools) == 0 {
+		return tools, nil, nil
+	}
+	fork, err := s.Git.MergeBase(ctx, pool.MainClone, base, head)
+	if errors.Is(err, gitx.ErrNoMergeBase) {
+		return tools, nil, nil
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("slots: the versions %s pins: %w", textx.ShortSHA(head), err)
+	}
+	out := maps.Clone(tools)
+	for _, tool := range slices.Sorted(maps.Keys(pool.MiseTools)) {
+		sel := strings.TrimSpace(pool.MiseTools[tool])
+		if !openSelectorRe.MatchString(sel) { // the config names one version
+			continue
+		}
+		pin, err := s.pinAt(ctx, pool, head, tool)
+		if err != nil {
+			return nil, nil, err
+		}
+		was, err := s.pinAt(ctx, pool, fork, tool)
+		if err != nil {
+			return nil, nil, err
+		}
+		if pin == "" || pin == was || pin == tools[tool] || !openSelectorRe.MatchString(pin) && !exactVersionRe.MatchString(pin) {
+			continue
+		}
+		installed, err := s.installed(ctx, tool)
+		if err != nil {
+			return nil, nil, err
+		}
+		switch v := miseMatch(pin, installed); {
+		case v == "":
+			notes = append(notes, fmt.Sprintf("it pins %s %s, which is not installed: the slot runs %s", tool, pin, tools[tool]))
+		case !selects(sel, v):
+			notes = append(notes, fmt.Sprintf("it pins %s %s, which mise_tools (%q) does not allow: the slot runs %s", tool, pin, sel, tools[tool]))
+		case v != tools[tool] && openSelectorRe.MatchString(v):
+			notes = append(notes, fmt.Sprintf("it pins %s %s, which reads as a range here: the slot runs %s", tool, pin, tools[tool]))
+		case v != tools[tool]:
+			notes = append(notes, fmt.Sprintf("it pins %s %s: the slot runs %s, not the pool's %s", tool, pin, v, tools[tool]))
+			out[tool] = v
+		}
+	}
+	return out, notes, nil
+}
+
 // basePin is the version of tool that the pool's base pins ("" for none).
 func (s ToolSource) basePin(ctx context.Context, pool config.Pool, tool string) (string, error) {
-	rev := "origin/" + pool.Base
+	return s.pinAt(ctx, pool, "origin/"+pool.Base, tool)
+}
+
+// pinAt is the version of tool that the files of rev, a commit in pool's main
+// clone, pin ("" for none).
+func (s ToolSource) pinAt(ctx context.Context, pool config.Pool, rev, tool string) (string, error) {
 	for _, name := range toolPinFiles {
 		if name == ".ruby-version" && tool != "ruby" {
 			continue

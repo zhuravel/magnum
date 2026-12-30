@@ -30865,6 +30865,27 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Rejected: one free slot as enough (the trial would leave a full pool none for the next PR), and taking back a slot at
     the usual idle time (a PR that comes back within the day would pay for the trial with a new setup).
 
+- **A pull request that changes the version of a tool is reviewed on that version** (2026-12-31, ends the trade-off of
+  "mise_tools: a pool's checkouts run the tool versions the operator picks").
+  - Why. A pull request that moved its repository to the next Ruby got its slot on the pool's Ruby, since the rendered local
+    mise file wins over the checkout's `mise.toml`. Every spec of the review ran on the version that the pull request
+    replaces, and nothing said so.
+  - The change. `ToolSource.HeadVersions` reads the pin of the head and of the commit it branched from. Where they differ,
+    the slot gets the version the head pins, for this checkout alone: the release renders the pool's again. A pin that the
+    base moved meanwhile is not the pull request's and changes nothing.
+  - Its limits. The version has to be installed already and be one that the pool's selector allows, so a pull request
+    installs nothing and leaves no range of the config. A selector that names one version stays that version. When the
+    setup fails on the pull request's version, the slot goes back to the pool's: a review on the version before says more
+    than none. Each case writes a `slot.tool_pin` event. That way back installs again: `deps` drops `slots.lock_sha` before
+    its commands run, since an install that failed half way may have removed what the recorded hash stands for.
+  - The commit it branched from is that of its own base branch, not of the pool's: a release branch that pins an older
+    version changes nothing in a pull request into it. For any but an open one into the pool's base it is the base of the
+    last sync: no checkout fetches another branch, and the branch of a merged one holds the pull request itself. A version spelled as a range (`1.20`) stays out, since `PinTools` would take it for a selector.
+  - Rejected: a line in the review itself (the reviewers see the version they run, and the author would read a line about
+    the reviewer's machine), and following the pin of every commit (an old commit would run on an old version again, which
+    `mise_tools` is there to prevent). An eval replay stays on the pool's versions: it measures the skill, and its worktree
+    has no way back when a version does not set up.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is
