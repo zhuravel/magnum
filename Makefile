@@ -55,7 +55,7 @@ gate_locked = if [ -n "$$MAGNUM_GATE_LOCKED" ]; then $(1); \
     if [ $$st -eq 75 ]; then echo "make: gave up after an hour waiting for $(GATE_LOCK) (flock exit 75)"; fi; exit $$st; \
   else $(1); fi
 
-.PHONY: build test gate test-race test-linux check-private lint lint-ratchet lint-fix vuln install api-doc api-doc-check release link unlink
+.PHONY: build test gate test-race test-linux test-server check-private lint lint-ratchet lint-fix vuln install api-doc api-doc-check release link unlink
 
 ## build: compile bin/magnum (the binary launchd and the herdr plugin run), signed with SIGN_IDENTITY when your
 ## keychain has it, and moved into place only then, so a daemon that restarts on a new binary never runs it unsigned
@@ -97,6 +97,13 @@ test-race:
 test-linux:
 	@$(call gate_locked,scripts/test-linux.sh)
 
+## test-server: the gate of this checkout's HEAD on the server that runs magnum (scripts/test-server.sh), under the race
+## detector, with the lint of the changed packages for linux and macOS, `go vet` for macOS and the API doc check. Here it
+## runs only check-private and the packages that macOS alone builds or runs in full. It takes no GATE_LOCK: the server has
+## one gate at a time of its own. scripts/test-server.sh --stop ends the gate at work there
+test-server:
+	@scripts/test-server.sh
+
 ## check-private: this repo is public; fail when a tracked file mentions a name listed in MAGNUM_PRIVATE_PATTERNS
 ## (a grep -E pattern set in the gitignored mise.local.toml, never in a tracked file), or a person's GitHub
 ## login from the local registry (scripts/check-logins.sh; MAGNUM_OWN_LOGINS and MAGNUM_LOGIN_ALLOW exempt)
@@ -108,6 +115,7 @@ check-private:
 	fi; \
 	if [ -n "$$MAGNUM_PRIVATE_PATTERNS" ] && git grep -qiIE -e "$$MAGNUM_PRIVATE_PATTERNS" -- . ':!config.local.toml'; then \
 	  echo "tracked files mention a private name:"; git grep -niIE -e "$$MAGNUM_PRIVATE_PATTERNS" -- . ':!config.local.toml'; exit 1; fi; \
+	if [ -z "$$MAGNUM_DB" ] && [ ! -f state/magnum.db ] && [ -f "$$main/state/magnum.db" ]; then export MAGNUM_DB="$$main/state/magnum.db"; fi; \
 	scripts/check-logins.sh
 
 ## lint: golangci-lint with .golangci.yml (the version mise.toml pins); not part of `test` until the backlog is cleared

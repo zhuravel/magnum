@@ -30775,6 +30775,38 @@ skill versions); people add theirs to the sections before it, at the end of the 
     and keeps the answer on the Mac as `server-logins`, beside the registry. The check reads both, and either one alone.
   - A login that comes after the last install is missed until the next one. The gate stays hermetic: it asks no server.
 
+### The full gate of a change runs on the server (2026-12-31)
+
+- Why. After the daemons moved to the server the Mac still wrote about 50 GB a day to its disk, all of it from builds and
+  tests. Go's build cache held 348 GB, none of it older than 5 days, the only limit Go has. Each worktree compiled and
+  stored all of magnum for itself, since a package's cache key holds its folder. An edit of the engine or the factory
+  stores a new archive of 80 to 150 MB, and each cached pass of their tests the list of every file they opened, 55 MB.
+- The change. `make test-server` (`scripts/test-server.sh`) sends the checkout's HEAD to the server in a git bundle and
+  runs the gate there: the lint of the changed packages for linux and macOS, `go vet` for macOS, the API doc check, and
+  `make gate` under the race detector, which the Mac's `make test` never had, with no pass from go's test cache: it does
+  not see a file that a command the test starts reads. Only what failed comes back. The Mac runs
+  `check-private`, whose lists never leave it, and the packages that macOS alone runs in full: a short list, and every
+  package with a file that Linux leaves out.
+- Its place there (`scripts/test-server-run.sh`): a transient user unit in `background.slice`, behind the agents' panes
+  for CPU, with 8 cores, 14 GB and 45 minutes at most. It writes below `~/gate` and into `/var/tmp/magnum-gate`, which it
+  empties each time. One runs at a time. It waits while more than 4 review rounds are at work, the 5-minute load is 12 or
+  magnum is being built, and falls to 3 cores while either of the first and the last holds. Its cache keeps 20 GB, the
+  newest first.
+- Two senders. Each run has an id of its own, and a sender reads that run's answer only; the gate of the same commit at
+  work is followed, not started twice. The server's script lies under the hash of its content, so one sender's version
+  never judges another's commit. On the Mac everything comes from a worktree of the commit, not from the checkout.
+- What it is not. The unit has no walls (the sandbox options do nothing in a user unit there, and an absolute path
+  reaches the account's files), so it runs the operator's own commits only. Its environment is empty, its home a folder of
+  its own, and its checkout has no remote: nothing is pushed from there.
+- Green comes from the run alone. systemd calls a unit that somebody stops a success, and the first version called a
+  stopped gate green. The run writes its verdict as its last act, and a gate without one has no result
+  (`scripts/test-server-selftest.sh`, which CI's linux job and the gate itself run).
+- `GOFLAGS=-trimpath` in `mise.toml`: worktrees share one cache entry for the same code. Three tests found the checkout
+  through `runtime.Caller`, which has no path then; they use the package's folder now.
+- Rejected: rsync of the worktree (it could take an untracked file with it), a system user of its own (reviews run the code
+  of pull requests as magnum already), and the lint over the whole tree (it reports changed lines only, and needed more
+  memory than the whole unit may take).
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

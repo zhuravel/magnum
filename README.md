@@ -13282,6 +13282,9 @@ make test        # check-private, the complexity ratchet (make lint-ratchet), go
 make test-race PKGS="./internal/x"   # go test -race on the packages you touched, under the same lock and zone
 make test-linux  # the gate on Ubuntu 26.04 in a throwaway Docker or OrbStack container, under the same lock
                  # (LINUX_TARGET=test-race PKGS=... runs test-race there; the image is magnum-test-linux, LINUX_IMAGE)
+make test-server # the gate of this checkout's HEAD on the server that runs magnum, over SSH, under the race detector
+                 # (the host: ~/.local/share/magnum/improve/server-host or $MAGNUM_SERVER); only the packages of macOS
+                 # run here. scripts/test-server.sh --stop ends the gate at work there
 make lint-ratchet   # gocyclo and nestif over the whole tree (.golangci.yml's thresholds and ratchet); fails on any hit
 make lint        # golangci-lint with .golangci.yml (mise pins 2.15.0); make lint-fix applies only the safe fixes;
                  # a run waits for another golangci-lint run on the machine (allow-serial-runners) instead of failing

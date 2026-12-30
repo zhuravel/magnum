@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -14,8 +13,11 @@ import (
 )
 
 func repoRoot(t *testing.T) string {
-	_, f, _, _ := runtime.Caller(0)
-	return filepath.Clean(filepath.Join(filepath.Dir(f), "..", ".."))
+	root, err := filepath.Abs(filepath.Join("..", "..")) // go test runs in the package's folder; -trimpath leaves runtime.Caller none
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
 
 // The built-in defaults (config.defaults.toml, embedded) carry no identity,

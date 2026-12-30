@@ -10,6 +10,9 @@ golangci-lint = "2.15.0"
 # names its PEM file in `private_key_file` (~/.config/magnum/keys/<app>.pem, chmod 600).
 # grep -E pattern of names that must never appear in tracked files (`make check-private`, part of `make test`).
 MAGNUM_PRIVATE_PATTERNS = ""
+# Without -trimpath Go's build cache keys every package on its folder, so each worktree compiled and stored all of
+# magnum again: 40 of them filled 320 GB in five days.
+GOFLAGS = "-trimpath"
 
 [tasks.build]
 description = "Build bin/magnum"

@@ -77,6 +77,7 @@ entries and the reverts of skill versions), and keeping out of it keeps its land
 ## Gate
 
 ```bash
+make test-server # the gate of a commit on the server, from the Mac: what you run before a change lands (below)
 make test        # the gate, one at a time per machine (waits for the gate lock): check-private, lint-ratchet, gofmt, go mod verify and tidy, go vet, go test (hermetic, in TZ=Asia/Kathmandu)
 make test-race PKGS="./internal/x ./internal/y"   # go test -count=1 -race on the packages you touched, under the same lock and zone
 make lint-ratchet   # gocyclo and nestif over the whole tree, under the same lock; part of make test
@@ -85,6 +86,16 @@ make api-doc     # regenerate docs/API.md after exported API changes (make api-d
 make lint        # golangci-lint (.golangci.yml; mise pins 2.15.0); make lint-fix applies only the safe fixes
 make vuln        # govulncheck, after a dependency or Go update
 ```
+
+**The full gate runs on the server, not on the Mac.** `make test-server` sends this checkout's HEAD (commit first, a WIP
+commit will do) to the server in a git bundle and runs the gate there under the race detector, with the lint of the
+changed packages, and prints what failed. The Mac runs only what it alone can: `check-private` and the packages of
+macOS (`MAC_PKGS`). While you write, test the packages you change by name (`mise exec -- go test ./internal/x`), never
+`./...`, `make test` or `make test-race` on every package: the builds of parallel worktrees wrote 50 GB a day to the
+Mac's disk. The server's gate has a CPU quota, a memory cap, a build cache of at most 20 GB and one run at a time; it
+waits while reviews run hot or magnum is being built, and goes on when your connection drops (run it again to follow
+it). It is for commits of the operator's own, never for a branch of somebody else: a user unit there has no walls. Without
+the server (`~/.local/share/magnum/improve/server-host` names it), `make test` is the gate, as CI runs it.
 
 `make lint` is not in `make test` while the backlog it reports is cleared: run it before a change lands
 and fix what it reports in the lines you touched (CI fails a PR on new issues only), and never run a
@@ -96,7 +107,7 @@ ratchet, whose names only shrink. A golangci-lint run waits for another one on t
 failing (`run.allow-serial-runners`; it takes no gate lock, so `make lint-ratchet` waits for it, never the
 other way round).
 
-Run `make test-race PKGS=…` on the packages you touched before `make test`. Both pass `-timeout 30m`
+Where `make test` is your gate, run `make test-race PKGS=…` on the packages you touched before it. Both pass `-timeout 30m`
 (a `-timeout` in `TESTFLAGS` overrides it), since go test's 10-minute default is not enough, and test-race turns
 `-race`'s checkptr off for the SQLite driver alone (`RACE_GCFLAGS`). Run the engine in two halves,
 `TESTFLAGS="-run ^TestA"` and `TESTFLAGS="-run ^Test[B-Z]"`, as CI's engine job does: under `-race` on a

@@ -3,7 +3,6 @@ package engine
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -51,13 +50,23 @@ func TestCheckPromptsRendersEveryIdentityFooter(t *testing.T) {
 	}
 }
 
+// checkoutRoot is this checkout's folder: go test runs in the package's, and
+// -trimpath (mise.toml's GOFLAGS) leaves runtime.Caller no path to it.
+func checkoutRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 // TestShippedConfigAndPromptFilesRender: the committed config.defaults.toml
 // with the checkout's prompts/ (what the daemon reads at prompt time)
 // renders with this build: a prompt edit that needs a new template field
 // fails here.
 func TestShippedConfigAndPromptFilesRender(t *testing.T) {
-	_, f, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(f), "..", ".."))
+	root := checkoutRoot(t)
 	cfg, err := config.LoadWithOptions(paths.Layout{Home: root}, filepath.Join(root, "config.defaults.toml"), config.LoadOptions{NoOverlay: true})
 	if err != nil {
 		t.Fatal(err)
@@ -75,8 +84,7 @@ func TestShippedConfigAndPromptFilesRender(t *testing.T) {
 // <name> only with the restart onto this build) renders with this build,
 // through the same check the daemon runs before it starts.
 func TestNextPromptsRender(t *testing.T) {
-	_, f, _, _ := runtime.Caller(0)
-	root := filepath.Clean(filepath.Join(filepath.Dir(f), "..", ".."))
+	root := checkoutRoot(t)
 	src := filepath.Join(root, "prompts")
 	next, err := filepath.Glob(filepath.Join(src, "*.next"))
 	if err != nil {
