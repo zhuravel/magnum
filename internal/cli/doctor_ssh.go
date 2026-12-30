@@ -3,12 +3,16 @@ package cli
 // Doctor's checks of SSH, only where magnum or a pool really uses it: a
 // remote of a main clone over ssh (the agents' pushes go there), a
 // submodule whose URL is ssh, or the nudges' needs_command run through ssh.
+// A URL counts as git uses it, not as the config writes it: git's
+// url.<base>.insteadOf and pushInsteadOf can turn an ssh URL into an HTTPS
+// one, and the other way round (doctorRemoteURLs, doctorSubmoduleURLs).
 // They say whether a key is loaded in an agent or present as a file for
 // each host ssh reaches, and whether the host key of each is known. They
 // never read a private key: a key file is only looked at (stat), an agent's
 // keys are only counted, and no fingerprint is printed. Nothing here
-// connects to a host (`ssh -G` only prints what ssh would use); the ssh
-// that does is needs_command's own run (doctorNudgeNeeds).
+// connects to a host (`ssh -G` only prints what ssh would use, and git's
+// get-url only a URL); the ssh that does is needs_command's own run
+// (doctorNudgeNeeds).
 
 import (
 	"cmp"
@@ -52,10 +56,10 @@ func (u *doctorSSHUse) add(what string, t doctorSSHTarget, ok bool) {
 	}
 }
 
-// doctorSSHUses reads what uses ssh: each main clone's remotes (url and
-// pushurl, `git config --get-regexp`), its .gitmodules' URLs, and
-// needs_command when it runs ssh. A clone not on disk is passed over (the
-// clone check says so).
+// doctorSSHUses reads what uses ssh: each main clone's remotes, for a fetch
+// and for a push (doctorRemoteURLs), its .gitmodules' URLs
+// (doctorSubmoduleURLs), and needs_command when it runs ssh. A clone not on
+// disk is passed over (the clone check says so).
 func doctorSSHUses(ctx context.Context, d doctorDeps) doctorSSHUse {
 	var use doctorSSHUse
 	var mu sync.Mutex
@@ -71,25 +75,18 @@ func doctorSSHUses(ctx context.Context, d doctorDeps) doctorSSHUse {
 			clones = append(clones, c)
 		}
 	}
-	env := map[string]string{"GIT_TERMINAL_PROMPT": "0"}
 	var wg sync.WaitGroup
 	for _, clone := range clones {
 		if _, err := d.stat(filepath.Join(clone, ".git")); err != nil {
 			continue
 		}
 		wg.Go(func() {
-			out, _ := doctorExecGit(ctx, d, doctorToolTimeout, env, "-C", clone, "config", "--get-regexp", `^remote\..*\.(url|pushurl)$`)
-			for _, u := range doctorConfigValues(out) {
+			for _, u := range doctorRemoteURLs(ctx, d, clone) {
 				if gitx.IsSSHURL(u) {
 					add("the remotes of "+inspTilde(clone), u)
 				}
 			}
-			modules := filepath.Join(clone, ".gitmodules")
-			if _, err := d.stat(modules); err != nil {
-				return
-			}
-			out, _ = doctorExecGit(ctx, d, doctorToolTimeout, env, "config", "-f", modules, "--get-regexp", `^submodule\..*\.url$`)
-			for _, u := range doctorConfigValues(out) {
+			for _, u := range doctorSubmoduleURLs(ctx, d, clone) {
 				if gitx.IsSSHURL(u) {
 					add("the submodules of "+inspTilde(clone), u)
 				}
@@ -104,6 +101,63 @@ func doctorSSHUses(ctx context.Context, d doctorDeps) doctorSSHUse {
 	}
 	slices.SortFunc(use.targets, func(a, b doctorSSHTarget) int { return strings.Compare(a.name, b.name) })
 	return use
+}
+
+// doctorGitEnv keeps the git commands here from asking for a password.
+var doctorGitEnv = map[string]string{"GIT_TERMINAL_PROMPT": "0"}
+
+// doctorRemoteURLs are the URLs git reaches the remotes of clone at, for a
+// fetch and for a push, as git itself says them (`git remote get-url --all`,
+// and `--push`): insteadOf and pushInsteadOf applied, with no connection. A
+// remote whose URL git does not say keeps those of the config (its url and
+// pushurl).
+func doctorRemoteURLs(ctx context.Context, d doctorDeps, clone string) []string {
+	out, _ := doctorExecGit(ctx, d, doctorToolTimeout, doctorGitEnv, "-C", clone, "config", "--get-regexp", `^remote\..*\.(url|pushurl)$`)
+	var names, urls []string
+	raw := map[string][]string{}
+	for _, kv := range doctorConfigLines(out) {
+		name := strings.TrimPrefix(kv[0], "remote.")
+		if i := strings.LastIndexByte(name, '.'); i >= 0 {
+			name = name[:i]
+		}
+		if _, ok := raw[name]; !ok {
+			names = append(names, name)
+		}
+		raw[name] = append(raw[name], kv[1])
+	}
+	for _, name := range names {
+		for _, args := range [][]string{{"--all", name}, {"--push", "--all", name}} {
+			got, err := doctorExecGit(ctx, d, doctorToolTimeout, doctorGitEnv, append([]string{"-C", clone, "remote", "get-url"}, args...)...)
+			if err != nil || strings.TrimSpace(got) == "" {
+				urls = append(urls, raw[name]...)
+				continue
+			}
+			urls = append(urls, strings.Split(strings.TrimSpace(got), "\n")...)
+		}
+	}
+	return urls
+}
+
+// doctorSubmoduleURLs are the URLs git reaches the submodules in clone's
+// .gitmodules at, as git itself says them (`git ls-remote --get-url`:
+// insteadOf applied, with no connection); one git does not say stays as the
+// file has it.
+func doctorSubmoduleURLs(ctx context.Context, d doctorDeps, clone string) []string {
+	modules := filepath.Join(clone, ".gitmodules")
+	if _, err := d.stat(modules); err != nil {
+		return nil
+	}
+	out, _ := doctorExecGit(ctx, d, doctorToolTimeout, doctorGitEnv, "config", "-f", modules, "--get-regexp", `^submodule\..*\.url$`)
+	var urls []string
+	for _, kv := range doctorConfigLines(out) {
+		// -- keeps a URL the repository's file names from being read as an option.
+		got, err := doctorExecGit(ctx, d, doctorToolTimeout, doctorGitEnv, "-C", clone, "ls-remote", "--get-url", "--", kv[1])
+		if got = strings.TrimSpace(got); err != nil || got == "" {
+			got = kv[1]
+		}
+		urls = append(urls, got)
+	}
+	return urls
 }
 
 // doctorRunsSSH reports whether argv runs ssh.
@@ -191,16 +245,16 @@ func doctorSSHNeedsTarget(argv []string) (doctorSSHTarget, bool) {
 	return doctorSSHTarget{name: name, args: slices.Clone(args)}, name != ""
 }
 
-// doctorConfigValues are the values of `git config --get-regexp`'s lines
-// ("key value").
-func doctorConfigValues(out string) []string {
-	var vals []string
+// doctorConfigLines are the keys and values of `git config
+// --get-regexp`'s lines ("key value"), those with no value left out.
+func doctorConfigLines(out string) [][2]string {
+	var kvs [][2]string
 	for line := range strings.Lines(out) {
-		if _, v, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.TrimSpace(v) != "" {
-			vals = append(vals, strings.TrimSpace(v))
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.TrimSpace(v) != "" {
+			kvs = append(kvs, [2]string{k, strings.TrimSpace(v)})
 		}
 	}
-	return vals
+	return kvs
 }
 
 // doctorSSH is the group of ssh: one SKIP when nothing uses it
@@ -210,8 +264,8 @@ func doctorConfigValues(out string) []string {
 func doctorSSH(ctx context.Context, d doctorDeps) []doctorCheck {
 	use := doctorSSHUses(ctx, d)
 	if len(use.what) == 0 {
-		return []doctorCheck{doctorSkipped("ssh", "nothing magnum or a pool runs uses ssh: no main clone's remote or submodule is an ssh URL, "+
-			"and needs_command is no ssh")}
+		return []doctorCheck{doctorSkipped("ssh", "nothing magnum or a pool runs uses ssh: no main clone's remote or submodule is an ssh URL "+
+			"as git uses it (its insteadOf applied), and needs_command is no ssh")}
 	}
 	who := strings.Join(use.what, ", ")
 	fns := []func(context.Context, doctorDeps) []doctorCheck{

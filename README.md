@@ -13123,6 +13123,10 @@ each with its own time limit. Besides the checks that the sections above name, d
   version. On Linux, doctor also runs it once headless with the flags of the QA walk and a temporary profile.
   Doctor also checks `agent-browser`, which the QA walker drives the browser with.
 - SSH, only when the remote or a submodule of a main clone is an ssh URL, or `[nudge] needs_command` runs `ssh`.
+  The URL that counts is the one git uses. If git's configuration rewrites an ssh URL to HTTPS
+  (`url."https://github.com/".insteadOf = git@github.com:`), git needs no ssh for it. `pushInsteadOf` counts for a
+  push in the same way. Doctor asks git for each URL (`git remote get-url`, `git ls-remote --get-url`), which
+  connects to no host.
   For each host that ssh reaches, doctor checks that the ssh agent holds a key, or that a key file that ssh offers
   that host exists. It checks that the key of each host is in a known-hosts file. It reads the host of a URL with
   the URL's port, and the host of `needs_command` with the arguments of `needs_command`. It counts keys and looks

@@ -116,6 +116,64 @@ func TestDoctorSkipsSSHWhenNothingUsesIt(t *testing.T) {
 	}
 }
 
+// What counts is the URL git really uses: git's config can rewrite a URL
+// (`url.<base>.insteadOf`, pushInsteadOf), so an ssh remote and an ssh
+// submodule that git reaches over HTTPS use no ssh, and an HTTPS remote
+// that git pushes to over ssh does. Git itself says each URL, with no
+// connection; one it does not say stays as the config has it.
+func TestDoctorJudgesTheURLGitReallyUses(t *testing.T) {
+	const (
+		ssh, https   = "git@github.com:example/app.git", "https://github.com/example/app.git"
+		libSSH, libs = "git@github.com:example/lib.git", "https://github.com/example/lib.git"
+	)
+	key := execx.Rule{Prefix: []string{"ssh-add", "-l"}, Result: out("256 SHA256:AbCdEf alice@laptop (ED25519)\n")}
+	check := func(remotes, submodules string, git map[string]string) map[string]doctorCheck {
+		t.Helper()
+		d, f, clone := sshFixture(t, remotes, true, key)
+		modules := filepath.Join(clone, ".gitmodules")
+		if err := os.WriteFile(modules, []byte("[submodule \"lib\"]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rules := []execx.Rule{{Prefix: []string{"git", "config", "-f", modules, "--get-regexp"}, Result: out(submodules)}}
+		for args, url := range git {
+			rules = append(rules, execx.Rule{Prefix: append([]string{"git", "-C", clone}, strings.Fields(args)...), Result: out(url + "\n")})
+		}
+		f.Rules = append(rules, f.Rules...)
+		return doctorByName(doctorSSH(t.Context(), d))
+	}
+	sshRemote, sshLib := "remote.origin.url "+ssh+"\nremote.origin.pushurl "+ssh+"\n", "submodule.lib.url "+libSSH+"\n"
+
+	m := check(sshRemote, sshLib, map[string]string{"remote get-url --all origin": https, "remote get-url --push --all origin": https,
+		"ls-remote --get-url -- " + libSSH: libs})
+	if c := m["ssh"]; len(m) != 1 || c.Status != doctorSkip {
+		t.Errorf("ssh URLs that git rewrites to HTTPS = %+v, want one SKIP", m)
+	}
+
+	m = check("remote.origin.url "+https+"\n", "submodule.lib.url "+libs+"\n", map[string]string{"remote get-url --all origin": https,
+		"remote get-url --push --all origin": ssh, "ls-remote --get-url -- " + libs: libs})
+	if c := m["ssh key"]; c.Status != doctorPass || !strings.Contains(c.Detail, "the remotes of") || strings.Contains(c.Detail, "submodules") {
+		t.Errorf("an HTTPS remote pushed to over ssh = %+v (checks %v), want its key checked", c, m)
+	}
+	if c := m["ssh host github.com"]; c.Status != doctorPass {
+		t.Errorf("ssh host = %+v", c)
+	}
+
+	m = check("remote.origin.url "+https+"\n", "submodule.lib.url "+libs+"\n", map[string]string{"remote get-url --all origin": https,
+		"remote get-url --push --all origin": https, "ls-remote --get-url -- " + libs: libSSH})
+	if c := m["ssh key"]; c.Status != doctorPass || !strings.Contains(c.Detail, "the submodules of") || strings.Contains(c.Detail, "remotes") {
+		t.Errorf("an HTTPS submodule that git reaches over ssh = %+v (checks %v), want its key checked", c, m)
+	}
+
+	m = check(sshRemote, sshLib, nil) // no answer from git
+	if c := m["ssh key"]; !strings.Contains(c.Detail, "the remotes of") || !strings.Contains(c.Detail, "the submodules of") {
+		t.Errorf("URLs git does not say = %+v (checks %v), want both as the config has them", c, m)
+	}
+	m = check(sshRemote, sshLib, map[string]string{"remote get-url": "", "ls-remote --get-url": ""})
+	if c := m["ssh key"]; !strings.Contains(c.Detail, "the remotes of") || !strings.Contains(c.Detail, "the submodules of") {
+		t.Errorf("an empty answer = %+v (checks %v), want both as the config has them", c, m)
+	}
+}
+
 // With needs_command as the only use of ssh, the key and the host key
 // checked are those of the host it reaches, read with its own arguments
 // (`ssh -G <its args>`), never github.com's: a key file only that host's

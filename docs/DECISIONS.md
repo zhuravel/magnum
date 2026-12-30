@@ -30753,6 +30753,18 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests: TestNeedsJSONCarriesTheSnoozeOfItsMachine, TestTheNudgesHoldForTheSnoozeOfTheServer,
     TestAnOddSnoozeOfTheServerNeverSilencesTheNudges, TestTheServersSnoozeStandsWhileNeedsCommandFails and
     TestNudgeStatusSaysWhereTheSnoozeComesFrom.
+- **Doctor judges the URL that git uses, not the one in the configuration** (2026-12-30). The SSH checks took a main
+  clone's remotes and submodules from the raw values of `git config` and `.gitmodules`. A server with no ssh key has
+  `url."https://github.com/".insteadOf = git@github.com:`, so git reaches them over HTTPS, and doctor still failed with "no
+  ssh agent answers" and an unknown host key.
+  - Git itself says each URL now, with no connection: `git remote get-url --all` and `--push --all` for each remote
+    (`pushInsteadOf` counts only for a push, and only without a `pushurl`), and `git ls-remote --get-url` for each
+    submodule. Each URL is asked, also an HTTPS one: a rule can turn HTTPS into ssh too, and doctor missed that.
+  - A command that fails or says nothing keeps the raw URL, as before.
+  - A submodule's URL comes from a file of the repository, so `--` stands before it: git never reads it as an option.
+  - Rejected: to read `url.*.insteadOf` and apply it in magnum (git's rule is the longest match over every config level,
+    and git has a command for it).
+  - Test: TestDoctorJudgesTheURLGitReallyUses.
 
 ## The factory (2026-11-03)
 
