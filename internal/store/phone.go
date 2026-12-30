@@ -38,10 +38,12 @@ type PhoneTry struct {
 	Result string `json:"result"`
 }
 
-// PhoneFailure is since when the phone channel fails and how its last try
-// ended.
+// PhoneFailure is since when the phone channel fails, when the last step
+// whose tries all failed ended (zero in a row of an older build, until the
+// next such step) and how.
 type PhoneFailure struct {
 	Since  time.Time `json:"since"`
+	Last   time.Time `json:"last,omitzero"`
 	Result string    `json:"result"`
 }
 
@@ -55,6 +57,15 @@ func ParsePhoneFailure(v string) (PhoneFailure, bool) {
 	return f, true
 }
 
+// phoneFails records a failed step: a failure that goes on keeps its start
+// and takes the step's time and result, unless the other daemon wrote a later
+// one meanwhile. A row that is no JSON, which ParsePhoneFailure reads as no
+// failure, is replaced.
+const phoneFails = `INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at,
+	value = CASE WHEN json_valid(kv.value) THEN json_set(kv.value, '$.last', json_extract(excluded.value, '$.last'),
+		'$.result', json_extract(excluded.value, '$.result')) ELSE excluded.value END
+	WHERE excluded.updated_at >= kv.updated_at`
+
 // RecordPhoneTries is WritePhoneTries on s.
 func (s *Store) RecordPhoneTries(ctx context.Context, tries []PhoneTry, gaveUp bool) error {
 	return WritePhoneTries(ctx, s.db, s.now(), tries, gaveUp)
@@ -62,7 +73,8 @@ func (s *Store) RecordPhoneTries(ctx context.Context, tries []PhoneTry, gaveUp b
 
 // WritePhoneTries appends the event of each of tries, the alerts one message
 // covered, at at. An accepted one ends the channel's failure; gaveUp says it
-// was the last of a step's tries, which starts it. It uses only columns
+// was the last of a step's tries, which starts it or goes on with it (its
+// last step and result). It uses only columns
 // every schema has, so the nudge job writes a registry of any version.
 func WritePhoneTries(ctx context.Context, db interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
@@ -97,9 +109,8 @@ func WritePhoneTries(ctx context.Context, db interface {
 		if err = event(EventPhoneFailed, "warn", last); err != nil {
 			break
 		}
-		v, _ := json.Marshal(PhoneFailure{Since: at.UTC(), Result: last.Result})
-		_, err = db.ExecContext(ctx, "INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING",
-			KVPhoneFailed, string(v), FormatTime(at))
+		v, _ := json.Marshal(PhoneFailure{Since: at.UTC(), Last: at.UTC(), Result: last.Result})
+		_, err = db.ExecContext(ctx, phoneFails, KVPhoneFailed, string(v), FormatTime(at))
 	}
 	if err != nil {
 		return fmt.Errorf("record the phone channel: %w", err)

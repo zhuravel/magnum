@@ -26,6 +26,7 @@ import (
 
 // spoolRec is a record of the alert spool as the watcher reads it.
 type spoolRec struct {
+	At     string   `json:"at"`
 	Daemon string   `json:"daemon"`
 	Kind   string   `json:"kind"`
 	Tool   *string  `json:"tool"`
@@ -613,7 +614,7 @@ func TestTheSpoolSaysOnceThatThePhoneFails(t *testing.T) {
 	}
 	try("refused", false) // the first try alone: it is made again
 	try("refused", true)
-	try("timed_out", true) // the same failure goes on
+	try("timed_out", true) // the same failure goes on, on the same day
 	try("accepted", false)
 	try("program_missing", true)
 	push := h.e.d.Notifier.UrgentPush
@@ -632,6 +633,81 @@ func TestTheSpoolSaysOnceThatThePhoneFails(t *testing.T) {
 	}
 	if a, b := str(recs[0].Reason), str(recs[2].Reason); a != "refused" || b != "program_missing" {
 		t.Fatalf("reasons %q and %q", a, b)
+	}
+}
+
+// While the phone still fails, a later message that fails too is said again,
+// at most once a day, with how that one ended: a watcher that passed over the
+// first record, since it was older than the pairing, would never hear of it.
+// Time alone says nothing: only a message that failed does, and the record
+// has its time, not the tick's, so one from before a pairing reads as such.
+func TestTheSpoolSaysAgainThatThePhoneStillFails(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.phone()
+	start := h.clock.Now()
+	at := func(after time.Duration) { h.clock.Add(start.Add(after).Sub(h.clock.Now())) }
+	var said, failed time.Time // the failure of the last record, the last one
+	fail := func(result string) {
+		t.Helper()
+		failed = h.clock.Now()
+		if err := h.st.RecordPhoneTries(h.ctx, []store.PhoneTry{{Alert: "test", Key: "test", Try: 3, Result: result}}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := func(when string, reasons ...string) {
+		t.Helper()
+		h.e.spoolPhone(h.ctx)
+		h.e.spoolPhone(h.ctx)
+		recs, _ := spooled(t, dir)
+		var got []string
+		for _, r := range recs {
+			got = append(got, r.Kind+" "+str(r.Reason))
+		}
+		if at, err := store.ParseTime(recs[len(recs)-1].At); err != nil || !at.Equal(said) {
+			t.Errorf("%s: the last record is of %s, want the failure's own time %s", when, at, said)
+		}
+		if !slices.Equal(got, reasons) {
+			t.Fatalf("%s: records %q, want %q", when, got, reasons)
+		}
+	}
+	fail("refused")
+	h.clock.Add(20 * time.Second) // the tick ends after the step
+	said = failed
+	want("the first failure", "phone_failed refused")
+	at(5 * time.Hour)
+	fail("timed_out")
+	want("a failure on the same day", "phone_failed refused")
+	at(30 * time.Hour)
+	want("a day later with no message since", "phone_failed refused")
+	fail("timed_out")
+	h.clock.Add(3 * time.Hour) // the daemon was down: the day counts from the failure, not from its record
+	said = failed
+	want("a failure a day later", "phone_failed refused", "phone_failed timed_out")
+	at(54 * time.Hour) // the calm reminders go every 24 hours, to the second
+	fail("refused")
+	said = failed
+	want("the next day's reminder", "phone_failed refused", "phone_failed timed_out", "phone_failed refused")
+}
+
+// What an older build said has no time of its record: the failure's start
+// stands for it, so the next message that fails is said, and not before.
+func TestWhatAnOlderBuildSaidOfThePhoneIsSaidAgainAtTheNextFailure(t *testing.T) {
+	h, dir := newSpoolHarness(t)
+	h.phone()
+	since := h.clock.Now().Add(-48 * time.Hour).UTC()
+	h.e.setKV(h.ctx, store.KVPhoneFailed, `{"since":"`+since.Format(time.RFC3339Nano)+`","result":"refused"}`)
+	h.e.setKV(h.ctx, kvAlertsPhone, store.FormatTime(since))
+	h.e.spoolPhone(h.ctx)
+	if recs, _ := spooled(t, dir); len(recs) != 0 {
+		t.Fatalf("records %v at the start of the new build, want none", kinds(recs))
+	}
+	if err := h.st.RecordPhoneTries(h.ctx, []store.PhoneTry{{Alert: "test", Key: "test", Try: 3, Result: "refused"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	h.e.spoolPhone(h.ctx)
+	h.e.spoolPhone(h.ctx)
+	if recs, _ := spooled(t, dir); !slices.Equal(kinds(recs), []string{"phone_failed"}) {
+		t.Fatalf("records %v after a message that failed, want one phone_failed", kinds(recs))
 	}
 }
 

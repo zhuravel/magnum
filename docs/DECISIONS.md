@@ -30644,6 +30644,16 @@ skill versions); people add theirs to the sections before it, at the end of the 
   phone since <time>: <why>; pair the phone with the server again, then send a test with magnum nudge test` (a program
   that does not start is still one to check), and the test tries the phone alone too: a message that its server takes
   ends the failure on record.
+- **The spool says again that the phone still fails** (2026-12-30, amends "The alert spool says when the phone channel
+  fails, and when it works again"). `phone_failed` came once per failure. The machine's watcher passes over a failure
+  that is older than the pairing, so after a new pairing that did not help it heard nothing more. The registry's row
+  now holds the last failed step beside the failure's start (`last`, no migration: it is a JSON value), and a step
+  that failed 23 hours or more after the one of the last record is said again, with its own reason and its own time.
+  23 and not 24: the reminders of the PRs in needs_attention go every 24 hours, and one that failed a second before
+  the day was over would wait for the next. The time that passes alone says nothing, since the last failure may be
+  older than the pairing. `result` is now the last step's too, so `magnum needs` does not ask you to check `[herdr]
+  urgent_push` for a program that starts again and is not paired. Rejected: a record per failed step (the pauses'
+  reminders fail up to 8 times a day, each page the same).
 
 ## The factory (2026-11-03)
 

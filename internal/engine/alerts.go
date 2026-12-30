@@ -15,6 +15,7 @@ import (
 	"context"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/agents"
@@ -113,18 +114,29 @@ func (e *Engine) spoolSoftCap(ctx context.Context, level usage.Level, snap usage
 	e.spoolPause(alertspool.CodexBudget, agents.KindCodex, string(alertspool.ReasonSoft), w.ResetsAt, spoolPct(snap.Used()), spoolPct(soft))
 }
 
-// kvAlertsPhone is since when the phone channel fails, as the spool's
-// phone_failed says it: the spool has that record, and phone_recovered is
-// due when the channel takes a message again.
+// kvAlertsPhone is since when the phone channel fails and the time of the
+// spool's last phone_failed, as "<since> <at>" (an older build wrote
+// "<since>" alone): the spool has that record, and phone_recovered is due
+// when the channel takes a message again.
 const kvAlertsPhone = "alerts.phone_failed"
+
+// phoneAgainAfter is how long after the failure of the last phone_failed a
+// message that failed is said again. It is an hour less than a day: the calm reminders go every 24
+// hours, and one that comes a moment before the day is over would be left out,
+// so that every second one is said.
+const phoneAgainAfter = 23 * time.Hour
 
 // spoolPhone writes phone_failed when the phone channel ([herdr]
 // urgent_push) began to fail, whoever sent the message (the registry's
 // store.KVPhoneFailed: this daemon, the nudge job), and phone_recovered once
-// it took one again: the channel cannot say of itself that it is dead. Each
-// is written once per failure, also across a restart: what was said is kept
-// only once its record is written, so a failed write is made again at the
-// next tick. While the key is unset nothing is said, and what was said stays.
+// it took one again: the channel cannot say of itself that it is dead. While
+// it goes on failing, a later message that failed too is said again, about
+// once a day (phoneAgainAfter): whoever pairs the phone again passes over the
+// failures from before, and hears of the new one only so. The time that
+// passes alone says nothing, since the last failure may be older than the
+// pairing, and a record has its failure's own time for the same reason. What was said is kept, also across a restart, only once its record
+// is written, so a failed write is made again at the next tick. While the key
+// is unset nothing is said, and what was said stays.
 func (e *Engine) spoolPhone(ctx context.Context) {
 	if e.d.DryRun || !e.d.Alerts.On() || !e.phoneOn() {
 		return
@@ -135,16 +147,36 @@ func (e *Engine) spoolPhone(ctx context.Context) {
 		return // read again at the next tick
 	}
 	failure, fails := store.ParsePhoneFailure(v)
-	switch since := store.FormatTime(failure.Since); {
-	case fails && said != since:
-		if e.spool(alertspool.Record{Kind: alertspool.PhoneFailed, Reason: alertspool.ReasonOf(failure.Result)}) {
-			e.setKV(ctx, kvAlertsPhone, since)
+	switch {
+	case fails && phoneFailureDue(failure, said):
+		at := failure.Last
+		if at.IsZero() {
+			at = e.now()
+		}
+		if e.spool(alertspool.Record{At: at, Kind: alertspool.PhoneFailed, Reason: alertspool.ReasonOf(failure.Result)}) {
+			e.setKV(ctx, kvAlertsPhone, store.FormatTime(failure.Since)+" "+store.FormatTime(at))
 		}
 	case !fails && said != "":
 		if e.spool(alertspool.Record{Kind: alertspool.PhoneRecovered}) {
 			e.delKV(ctx, kvAlertsPhone)
 		}
 	}
+}
+
+// phoneFailureDue says whether f is one that said (kvAlertsPhone's value)
+// does not cover: another failure, or a last step phoneAgainAfter or more
+// after the one of the record. Without the record's time the failure's start stands for
+// it.
+func phoneFailureDue(f store.PhoneFailure, said string) bool {
+	since, at, _ := strings.Cut(said, " ")
+	if since != store.FormatTime(f.Since) {
+		return true
+	}
+	saidAt, err := store.ParseTime(at)
+	if err != nil {
+		saidAt = f.Since
+	}
+	return f.Last.Sub(saidAt) >= phoneAgainAfter
 }
 
 // spoolBeat replaces the daemon's heartbeat at the end of a tick, with the

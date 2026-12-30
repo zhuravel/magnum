@@ -51047,8 +51047,9 @@ func WritePhoneTries(ctx context.Context, db interface {
 }, at time.Time, tries []PhoneTry, gaveUp bool) error
     WritePhoneTries appends the event of each of tries, the alerts one message
     covered, at at. An accepted one ends the channel's failure; gaveUp says it
-    was the last of a step's tries, which starts it. It uses only columns every
-    schema has, so the nudge job writes a registry of any version.
+    was the last of a step's tries, which starts it or goes on with it (its last
+    step and result). It uses only columns every schema has, so the nudge job
+    writes a registry of any version.
 
 
 TYPES
@@ -52452,10 +52453,12 @@ func (p PathValue) Where() string
 
 type PhoneFailure struct {
 	Since  time.Time `json:"since"`
+	Last   time.Time `json:"last,omitzero"`
 	Result string    `json:"result"`
 }
-    PhoneFailure is since when the phone channel fails and how its last try
-    ended.
+    PhoneFailure is since when the phone channel fails, when the last step whose
+    tries all failed ended (zero in a row of an older build, until the next such
+    step) and how.
 
 func ParsePhoneFailure(v string) (PhoneFailure, bool)
     ParsePhoneFailure reads a KVPhoneFailed value; false for "" and anything
