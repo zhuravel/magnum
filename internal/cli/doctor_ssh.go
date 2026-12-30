@@ -107,8 +107,8 @@ func doctorSSHUses(ctx context.Context, d doctorDeps) doctorSSHUse {
 var doctorGitEnv = map[string]string{"GIT_TERMINAL_PROMPT": "0"}
 
 // doctorRemoteURLs are the URLs git reaches the remotes of clone at, for a
-// fetch and for a push, as git itself says them (`git remote get-url --all`,
-// and `--push`): insteadOf and pushInsteadOf applied, with no connection. A
+// fetch and for a push, as git itself says them (`git remote get-url`, and
+// `--push --all`): insteadOf and pushInsteadOf applied, with no connection. A
 // remote whose URL git does not say keeps those of the config (its url and
 // pushurl).
 func doctorRemoteURLs(ctx context.Context, d doctorDeps, clone string) []string {
@@ -126,7 +126,7 @@ func doctorRemoteURLs(ctx context.Context, d doctorDeps, clone string) []string 
 		raw[name] = append(raw[name], kv[1])
 	}
 	for _, name := range names {
-		for _, args := range [][]string{{"--all", name}, {"--push", "--all", name}} {
+		for _, args := range [][]string{{name}, {"--push", "--all", name}} { // a fetch takes the first URL alone, a push each one
 			got, err := doctorExecGit(ctx, d, doctorToolTimeout, doctorGitEnv, append([]string{"-C", clone, "remote", "get-url"}, args...)...)
 			if err != nil || strings.TrimSpace(got) == "" {
 				urls = append(urls, raw[name]...)
@@ -141,15 +141,24 @@ func doctorRemoteURLs(ctx context.Context, d doctorDeps, clone string) []string 
 // doctorSubmoduleURLs are the URLs git reaches the submodules in clone's
 // .gitmodules at, as git itself says them (`git ls-remote --get-url`:
 // insteadOf applied, with no connection); one git does not say stays as the
-// file has it.
+// file has it. The clone's own submodule.<name>.url, which an init writes,
+// comes before the file's, as it does for git. A relative URL of a submodule
+// that was never initialized is left alone: its remote's own check covers
+// the host.
 func doctorSubmoduleURLs(ctx context.Context, d doctorDeps, clone string) []string {
 	modules := filepath.Join(clone, ".gitmodules")
 	if _, err := d.stat(modules); err != nil {
 		return nil
 	}
 	out, _ := doctorExecGit(ctx, d, doctorToolTimeout, doctorGitEnv, "config", "-f", modules, "--get-regexp", `^submodule\..*\.url$`)
+	own := map[string]string{}
+	set, _ := doctorExecGit(ctx, d, doctorToolTimeout, doctorGitEnv, "-C", clone, "config", "--get-regexp", `^submodule\..*\.url$`)
+	for _, kv := range doctorConfigLines(set) {
+		own[kv[0]] = kv[1]
+	}
 	var urls []string
 	for _, kv := range doctorConfigLines(out) {
+		kv[1] = cmp.Or(own[kv[0]], kv[1])
 		// -- keeps a URL the repository's file names from being read as an option.
 		got, err := doctorExecGit(ctx, d, doctorToolTimeout, doctorGitEnv, "-C", clone, "ls-remote", "--get-url", "--", kv[1])
 		if got = strings.TrimSpace(got); err != nil || got == "" {

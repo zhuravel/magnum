@@ -127,7 +127,9 @@ func nudgeSnoozeThere(raw json.RawMessage, now time.Time) (until time.Time, ok b
 	if !until.After(now) {
 		return time.Time{}, true
 	}
-	return until, true
+	// In UTC: JSON does not write an offset of a day, which it reads, and
+	// nudge.json keeps this time.
+	return until.UTC(), true
 }
 
 // nudgeSnoozedThere is until when the nudges are snoozed on needs_command's

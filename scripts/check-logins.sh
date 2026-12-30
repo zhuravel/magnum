@@ -36,7 +36,7 @@ if [ ! -f "$db" ] || ! command -v sqlite3 >/dev/null 2>&1; then
   fi
 fi
 list="$(mktemp)"
-trap 'rm -f "$list" "$list.raw" "$list.all"' EXIT
+trap 'rm -f "$list" "$list.raw" "$list.names" "$list.all"' EXIT
 sql="
   SELECT author_login FROM prs WHERE author_login IS NOT NULL AND coalesce(author_type, 'User') = 'User'
   UNION SELECT value FROM prs, json_each(prs.assignees_json)
@@ -52,8 +52,15 @@ elif ! sqlite3 -readonly "$db" "$sql" > "$list.raw" 2>/dev/null &&
   echo "check-logins: cannot read the registry at $db" >&2
   exit 1
 fi
+if ! cat "$theirs" >> "$list.raw"; then
+  echo "check-logins: cannot read $theirs" >&2
+  exit 1
+fi
 # A line that is no login is left out: an empty one would match every file.
-cat "$list.raw" "$theirs" | sed -e 's/\[bot\]$//' | LC_ALL=C grep -E '^[A-Za-z0-9][A-Za-z0-9_-]*$' | sort -u > "$list.all" || true
+# A stray byte, NUL too, costs its own line and not the list.
+LC_ALL=C tr '\000' ' ' < "$list.raw" > "$list.names"
+LC_ALL=C sed -n -e 's/\[bot\]$//' -e '/^[A-Za-z0-9][A-Za-z0-9_-]*$/p' "$list.names" > "$list.raw"
+LC_ALL=C sort -u "$list.raw" > "$list.all"
 if [ "$mode" = --list ]; then
   cat "$list.all"
   exit 0

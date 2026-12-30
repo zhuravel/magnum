@@ -30760,7 +30760,7 @@ skill versions); people add theirs to the sections before it, at the end of the 
   clone's remotes and submodules from the raw values of `git config` and `.gitmodules`. A server with no ssh key has
   `url."https://github.com/".insteadOf = git@github.com:`, so git reaches them over HTTPS, and doctor still failed with "no
   ssh agent answers" and an unknown host key.
-  - Git itself says each URL now, with no connection: `git remote get-url --all` and `--push --all` for each remote
+  - Git itself says each URL now, with no connection: `git remote get-url` and `--push --all` for each remote
     (`pushInsteadOf` counts only for a push, and only without a `pushurl`), and `git ls-remote --get-url` for each
     submodule. Each URL is asked, also an HTTPS one: a rule can turn HTTPS into ssh too, and doctor missed that.
   - A command that fails or says nothing keeps the raw URL, as before.

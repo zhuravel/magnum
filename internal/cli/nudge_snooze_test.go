@@ -165,6 +165,7 @@ func TestAnOddSnoozeOfTheServerNeverSilencesTheNudges(t *testing.T) {
 		{"past the longest snooze", jsonTime(time.Date(2026, 12, 17, 14, 0, 0, 0, time.Local)), false},
 		{"over", jsonTime(time.Date(2026, 12, 10, 11, 0, 0, 0, time.Local)), false},
 		{"null", `null`, false},
+		{"an offset of a day", `"2026-12-11T13:00:00+24:00"`, true},
 		{"the longest, from a clock ahead", jsonTime(time.Date(2026, 12, 17, 12, 5, 0, 0, time.Local)), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -176,8 +177,11 @@ func TestAnOddSnoozeOfTheServerNeverSilencesTheNudges(t *testing.T) {
 				n.pass(t.Context())
 				h.now = h.now.Add(30 * time.Second)
 			}
-			if held := n.rec.Hold == nudge.HoldSnoozed; held != tc.held || (len(h.said()) == 1) == tc.held {
+			if held := n.rec.Hold == nudge.HoldSnoozed; held != tc.held || len(h.said()) != map[bool]int{false: 1}[tc.held] {
 				t.Errorf("hold %q, said %q; want held %v", n.rec.Hold, h.said(), tc.held)
+			}
+			if rec, ok, err := readNudgeRecord(h.ctx.Layout); err != nil || !ok || rec.SnoozedThere.After(h.now) != tc.held {
+				t.Errorf("the saved record keeps %v (%v %v); want a snooze %v", rec.SnoozedThere, ok, err, tc.held)
 			}
 			log := h.log.String()
 			odd := slices.Contains([]string{"no time", "a number", "an object", "far away", "past the longest snooze"}, tc.name)

@@ -143,13 +143,13 @@ func TestDoctorJudgesTheURLGitReallyUses(t *testing.T) {
 	}
 	sshRemote, sshLib := "remote.origin.url "+ssh+"\nremote.origin.pushurl "+ssh+"\n", "submodule.lib.url "+libSSH+"\n"
 
-	m := check(sshRemote, sshLib, map[string]string{"remote get-url --all origin": https, "remote get-url --push --all origin": https,
+	m := check(sshRemote, sshLib, map[string]string{"remote get-url origin": https, "remote get-url --push --all origin": https,
 		"ls-remote --get-url -- " + libSSH: libs})
 	if c := m["ssh"]; len(m) != 1 || c.Status != doctorSkip {
 		t.Errorf("ssh URLs that git rewrites to HTTPS = %+v, want one SKIP", m)
 	}
 
-	m = check("remote.origin.url "+https+"\n", "submodule.lib.url "+libs+"\n", map[string]string{"remote get-url --all origin": https,
+	m = check("remote.origin.url "+https+"\n", "submodule.lib.url "+libs+"\n", map[string]string{"remote get-url origin": https,
 		"remote get-url --push --all origin": ssh, "ls-remote --get-url -- " + libs: libs})
 	if c := m["ssh key"]; c.Status != doctorPass || !strings.Contains(c.Detail, "the remotes of") || strings.Contains(c.Detail, "submodules") {
 		t.Errorf("an HTTPS remote pushed to over ssh = %+v (checks %v), want its key checked", c, m)
@@ -158,10 +158,16 @@ func TestDoctorJudgesTheURLGitReallyUses(t *testing.T) {
 		t.Errorf("ssh host = %+v", c)
 	}
 
-	m = check("remote.origin.url "+https+"\n", "submodule.lib.url "+libs+"\n", map[string]string{"remote get-url --all origin": https,
+	m = check("remote.origin.url "+https+"\n", "submodule.lib.url "+libs+"\n", map[string]string{"remote get-url origin": https,
 		"remote get-url --push --all origin": https, "ls-remote --get-url -- " + libs: libSSH})
 	if c := m["ssh key"]; c.Status != doctorPass || !strings.Contains(c.Detail, "the submodules of") || strings.Contains(c.Detail, "remotes") {
 		t.Errorf("an HTTPS submodule that git reaches over ssh = %+v (checks %v), want its key checked", c, m)
+	}
+
+	m = check("remote.origin.url "+https+"\n", "submodule.lib.url "+libs+"\n", map[string]string{
+		"config --get-regexp ^submodule\\..*\\.url$": "submodule.lib.url " + libSSH, "ls-remote --get-url -- " + libSSH: libSSH})
+	if c := m["ssh key"]; c.Status != doctorPass || !strings.Contains(c.Detail, "the submodules of") {
+		t.Errorf("a submodule the clone itself sets to ssh = %+v (checks %v), want its key checked", c, m)
 	}
 
 	m = check(sshRemote, sshLib, nil) // no answer from git
