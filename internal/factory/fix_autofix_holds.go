@@ -48,11 +48,12 @@ func (e *Engine) holdAutofix(ctx context.Context, w registry.PRWork) string {
 // decide, `--on`): your own fix is never held, and autofix goes on after it.
 // Your ask to recreate the fix copy's databases (fix_recreate.go) stays only
 // for a fix queued at the head it was asked at (head; "" for none: `--on`).
-func (e *Engine) endAutofixHolds(ctx context.Context, w registry.PRWork, head string) {
+// true once a hold ended.
+func (e *Engine) endAutofixHolds(ctx context.Context, w registry.PRWork, head string) bool {
 	cur, err := e.reg.PRWorkByID(ctx, w.ID)
 	keep := cur.Ledger.Recreate.For(head)
 	if err != nil || cur.Ledger.Stopped == nil && cur.Ledger.StartFail == nil && (cur.Ledger.Recreate == nil || keep) {
-		return
+		return false
 	}
 	l := cur.Ledger
 	l.Stopped, l.StartFail = nil, nil
@@ -61,5 +62,7 @@ func (e *Engine) endAutofixHolds(ctx context.Context, w registry.PRWork, head st
 	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.Ledger(l) }); err != nil {
 		e.log.Warn("fix lane: end the holds of autofix at your fix", "work", w.ID, "err", err)
+		return false
 	}
+	return true
 }

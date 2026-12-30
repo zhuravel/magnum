@@ -336,6 +336,7 @@ func (e *Engine) lookCand(ctx context.Context, w registry.PRWork) (openCand, boo
 	case !look.Found || look.PR.GHState != store.GHOpen:
 		return openCand{}, false
 	}
+	w.FixOff = e.offNow(ctx, w)
 	return openCand{in: e.lookInputOf(w), watch: watch, look: look}, true
 }
 

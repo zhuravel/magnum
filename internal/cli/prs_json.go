@@ -86,6 +86,7 @@ type prsJSONRow struct {
 	Fixing           string            `json:"fixing"`                 // "fixing 1/3 · claude-fix" while its fixer works (magnum fix, autofix; the factory's loop also "fixing 1/3 · local review", "· pushing"); "" otherwise
 	FixLoop          bool              `json:"fix_loop"`               // has a fix loop in either phase, the fixer at work or waiting for its re-review (magnum abort ends it)
 	FixOff           bool              `json:"fix_off"`                // switched out of autofix (magnum fix --off)
+	FixOffBy         string            `json:"fix_off_by,omitempty"`   // who did, since when, and how a session's ends by itself
 	FixHeld          string            `json:"fix_held,omitempty"`     // when the fix that waits in line for it starts ("after the restart"; the factory's "when one of 2 fix loops is free"), which then takes its attention
 	Fixer            string            `json:"fixer,omitempty"`        // the login its fixer pushes and replies as (a fixer App's bot, or yours; the factory's fixer for a PR it fixes)
 	FixUnread        string            `json:"fix_unread,omitempty"`   // why its fix loop cannot be read (the factory's registry of a PR it fixes); the fields above then say nothing of it
@@ -469,7 +470,7 @@ func prsJSONOf(r tui.PRBoardRow) prsJSONRow {
 		WaitNarrow: r.WaitNarrow, PinWait: r.PinWait, PinnedBy: r.PinnedBy, HeldUntil: r.HeldUntil,
 		OpenRestores: r.OpenRestores, OpenHoldSeconds: wholeSeconds(r.OpenHold), ReleaseAfter: r.ReleaseAfter, DeltaCheck: r.DeltaCheck, Note: r.Note, ProjectNote: r.ProjectNote,
 		SnoozedUntil: r.SnoozedUntil, SnoozedAt: r.SnoozedAt, SnoozedBy: r.SnoozedBy,
-		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, JudgeNote: r.JudgeNote, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, FixHeld: r.FixHeld, Fixer: r.Fixer,
+		CodexFlag: r.CodexFlag, CodexFlagDetail: r.CodexFlagSentence, JudgeNote: r.JudgeNote, MuteReason: r.MuteReason, Fixing: r.Fixing, FixLoop: r.FixLoop, FixOff: r.FixOff, FixOffBy: r.FixOffBy, FixHeld: r.FixHeld, Fixer: r.Fixer,
 		FixUnread: r.FixUnread, HeldMerge: r.HeldMerge, HeldReview: r.HeldReview, HeldReviewHead: r.HeldReviewHead, KeptAttention: r.KeptAttention,
 		Whiteboard:    mapPtr(r.Whiteboard, func(w tui.PRWhiteboard) prsJSONWhiteboard { return prsJSONWhiteboard{Session: w.Session, Head: w.Head} }),
 		RequestedToMe: mapPtr(r.RequestedToMe, prsJSONRequestOf), LastRequest: mapPtr(r.LastRequest, prsJSONRequestOf),

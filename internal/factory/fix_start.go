@@ -83,8 +83,9 @@ func (e *Engine) startFixes(ctx context.Context) {
 // set).
 func (e *Engine) startFix(ctx context.Context, w registry.PRWork) bool {
 	ref := PRRef{Repo: w.Repo, Number: w.Number}
+	w.FixOff = e.offNow(ctx, w)
 	if w.FixOff != nil && (w.Cycle <= 1 || w.FixOff.EndsLoop(e.loopOf(w).StartedAt)) { // a loop's next cycle: the loop's rule (fix_rereview.go)
-		e.dropQueued(ctx, w, "you took the PR out of the factory's fixes")
+		e.dropQueued(ctx, w, offWhy(w.FixOff))
 		return false
 	}
 	if who, what, ok := e.launchHold(ctx, w); !ok { // fix_open_start.go: the pause holds no fix you asked

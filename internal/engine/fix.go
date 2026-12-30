@@ -84,14 +84,19 @@ type FixPayload struct {
 	// Each goes alone, also on a PR the factory fixes.
 	DropPush bool `json:"drop_push,omitempty"`
 	Drop     bool `json:"drop,omitempty"`
+	// OffAt is where Off was asked (fixwork.OffOnScreen,
+	// fixwork.OffAtTerminal, "cli"; never the key "surface", which marks a
+	// click in Slack: notFromSlack), and Session the agent session that
+	// asked it, by its name ("" = a person): its opt-out ends by itself,
+	// and its On lifts its own alone.
+	OffAt   string `json:"off_at,omitempty"`
+	Session string `json:"session,omitempty"`
 }
 
 const (
 	// fixBy is who starts a loop asked for by hand (FixState.By) and the
 	// re-review it forces.
 	fixBy = "magnum fix"
-	// fixOffBy is who switches the fix job off (FixOff.By).
-	fixOffBy = "magnum fix --off"
 	// fixPoll is how often the job looks at its run while the fixer works.
 	fixPoll = pipeline.DefaultPollInterval
 )
@@ -391,27 +396,9 @@ func (e *Engine) requestFix(ctx context.Context, p FixPayload, carried *external
 	case p.Off && p.On:
 		return "", errors.New("magnum fix: --off and --on together")
 	case p.Off:
-		if p.DryRun {
-			return fmt.Sprintf("dry run: would switch fix off for PR #%d", pr.Number), nil
-		}
-		if err := e.setFixOff(ctx, pr.ID, FixOff{Since: e.now().UTC(), By: fixOffBy}); err != nil {
-			return "", err
-		}
-		e.event(ctx, "info", subject, "fix.off", "fix switched off by "+fixOffBy+": autofix leaves the PR alone", map[string]any{"by": fixOffBy})
-		answer := fmt.Sprintf("fix is off for PR #%d: autofix leaves it to you; `magnum fix --on` lifts it", pr.Number)
-		if st, _, ok, err := e.fixRow(ctx, pr.ID); err == nil && ok { // fix_loop.go: offEnds, at the loop's cycle boundary
-			answer += "; " + offLoopWords(st, fmt.Sprintf("%s#%d", repo.FullName(), pr.Number))
-		}
-		return answer, nil
+		return e.switchFixOff(ctx, repo, pr, p)
 	case p.On:
-		if p.DryRun {
-			return fmt.Sprintf("dry run: would switch autofix on again for PR #%d", pr.Number), nil
-		}
-		if err := e.clearFixOff(ctx, pr.ID); err != nil {
-			return "", err
-		}
-		e.event(ctx, "info", subject, "fix.on", "fix switched on again by magnum fix --on", nil)
-		return fmt.Sprintf("autofix is on again for PR #%d", pr.Number), nil
+		return e.switchFixOn(ctx, repo, pr, p)
 	}
 	_, off, err := e.fixOff(ctx, pr.ID)
 	if err != nil {

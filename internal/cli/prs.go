@@ -1011,6 +1011,7 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 	if loop, factory, unread := owners.of(r.PRID, full, r.Number); factory {
 		role, login := factoryFixer(cfg, full)
 		row.Fixing, row.FixLoop, row.FixOff, row.FixHeld = loop.Short(role), loop.Running(), loop.Off != nil, loop.Starts()
+		row.FixOffBy = boardOffBy(loop.Off)
 		if row.Fixing == "" && panes.byFactory(loop.Work, role) {
 			row.Fixing = fixerAtWork(role)
 		}
@@ -1020,7 +1021,7 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 		}
 		return
 	}
-	row.Fixing, row.FixLoop, row.FixOff = boardFix(ctx, st, r.PRID)
+	row.Fixing, row.FixLoop, row.FixOff, row.FixOffBy = boardFix(ctx, st, r.PRID)
 	row.FixHeld = boardFixHeld(ctx, st, r)
 	if role := magnumFixer(cfg, full); row.Fixing == "" && panes.byMagnum(r.PRID, role) {
 		row.Fixing = fixerAtWork(role)
@@ -1035,18 +1036,41 @@ func boardFixOf(ctx context.Context, st *store.Store, cfg *config.Config, layout
 // factory's of a PR it fixes) as the board shows it: fixing is its state
 // cell while the fixer works ("fixing 1/3 · claude-fix", engine.FixState.Short;
 // "" otherwise), loop whether it has a loop in either phase (its
-// engine.KVPRFix row exists, so K aborts it), and off whether it was switched
-// out of autofix (its engine.KVPRFixOff row exists). A registry that cannot
-// say shows none of them.
-func boardFix(ctx context.Context, st *store.Store, prID int64) (fixing string, loop, off bool) {
+// engine.KVPRFix row exists, so K aborts it), off whether it was switched
+// out of autofix (its engine.KVPRFixOff row exists), and by who did it
+// (boardOffBy). A registry that cannot say shows none of them.
+func boardFix(ctx context.Context, st *store.Store, prID int64) (fixing string, loop, off bool, by string) {
 	if v, ok, err := st.GetKV(ctx, engine.KVPRFix(prID)); err == nil && ok {
 		loop = true
 		if f, ok := engine.ParseFixState(v); ok && f.Phase == engine.FixPhaseFixing {
 			fixing = f.Short()
 		}
 	}
-	_, off, err := st.GetKV(ctx, engine.KVPRFixOff(prID))
-	return fixing, loop, off && err == nil
+	raw, off, err := st.GetKV(ctx, engine.KVPRFixOff(prID))
+	if err != nil || !off {
+		return fixing, loop, false, ""
+	}
+	if o, ok := engine.ParseFixOff(raw); ok {
+		by = boardOffBy(&o)
+	}
+	return fixing, loop, true, by
+}
+
+// boardOffBy is who made opt-out o, since when, and how a session's ends by
+// itself (tui.PRBoardRow.FixOffBy); "" for none.
+func boardOffBy(o *engine.FixOff) string {
+	if o == nil {
+		return ""
+	}
+	clock := func(t time.Time) string { return inspClock(inspNow(), t) }
+	by := "by " + o.Who()
+	if !o.Since.IsZero() {
+		by += " since " + clock(o.Since)
+	}
+	if ends := o.Ends(clock); ends != "" {
+		by += "; " + ends
+	}
+	return by
 }
 
 // boardFixHeld is when the fix magnum holds for the board's PR r starts

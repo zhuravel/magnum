@@ -335,6 +335,7 @@ func (e *Engine) continueLoop(ctx context.Context, w registry.PRWork, l fixLoop,
 	if len(work.unmatched) > 0 {
 		unmatched = unmatchedWords(head, work.atDefaults, work.unmatched, work.unread)
 	}
+	w.FixOff = e.offNow(ctx, w)
 	switch {
 	case unmatched != "" && w.Cycle >= w.Cap: // the cap's words first, as beside a reversal
 		e.endFixLoop(ctx, w, loopEnding{kind: "fix.capped", cause: causeCapped, msg: withCalls(e.capWords(w, l, left)+"; "+unmatched, l, prURL, key)})
@@ -465,12 +466,12 @@ func fixCycleWords(w registry.PRWork, l fixLoop) string {
 }
 
 // offWords is the words of the end of PR work w's loop l at its cycle
-// boundary because you took the PR out of the factory's fixes after the
+// boundary because the PR was taken out of the factory's fixes after the
 // loop started (fixwork.FixOff.EndsLoop): why, and what the re-review
 // left (left) with the fixer's last report, in the cap's form
 // (fixwork.OffEnd).
 func offWords(w registry.PRWork, l fixLoop, left string) string {
-	return fixwork.OffEnd(fixCycleWords(w, l), "the factory's fixes", left, l.Report)
+	return fixwork.OffEnd(w.FixOff, fixCycleWords(w, l), "the factory's fixes", left, l.Report)
 }
 
 // nextCycle puts PR work w's loop l back in line for its next cycle, at

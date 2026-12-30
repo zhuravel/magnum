@@ -55,11 +55,6 @@ func (e *Engine) clearFixState(ctx context.Context, prID int64) error {
 	return e.st.DeleteKV(ctx, KVPRFix(prID))
 }
 
-// fixOff reads the PR's opt-out of the fix job; ok is false when it has none.
-func (e *Engine) fixOff(ctx context.Context, prID int64) (FixOff, bool, error) {
-	return readKVJSON[FixOff](ctx, e, KVPRFixOff(prID), "fix opt-out")
-}
-
 // setFixOff switches the fix job off for the PR.
 func (e *Engine) setFixOff(ctx context.Context, prID int64, o FixOff) error {
 	return writeKVJSON(ctx, e, KVPRFixOff(prID), "fix opt-out", o)

@@ -1678,6 +1678,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	// stopped on a walker's verdict that reads valid now, listed at a start's
 	// first tick: QA decides from that walk, with no walk more.
 	e.repairQAWalks(ctx, tasks)
+	e.endSessionOffs(ctx) // fix_off.go: before a request or the lane reads an opt-out
 	e.handleRequests(ctx)
 	e.heartbeat(ctx) // heartbeat.go: what holds the fix loops, rechecked before the lane tends them
 	if herdrUp {

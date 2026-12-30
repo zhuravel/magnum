@@ -371,9 +371,8 @@ func (e *Engine) fixWorkAskable(ctx context.Context, pr PRRef) (registry.PRWork,
 	switch {
 	case !w.FlippedAt.Equal(o.At) || w.ImportedAt.IsZero():
 		return w, fmt.Errorf("%s's records from magnum are not imported yet: ask again after the factory's next tick", prLabel(pr))
-	case w.FixOff != nil:
-		return w, refusedFix(fixRefusedFixOff, fmt.Errorf("you took %s out of the factory's fixes (since %s): switch them on first", prLabel(pr),
-			w.FixOff.Since.Local().Format("Jan 2 15:04")))
+	case e.offNow(ctx, w) != nil:
+		return w, refusedFix(fixRefusedFixOff, errors.New(offRefusal(w.FixOff, prLabel(pr))))
 	case registry.PRWorkBusy(w.Phase):
 		return w, fmt.Errorf("a fix loop is at work on %s (%s, cycle %d): ask again after it ends", prLabel(pr), w.Phase, w.Cycle)
 	case w.Phase == registry.PRWorkHeld && e.settleDue(w):
@@ -597,9 +596,25 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 	if err != nil {
 		return "", err
 	}
+	if _, over := e.offOver(ctx, w, w.FixOff); over && p.DryRun {
+		w.FixOff = nil // a dry run ends no record
+	} else if over {
+		w.FixOff = e.offNow(ctx, w)
+	}
 	if !off {
 		if w.FixOff == nil {
-			return fmt.Sprintf("the factory's fixes of %s were on", prLabel(p.PRRef)), nil
+			on := fmt.Sprintf("the factory's fixes of %s were on", prLabel(p.PRRef))
+			switch held := w.Ledger.Stopped != nil || w.Ledger.StartFail != nil; {
+			case !held || p.Session != "":
+			case p.DryRun:
+				on = "dry run: " + on + "; would let autofix start a loop there again"
+			case e.endAutofixHolds(ctx, w, ""):
+				on += "; autofix may start a loop there again"
+			}
+			return on, nil
+		}
+		if p.Session != "" && w.FixOff.Session != fixwork.SessionName(p.Session) { // a session that names itself lifts its own alone
+			return fmt.Sprintf("the factory's fixes of %s stay off: %s, not this session", prLabel(p.PRRef), offSince(w.FixOff)), nil
 		}
 		if p.DryRun {
 			return "dry run: would switch fix on again for " + prLabel(p.PRRef), nil
@@ -607,27 +622,26 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 		if err := e.reg.UpdatePRWork(ctx, w.ID, nil, "", func(u *registry.PRWorkUpdate) { u.FixOff(nil) }); err != nil {
 			return "", err
 		}
-		e.endAutofixHolds(ctx, w, "") // fix_autofix_holds.go: --on ends your stop's hold and the backoff
+		if p.Session == "" {
+			e.endAutofixHolds(ctx, w, "") // fix_autofix_holds.go: your --on ends your stop's hold and the backoff; a session's lifts its pause alone
+		}
 		e.event(ctx, w.TaskID, "fix.on", registry.PhaseInfo, workKey(w)+": your fixes of the PR are on again")
 		return fmt.Sprintf("the factory fixes %s again", prLabel(p.PRRef)), nil
 	}
-	if w.FixOff != nil {
-		return fmt.Sprintf("the factory's fixes of %s were off", prLabel(p.PRRef)), nil
+	made := fixwork.NewFixOff(e.now(), p.Surface, p.Session)
+	if cur := w.FixOff; cur != nil && (cur.Session == "" || made.Session != "") { // yours takes a session's over, never the other way
+		return fmt.Sprintf("the factory's fixes of %s were off: %s", prLabel(p.PRRef), offSince(cur)), nil
 	}
 	if p.DryRun {
-		return "dry run: would switch fix off for " + prLabel(p.PRRef), nil
+		return "dry run: would switch fix off for " + prLabel(p.PRRef) + offEndsWords(&made), nil
 	}
 	to := ""
 	next := w.Phase == registry.PRWorkQueued && w.Cycle > 1 // a loop's next cycle in line: the loop ends, its calls with it
 	if w.Phase == registry.PRWorkQueued && !next {
 		to = registry.PRWorkIdle
 	}
-	by := "magnum fix --off"
-	if p.Surface != "" {
-		by += " (" + p.Surface + ")"
-	}
 	if err := e.reg.UpdatePRWork(ctx, w.ID, []string{w.Phase}, to, func(u *registry.PRWorkUpdate) {
-		u.FixOff(&fixwork.FixOff{Since: e.now().UTC(), By: by})
+		u.FixOff(&made)
 	}); err != nil {
 		return "", err
 	}
@@ -635,11 +649,11 @@ func (e *Engine) switchFix(ctx context.Context, p FixSwitchPayload, off bool) (s
 		e.ciUnstarted(ctx, w) // fix_ci.go: the queued CI fix's turn never went out
 	}
 	e.dropRecreate(ctx, w.ID) // fix_recreate.go: your ask to recreate the copy's databases ends with fix off
-	e.event(ctx, w.TaskID, "fix.off", registry.PhaseInfo, workKey(w)+": you took the PR out of the factory's fixes")
+	e.event(ctx, w.TaskID, "fix.off", registry.PhaseInfo, workKey(w)+": "+offWhy(&made)+offEndsWords(&made))
 	if next {
-		e.cycleNotStarted(ctx, w, "you took the PR out of the factory's fixes")
+		e.cycleNotStarted(ctx, w, offWhy(&made))
 	}
-	return e.offAnswer(w, prLabel(p.PRRef)), nil
+	return e.offAnswer(w, prLabel(p.PRRef)) + offEndsWords(&made), nil
 }
 
 // offAnswer is the answer to your opt-out of the factory's fixes of the PR
@@ -690,16 +704,28 @@ func offLoopWords(phase, label string) string {
 
 // switchWork is the PR work a switch of your opt-out (p) acts on: the PR's
 // row, made when it has none, but for a dry run, which makes none (no row:
-// an idle work with no opt-out).
+// an idle work with no opt-out). A PR whose handover is not imported yet is
+// refused, a dry run too: the import would write magnum's opt-out over the
+// switch.
 func (e *Engine) switchWork(ctx context.Context, p FixSwitchPayload) (registry.PRWork, error) {
-	if !p.DryRun {
-		return e.reg.EnsurePRWork(ctx, p.Repo, p.Number)
+	read := e.reg.EnsurePRWork
+	if p.DryRun {
+		read = e.reg.PRWorkOf
 	}
-	w, err := e.reg.PRWorkOf(ctx, p.Repo, p.Number)
-	if errors.Is(err, registry.ErrNotFound) {
-		return registry.PRWork{Repo: p.Repo, Number: p.Number, Phase: registry.PRWorkIdle}, nil
+	w, err := read(ctx, p.Repo, p.Number)
+	if p.DryRun && errors.Is(err, registry.ErrNotFound) {
+		w, err = registry.PRWork{Repo: p.Repo, Number: p.Number, Phase: registry.PRWorkIdle}, nil
 	}
-	return w, err
+	if err != nil || e.d.Fixes == nil {
+		return w, err
+	}
+	switch o, ok, err := e.d.Fixes.FixOwner(ctx, p.PRRef); {
+	case err != nil:
+		return w, fmt.Errorf("magnum's owner row of %s cannot be read (%w): nothing was done; ask again", prLabel(p.PRRef), err)
+	case ok && o.Factory() && (!w.FlippedAt.Equal(o.At) || w.ImportedAt.IsZero()):
+		return w, fmt.Errorf("%s's records from magnum are not imported yet: ask again after the factory's next tick", prLabel(p.PRRef))
+	}
+	return w, nil
 }
 
 // stopFix stops the fix loop on pr: its fixer parked, its checkout let go,

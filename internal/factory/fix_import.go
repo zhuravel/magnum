@@ -152,6 +152,11 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 		return err
 	}
 	ledger.Kept = w.Ledger.Kept // fix_kept.go: the commits the factory kept before this flip are still in the clone
+	ended := ""
+	if why, over := e.offOver(ctx, w, in.Off); over { // fix_off.go: a session's that ended on the way holds nothing back
+		ended = fmt.Sprintf("no opt-out, since %s's was over (%s)", in.Off.Who(), why)
+		in.Off = nil
+	}
 	queue := in.Held != nil && in.Off == nil && w.Phase == registry.PRWorkIdle
 	if len(in.Calls) > 0 || len(in.Optional) > 0 || queue {
 		dir := e.d.Layout.FactoryPRWork(w.Repo, w.Number)
@@ -207,7 +212,8 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	for _, r := range []struct {
 		name string
 		has  bool
-	}{{"your opt-out", in.Off != nil}, {"the open ledger", in.Ledger != nil}, {"the CI fixes", in.CIFix != nil},
+	}{{"the opt-out " + in.Off.Who() + " made", in.Off != nil}, {ended, ended != ""},
+		{"the open ledger", in.Ledger != nil}, {"the CI fixes", in.CIFix != nil},
 		{"the CI start", in.CIDispatch != nil}, {"the CI re-run", in.CIRerun != nil}, {fmt.Sprintf("%d call(s) you were asked", len(in.Calls)),
 			len(in.Calls) > 0}, {fmt.Sprintf("%d optional call(s)", len(in.Optional)), len(in.Optional) > 0},
 		{"a held fix", in.Held != nil}} {
@@ -225,7 +231,7 @@ func (e *Engine) importFix(ctx context.Context, w registry.PRWork, o FixOwned) e
 	case queue:
 		text += fmt.Sprintf("; the held fix is queued at %s", textx.ShortSHA(in.Held.Head))
 	case in.Held != nil && in.Off != nil:
-		text += "; the held fix is not queued: you took the PR out of the fixes"
+		text += "; the held fix is not queued: " + offWhy(in.Off)
 	case in.Held != nil:
 		text += fmt.Sprintf("; the held fix is not queued: the PR's fix work is %s", w.Phase)
 	}

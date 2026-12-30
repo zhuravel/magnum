@@ -437,7 +437,11 @@ func magnumWait(st PRState, n int, c prClock) prWait {
 func magnumWaitOf(st PRState, n int, c prClock) prWait {
 	looking := fmt.Sprintf("looking at #%d", n)
 	fresh := st.HasOpen && !st.Stale
-	switch off := offOf(st, c); {
+	off := offOf(st, c)
+	if w, ok := offChangesWait(st, n, c); ok && off == "" && st.Found {
+		return w // before magnum's own work and a daemon that is down: neither answers the review
+	}
+	switch {
 	case off != "":
 		w := aloneWait(offClassOf(st), off)
 		if fresh {
@@ -572,14 +576,67 @@ func when(t, now time.Time) string {
 // too: `magnum review` queues it as rereview_pending, and magnum's last
 // outcome is not what the PR waits on; the review of 94f895e2, P3-4), else
 // magnum's outcome at the head (outcomeWait). With fix off, the long form
-// and the help line say so and that F turns it on.
-func rowWait(st PRState, n int, c prClock) prWait { return withFixOff(st, n, rowWaitOf(st, n, c)) }
+// and the help line say so, by whom, and that F turns it on; and changes a
+// reviewer asked for that nobody answered come before all of these, since
+// nothing but you moves the PR then (offChangesWait).
+func rowWait(st PRState, n int, c prClock) prWait {
+	if w, ok := offChangesWait(st, n, c); ok {
+		return w
+	}
+	return withFixOff(st, n, rowWaitOf(st, n, c))
+}
+
+// offChangesWait is the wait of PR #n (st) whose reviewer asked for changes
+// while fix is off for it (ok false for any other PR): yours, whatever
+// magnum's review, its re-review of the fixer's last push, CI, a round under
+// way or a daemon that is down says, since no fixer answers the review and
+// no review of magnum's lifts it. The words say both, the long
+// form who switched the fixes off, and F is the move. The findings magnum
+// keeps open there said only "3 findings open", for four days, on a PR whose
+// fixes an agent session had switched off. A review its reviewer was asked
+// for again waits on them (changesWait). A PR magnum leaves alone never
+// gets here (offOf).
+func offChangesWait(st PRState, n int, c prClock) (prWait, bool) {
+	if !st.FixOff || st.Gate == nil ||
+		!slices.ContainsFunc(st.Gate.Opinions, func(o store.LatestReview) bool { return o.State == "CHANGES_REQUESTED" }) {
+		return prWait{}, false
+	}
+	w := changesWait(st, func(next string) string { return next }, c)
+	if w.class != waits.ClassChanges {
+		return prWait{}, false
+	}
+	asked := w.on.What
+	w.on.What, w.on.Short = asked+", and fixes are off", asked+", fixes are off"
+	w.move, w.moveShort = "F turns the fixes on, or "+w.move, "F fixes on"
+	w.since = asksSince(st)
+	return withFixOff(st, n, w), true
+}
+
+// asksSince is when the first of the changes requests PR st owes an answer
+// to was submitted: one that stands, of a reviewer who was not asked again
+// since (changesWait names the same). Zero when none says.
+func asksSince(st PRState) time.Time {
+	var since time.Time
+	for _, o := range st.Gate.Opinions {
+		if o.State != "CHANGES_REQUESTED" || o.SubmittedAt == nil ||
+			st.Gate.Complete && slices.ContainsFunc(st.Asked, func(a ReviewAsk) bool { return github.SameAccount(a.Who, o.Login) }) {
+			continue
+		}
+		if since.IsZero() || o.SubmittedAt.Before(since) {
+			since = *o.SubmittedAt
+		}
+	}
+	return since
+}
 
 // withFixOff is wait w of PR #n (st) with fix off named, when it is: on
-// its long form and its help line, with F to turn it on.
+// its long form and its help line, by whom, with F to turn it on.
 func withFixOff(st PRState, n int, w prWait) prWait {
 	if st.FixOff {
 		note := offWait(engine.OpenOffFixOff, n, "")
+		if st.OffBy != nil {
+			note = fmt.Sprintf("fix is off for #%d: %s (F turns it on)", n, offSince(st.OffBy))
+		}
 		w.on.Long = cmp.Or(w.on.Long, w.on.What) + " · " + note
 		if w.help != "" {
 			w.help += " · " + note

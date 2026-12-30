@@ -51602,6 +51602,39 @@ beside calls alone, and the raise's words come before the call's, so the raise h
 - Rejected: a start-up repair of retakes that failed so before this build, as QA has (`repairQASchema`). The record of a
   failed retake does not say which copy it used or which log to read. The PR's next fix loop retakes those images.
 
+- **A switch-off by an agent session is no decision of yours** (2026-12-30, amends "The fix loop: magnum fixes
+  its own findings on your PRs", where every `magnum fix --off` stood until `--on`).
+  - Why. An agent session of the operator's ran `magnum fix <pr> --off --yes` to keep the fix loop away from its own
+    push, and never switched it on again. A colleague asked for changes seven hours later, and nothing answered for
+    four days. The refusal said "you took the PR out", which was wrong, and `magnum needs` listed the PR as "3 findings
+    open", which said neither that a reviewer waited nor that no fixer would come.
+  - Who. The opt-out keeps where it was asked and the session (`fixwork.FixOff`), and every text names them: you, on the
+    screen or at a terminal, the agent session by its name, or "somebody (the record does not say who)" for an older
+    record. The command takes for a person only a caller at a terminal without an agent's environment, and a screen's
+    y/N (`offCaller`). Anybody else is a session: the wrong guess is a pause you make again, never a PR that stands
+    still. `--session` names it, since an agent's environment does not travel over SSH.
+  - Its end. A session's ends with the first review somebody else submits after it, and at the latest after an hour
+    (`FixOffSessionSpan`: a push and its re-review, not the days a PR can wait). You, the PR's author and magnum are
+    nobody else. Both daemons end it by the one rule (`FixOff.Over`) in each tick (`endSessionOffs`), before a request
+    or a loop reads it, and an import of one that is over takes none (`magnum factory fix --imported` counts it on
+    neither side). One that ends within a tick holds nothing back from then on (the factory's `offNow`
+    clears it where a decision finds it). The end is a `fix.on` event with its reason. A
+    loop at work that the opt-out would have ended at its next cycle boundary goes on when the opt-out is over by then.
+  - Yours is safe from a session. Its `--off` never replaces yours, its `--on --session <name>` lifts its own alone and
+    leaves the hold your `magnum abort` set, a record that does not read is taken for yours, and the end deletes only the
+    row it read. A switch on a PR whose handover to the factory is not imported yet is refused, a dry run too: the import
+    wrote over it.
+  - The wait. Changes asked for on your PR with fixes off are a wait of their own class, before the PR's findings, its
+    CI, a review round at work, magnum's re-review of the fixer's last push and a daemon that is down, since only you move
+    it then (`offChangesWait`), one item per PR. A review whose reviewer was asked again waits on them, as before.
+  - The skill. `magnum-session` v2 tells a session never to switch the fixes off for its own push, and to end a pause it
+    needs in the same turn.
+  - The review daemon's request calls the place `off_at`: its key `surface` marks a click in Slack, and every request
+    but a review and an account switch is refused with it (`notFromSlack`), which stays as strict as it was.
+  - Rejected: refusing `--off` to a session (one that you asked to do it is right to), and asking you to confirm it
+    (one more wait for a pause that ends by itself). Rejected: an end by time alone (a review inside the hour would wait
+    for the rest of it) or by a review alone (a PR nobody reviews again would stay off).
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill

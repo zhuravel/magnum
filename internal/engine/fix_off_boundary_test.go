@@ -37,7 +37,7 @@ func TestFixOffDuringAnEngineLoopEndsItAtItsCycleBoundary(t *testing.T) {
 	if len(runs) != 2 {
 		t.Fatalf("fix runs = %d, want cycles 1 and 2 and no cycle 3", len(runs))
 	}
-	words := "the fix loop ends after 2 fix cycles: you took the PR out of autofix (`magnum fix --off`); 1 finding left: " +
+	words := "the fix loop ends after 2 fix cycles: somebody (the record does not say who) took the PR out of autofix (`magnum fix --off`); 1 finding left: " +
 		deref(runs[1].ReportPath)
 	if ev, ok := h.fixEvent("fix.ended"); !ok || ev.Message != words {
 		t.Errorf("fix.ended = %+v, %v; want %q", ev, ok, words)

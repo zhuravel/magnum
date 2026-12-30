@@ -49,7 +49,7 @@ func TestStatusNamesTheKeptCommitOfAPRTheFactoryFixes(t *testing.T) {
 	f.work(trialRepo, 3, registry.PRWorkIdle, 0, nil)
 
 	card, js := statusCard(t, d, trialRepo+"#1")
-	want := "  fix:       off since " + inspClock(now, offAt) + " (magnum fix --off (cli))\n" +
+	want := "  fix:       off since " + inspClock(now, offAt) + ", by somebody (the record does not say who)\n" +
 		"             kept: 1 commit on no remote as refs/magnum/factory-kept/1/" + one + " since " + inspClock(now, keptAt) +
 		", for at least 14 days and until 14 days after the PR closes: `git -C ~/Projects/trial cherry-pick " + one + "` takes it\n"
 	if !strings.Contains(card, want) {
@@ -141,7 +141,7 @@ func TestStatusSaysTheLoopAtWorkRunsOnWhileFixIsOff(t *testing.T) {
 		f.work(trialRepo, n, phase, 1, off)
 		f.file(trialRepo, n, "loop.json", map[string]any{"work": n, "started_at": started, "by": "autofix"})
 	}
-	line := "             off since " + inspClock(now, offAt) + " (magnum fix --off (cli))"
+	line := "             off since " + inspClock(now, offAt) + ", by somebody (the record does not say who)"
 	pushes := ": the loop at work still finishes this cycle and pushes; `magnum abort " + trialRepo + "#%d` stops it now\n"
 	for n, want := range map[int]string{
 		1: line + strings.Replace(pushes, "%d", "1", 1),
@@ -155,7 +155,7 @@ func TestStatusSaysTheLoopAtWorkRunsOnWhileFixIsOff(t *testing.T) {
 	}
 	for _, n := range []int{5, 6} { // held for you, and no loop: nothing runs on
 		card, _ := statusCard(t, d, trialRepo+"#"+string(rune('0'+n)))
-		if !strings.Contains(card, "off since "+inspClock(now, offAt)+" (magnum fix --off (cli))\n") || strings.Contains(card, "magnum abort") {
+		if !strings.Contains(card, "off since "+inspClock(now, offAt)+", by somebody (the record does not say who)\n") || strings.Contains(card, "magnum abort") {
 			t.Errorf("the card of #%d, whose loop is not at work:\n%s", n, card)
 		}
 	}
@@ -183,12 +183,12 @@ func TestStatusSaysTheLoopAtWorkRunsOnWhileFixIsOff(t *testing.T) {
 		engine.FixOff{Since: offAt, By: "magnum fix --off"})
 	own(11931, engine.FixState{Cycle: 1, Cap: 3, Phase: engine.FixPhaseFixing, By: "magnum fix", StartedAt: started, Role: "claude-fix"},
 		engine.FixOff{Since: started.Add(-time.Hour), By: "magnum fix --off"})
-	want := "             off since " + inspClock(now, offAt) + " (magnum fix --off): the loop at work still finishes this cycle and pushes; " +
+	want := "             off since " + inspClock(now, offAt) + ", by somebody (the record does not say who): the loop at work still finishes this cycle and pushes; " +
 		"`magnum abort talkable/talkable#11920` stops it now\n"
 	if card, _ := statusCard(t, d, "11920"); !strings.Contains(card, want) {
 		t.Errorf("the card of magnum's own loop lacks %q:\n%s", want, card)
 	}
-	if card, _ := statusCard(t, d, "11931"); !strings.Contains(card, "off since "+inspClock(now, started.Add(-time.Hour))+" (magnum fix --off)\n") ||
+	if card, _ := statusCard(t, d, "11931"); !strings.Contains(card, "off since "+inspClock(now, started.Add(-time.Hour))+", by somebody (the record does not say who)\n") ||
 		strings.Contains(card, "magnum abort") {
 		t.Errorf("the card of a loop asked for while the PR was off:\n%s", card)
 	}

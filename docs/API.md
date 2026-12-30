@@ -16311,6 +16311,13 @@ type FixPayload struct {
 	// Each goes alone, also on a PR the factory fixes.
 	DropPush bool `json:"drop_push,omitempty"`
 	Drop     bool `json:"drop,omitempty"`
+	// OffAt is where Off was asked (fixwork.OffOnScreen,
+	// fixwork.OffAtTerminal, "cli"; never the key "surface", which marks a
+	// click in Slack: notFromSlack), and Session the agent session that
+	// asked it, by its name ("" = a person): its opt-out ends by itself,
+	// and its On lifts its own alone.
+	OffAt   string `json:"off_at,omitempty"`
+	Session string `json:"session,omitempty"`
 }
     FixPayload is a `magnum fix` request: start a fix loop on the PR (DryRun:
     answer what would happen and do nothing), or switch the fix job off for it
@@ -22336,11 +22343,13 @@ type FixSwitchPayload struct {
 	PRRef
 	DryRun  bool   `json:",omitempty"`
 	Surface string `json:",omitempty"`
+	Session string `json:",omitempty"`
 }
     FixSwitchPayload is a ReqFixOff or a ReqFixOn: take the PR out of the
     factory's fixes, or put it back, or say what it would do (DryRun,
     as magnum's dry run of `magnum fix --off` and `--on`: nothing changes).
-    Neither starts a loop.
+    Neither starts a loop. Session is the agent session that asks, by its name
+    ("" = a person): its fix off ends by itself (fixwork.FixOff).
 
 type FixerCall struct {
 	Thread          int64
@@ -22929,6 +22938,7 @@ type PRState struct {
 	HasOpen, Stale                        bool
 	Fix                                   engine.FixState
 	Fixing, Stalemate, FixOff             bool
+	OffBy                                 *fixwork.FixOff // who switched it out, since when (nil: not said)
 	FixHeld                               string
 	Attention, AttentionMsg               string
 	AttentionSince, StalemateSince        time.Time
@@ -29522,6 +29532,14 @@ const (
 	MagnumMarker = "<!-- magnum:"
 )
 const (
+	OffOnScreen   = "screen"
+	OffAtTerminal = "terminal"
+)
+    The surfaces a person switches fixes off on (NewFixOff's surface). Any other
+    one ("cli", which every caller sent before magnum told a session from a
+    person) names nobody.
+
+const (
 	OpenFixing   = "fixing"    // a fix loop runs, or the look starts one
 	OpenWaits    = "waits"     // something will move on its own: magnum's review, the settle, CI, the budget
 	OpenNeedsYou = "needs_you" // only the operator can move it
@@ -29698,6 +29716,10 @@ const ExternalFile = "external-threads.json"
 const FixModeCI = "ci"
     FixModeCI is the mode of a fix loop's first cycle that fixes the PR's failed
     required CI (FixState.Mode, FixPayload.Mode).
+
+const FixOffSessionSpan = time.Hour
+    FixOffSessionSpan is the longest an agent session's opt-out stands: the time
+    a push and its re-review take, not the days a PR can wait.
 
 const HeldMergeFile = "held-merge.diff"
     HeldMergeFile is the file in the PR's report directory
@@ -30456,12 +30478,13 @@ func NeedsYourCall(entries []string, report string) string
     an entry magnum cannot read so is only counted ("1 entry magnum could not
     read").
 
-func OffEnd(cycles, out, left, report string) string
-    OffEnd is the words of a fix loop that ends at its cycle boundary,
-    where its next cycle would start, because you took its PR out (out:
+func OffEnd(off *FixOff, cycles, out, left, report string) string
+    OffEnd is the words of a fix loop that ends at its cycle boundary, where
+    its next cycle would start, because the opt-out off took its PR out (out:
     "autofix", magnum's; "the factory's fixes", the factory's) after it started
-    (FixOff.EndsLoop): its fix cycles ("2 fix cycles (11 on this PR)") and what
-    its re-review left with the fixer's last report, in the cap's form.
+    (FixOff.EndsLoop), by whom (FixOff.Who): its fix cycles ("2 fix cycles (11
+    on this PR)") and what its re-review left with the fixer's last report,
+    in the cap's form.
 
 func OpenApproved(g *store.ReviewGate) bool
     OpenApproved reports whether GitHub's review gate g allows the merge of an
@@ -30696,6 +30719,11 @@ func SeenRequired(pr store.PR, required, ignore []string) []string
     at all stay, and RequiredCIOf reads them as missing where it is strict. nil
     when none is left: the rollup derived from the checks magnum sees decides,
     as without a list.
+
+func SessionName(name string) string
+    SessionName is an agent session's name as an opt-out keeps it: its secrets
+    masked (a tab's title may hold a command), one line, without control
+    characters or quotes, cut to sessionNameMax.
 
 func ShownCheckName(name string) bool
     ShownCheckName reports whether name, a check's workflow and name, is plain
@@ -31789,15 +31817,26 @@ type FixConfirm struct {
     answer.
 
 type FixOff struct {
-	Since time.Time `json:"since"`
-	By    string    `json:"by"`
+	Since   time.Time `json:"since"`
+	By      string    `json:"by"`
+	Session string    `json:"session,omitempty"`
 }
-    FixOff is a PR's opt-out of the fix job: when it was set and by whom
-    ("magnum fix --off").
+    FixOff is a PR's opt-out of the fix job: when it was made (Since), by what
+    (By: the command and where it was asked, "magnum fix --off (screen)"),
+    and the agent session that made it, by its name ("" = no session's).
+
+func NewFixOff(at time.Time, surface, session string) FixOff
+    NewFixOff is the opt-out made at at, asked on surface ("" = not said) by the
+    agent session session ("" = a person).
 
 func ParseFixOff(s string) (FixOff, bool)
     ParseFixOff reads a KVPRFixOff value; ok is false for one that is not an
     opt-out.
+
+func (o *FixOff) Ends(clock func(time.Time) string) string
+    Ends says how a session's opt-out ends by itself, clock its Until as the
+    reader shows a time: "the switch-off ends by itself at 02:36, or with the
+    next review of somebody else"; "" for one that stays.
 
 func (o *FixOff) EndsLoop(started time.Time) bool
     EndsLoop reports whether the opt-out o (nil: none) ends a fix loop that
@@ -31805,6 +31844,22 @@ func (o *FixOff) EndsLoop(started time.Time) bool
     after the loop started. An opt-out from before (a `magnum fix` you asked
     for on a PR that was off) leaves the loop its cycles, and an --on clears it.
     Both daemons' loops read their PR's opt-out at the boundary with this rule.
+
+func (o *FixOff) Over(now time.Time, reviews []store.LatestReview, own func(login string) bool) (why string, over bool)
+    Over reports whether a session's opt-out has ended by itself at now,
+    and why: somebody other than own submitted a review after it and within its
+    time, the first of them named (reviews are the PR's latest per reviewer
+    as magnum's poll read them; a comment in a new thread is a review too),
+    or its time is up. One that stays never is.
+
+func (o *FixOff) Until() time.Time
+    Until is when a session's opt-out ends at the latest; zero for one that
+    stays until --on.
+
+func (o *FixOff) Who() string
+    Who says who made the opt-out, as the subject of a sentence: you, where
+    (the screen, a terminal), the agent session by its name, or somebody for one
+    whose record does not say (nil included).
 
 type FixOwner struct {
 	Owner   string    `json:"owner"`
@@ -58684,6 +58739,10 @@ type PRBoardRow struct {
 	// when the config does not say.
 	Fixer  string
 	FixOff bool
+	// FixOffBy says who switched it out of autofix, since when, and how that
+	// ends by itself when an agent's session did: the card's line under its
+	// "fix off"; "" when the source does not say.
+	FixOffBy string
 	// FixUnread says, in words, that the PR's fix loop cannot be read (the
 	// factory's registry of a PR it fixes, or its record of the loop), so
 	// the fields above say nothing of it; the card shows it, and K asks to

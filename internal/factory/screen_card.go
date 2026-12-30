@@ -187,6 +187,9 @@ func fixLoopLine(st PRState, c prClock) string {
 		}
 		return what + " · K stops it"
 	case st.FixOff:
+		if st.OffBy != nil {
+			return "off for this PR: " + offSince(st.OffBy) + " · F turns it on"
+		}
 		return "off for this PR · F turns it on"
 	case st.Autofix == config.AutofixOwn || st.Autofix == config.AutofixOpen:
 		return fmt.Sprintf("on: magnum's fixer takes its findings (autofix %q) · F turns it off", st.Autofix)

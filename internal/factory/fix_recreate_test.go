@@ -315,7 +315,7 @@ func TestYourAskToRecreateGoesWithTheQueuedFixTheStartDrops(t *testing.T) {
 		}
 		r.busyClaims(false)
 		r.fixTick()
-		if evs := r.eventsWith("fix.refused", "you took the PR out of the factory's fixes"); len(evs) == 0 {
+		if evs := r.eventsWith("fix.refused", "took the PR out of the factory's fixes"); len(evs) == 0 {
 			t.Fatalf("fix.refused %+v, want the queued fix dropped for your fix off", r.events(0, "fix.refused"))
 		}
 		noRecreate(t, r, "after the queued fix was dropped")

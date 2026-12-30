@@ -283,6 +283,7 @@ type PRState struct {
 	HasOpen, Stale                        bool
 	Fix                                   engine.FixState
 	Fixing, Stalemate, FixOff             bool
+	OffBy                                 *fixwork.FixOff // who switched it out, since when (nil: not said)
 	FixHeld                               string
 	Attention, AttentionMsg               string
 	AttentionSince, StalemateSince        time.Time
@@ -877,8 +878,14 @@ func (m *magnumRegistry) fillMagnumFix(ctx context.Context, st *store.Store, v *
 		return err
 	}
 	v.Fix, v.Fixing = engine.ParseFixState(s)
-	if _, v.FixOff, err = st.GetKV(ctx, engine.KVPRFixOff(pr.ID)); err != nil {
+	off, found, err := st.GetKV(ctx, engine.KVPRFixOff(pr.ID))
+	if err != nil {
 		return err
+	}
+	if v.FixOff = found; found {
+		if o, ok := fixwork.ParseFixOff(off); ok {
+			v.OffBy = &o
+		}
 	}
 	switch raw, held, err := st.GetKV(ctx, engine.KVPRFixHeld(pr.ID)); {
 	case err != nil:
@@ -970,6 +977,7 @@ func (m *magnumRegistry) fillFactoryFixes(ctx context.Context, st *store.Store, 
 		}
 		loop, _ := loops.Of(v.Ref.Repo, v.Ref.Number)
 		v.FixUnread, v.FixOff, v.FixHeld, v.Defaults = loop.Unread, loop.Off != nil, loop.Starts(), loop.Defaults
+		v.OffBy = loop.Off
 		v.LocalDefaults = loop.LocalDefaults
 		if loop.Off == nil { // fix_start_trouble.go: failed starts whose run may wait on you
 			v.StartFail, v.StopHold = loop.Look.StartFail, loop.Look.Stopped

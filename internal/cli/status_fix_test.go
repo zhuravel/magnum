@@ -97,7 +97,7 @@ func TestBoardRowsAndTheStatusCardCarryTheFixLoop(t *testing.T) {
 	}{
 		{ref: "11920", want: "  fix:       cycle 1 of 3 · claude-fix · started by magnum fix " + clock + " · report " + report + "\n"},
 		{ref: "11931", want: "  fix:       cycle 2 of 3 · claude-fix · started by autofix " + clock + " · report " + report + "\n"},
-		{ref: "11930", want: "  fix:       off since " + clock + " (magnum fix --off)\n"},
+		{ref: "11930", want: "  fix:       off since " + clock + ", by somebody (the record does not say who)\n"},
 	} {
 		r, err := statusGather(ctx, d, statusOptions{Ref: tc.ref})
 		if err != nil {
@@ -219,7 +219,7 @@ func TestBoardRowsAndTheStatusCardCarryTheFactorysFixLoop(t *testing.T) {
 	for n, want := range map[int]string{
 		1: "  fix:       cycle 1 of 3 · fx-fixer · started by magnum fix " + clock + " · report " + report + "\n",
 		2: "  fix:       cycle 2 of 3 · fx-fixer · started by autofix " + clock + " · report " + report + "\n",
-		3: "  fix:       off since " + clock + " (magnum fix --off)\n",
+		3: "  fix:       off since " + clock + ", by somebody (the record does not say who)\n",
 		4: "  fix:       cycle 1 of 3 · fx-fixer · local review · started by magnum fix " + clock + " · report " + report + "\n",
 		5: "  fix:       cycle 1 of 3 · fx-fixer · pushing · started by magnum fix " + clock + " · report " + report + "\n",
 		6: "  fix:       cycle 2 of 3 · fx-fixer · waits in line · started by autofix " + clock + " · report " + report + "\n",

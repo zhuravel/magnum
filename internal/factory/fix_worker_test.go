@@ -73,7 +73,7 @@ func TestFixRefusals(t *testing.T) {
 			f.handOver(shopPR)
 			f.imports[shopPR] = FixImport{Off: &fixwork.FixOff{Since: flipAt, By: "magnum fix --off"}}
 			h.tick()
-		}, "you took example/shop#7 out of the factory's fixes"},
+		}, "somebody (the record does not say who) took example/shop#7 out of the factory's fixes (since "},
 		{"closed", func(h *harness, f *fakeMagnumFixes) {
 			f.handOver(shopPR)
 			h.tick()

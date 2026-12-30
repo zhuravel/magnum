@@ -49,6 +49,17 @@ func TestTheBoardCellReadsFixing(t *testing.T) {
 	if title := ansi.Strip(p.titleCell(fixing).render(nil)); strings.Contains(title, "fix off") {
 		t.Errorf("a PR with autofix on: title cell = %q", title)
 	}
+
+	// The card names who did it, and how an agent session's ends by itself.
+	off.FixOffBy = `by the agent session "PR shepherd" since 12:30; the switch-off ends by itself at 13:30`
+	if card := ansi.Strip(strings.Join(p.cardContent(off, 160), "\n")); !strings.Contains(card, "fix off: "+off.FixOffBy) {
+		t.Errorf("the card does not say who switched the fixes off:\n%s", card)
+	}
+	on := off
+	on.FixOff = false
+	if card := ansi.Strip(strings.Join(p.cardContent(on, 160), "\n")); strings.Contains(card, "PR shepherd") {
+		t.Errorf("a PR with its fixes on names who switched them off:\n%s", card)
+	}
 }
 
 // A PR whose fix loop cannot be read (the factory's registry of a PR the

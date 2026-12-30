@@ -176,7 +176,7 @@ func TestTheSwitchsDryRunsChangeNothing(t *testing.T) {
 		t.Fatalf("after the dry run of on: opt-out %+v, fix.on %+v; want it still off", got.FixOff, r.events(0, "fix.on"))
 	}
 	if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR, DryRun: true}); q.State != registry.RequestDone ||
-		q.Result != "the factory's fixes of example/shop#7 were off" {
+		!strings.HasPrefix(q.Result, "the factory's fixes of example/shop#7 were off: somebody (the record does not say who) switched them off, since ") {
 		t.Fatalf("the dry run of off when off: %s %q", q.State, q.Result)
 	}
 	if len(r.events(0, "fix.off")) != 1 {

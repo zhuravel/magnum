@@ -227,6 +227,9 @@ func (e *Engine) checkImports(ctx context.Context) (ImportCheck, error) {
 			apart("magnum's records of it do not read: "+err.Error(), true)
 			continue
 		}
+		if _, over := e.offOver(ctx, w, in.Off); over && took["fix_off"] == "" {
+			in.Off = nil // fix_off.go: a session's that was over at the import, which left it out
+		}
 		mag := tookOf(in)
 		p := ImportedPR{PR: label}
 		for _, k := range ImportKinds {

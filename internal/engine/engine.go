@@ -1857,6 +1857,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	e.continuePauseHeld(ctx)   // fix_held.go: the held fixes the fixer's pause held, once it ended
 	e.endOpenHolds(ctx)        // open_hold.go: a PR whose hold ended goes on in this dispatch
 	e.ciAfterPushes(ctx)       // ci_dispatch.go: the CI of magnum's own pushes, before the look reads their starts
+	e.endSessionOffs(ctx)      // fix_off.go: before the handover and the look read them
 	e.handOvers(ctx)           // fix_handover.go: a PR whose fix work ended flips to the factory before the look could start a loop
 	e.sweepLeaseUnreads(ctx)   // fix_lease.go: a failed read of the factory's lease lasts only while it does
 	_ = e.autofixOpen(ctx)     // fix_open.go: a loop it starts reserves its PR before dispatch can claim it

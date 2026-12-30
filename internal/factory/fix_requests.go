@@ -82,11 +82,13 @@ type FixPayload struct {
 // FixSwitchPayload is a ReqFixOff or a ReqFixOn: take the PR out of the
 // factory's fixes, or put it back, or say what it would do (DryRun, as
 // magnum's dry run of `magnum fix --off` and `--on`: nothing changes).
-// Neither starts a loop.
+// Neither starts a loop. Session is the agent session that asks, by its
+// name ("" = a person): its fix off ends by itself (fixwork.FixOff).
 type FixSwitchPayload struct {
 	PRRef
 	DryRun  bool   `json:",omitempty"`
 	Surface string `json:",omitempty"`
+	Session string `json:",omitempty"`
 }
 
 // FixDonePayload is a ReqFixDone: you did what a fix loop left you on the

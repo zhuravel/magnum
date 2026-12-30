@@ -69,7 +69,7 @@ func TestFixOffDuringALoopEndsItAtItsCycleBoundary(t *testing.T) {
 				t.Fatalf("the loop is %s at cycle %d, want fixing cycle 2", got.Phase, got.Cycle)
 			}
 			r.clock.Add(time.Minute)
-			q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR})
+			q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR, Surface: fixwork.OffAtTerminal})
 			if want := "the factory starts no new fix of example/shop#7; the loop at work runs on (fixing, cycle 2 of 5): its fixer's turn, " +
 				"local review, push and re-review still finish, then it ends; `magnum abort example/shop#7` stops it now, before the push, " +
 				"and keeps the fixer's commits"; q.State != registry.RequestDone || q.Result != want {
@@ -83,7 +83,7 @@ func TestFixOffDuringALoopEndsItAtItsCycleBoundary(t *testing.T) {
 			if n := len(r.rt.fixerTurns()); n != 2 {
 				t.Fatalf("%d fixer turns, want cycles 1 and 2 and no cycle 3", n)
 			}
-			words := "the fix loop ends after 2 fix cycles: you took the PR out of the factory's fixes (`magnum fix --off`); 1 finding left: " +
+			words := "the fix loop ends after 2 fix cycles: you (at a terminal) took the PR out of the factory's fixes (`magnum fix --off`); 1 finding left: " +
 				r.loop(w.ID).Report
 			if len(tc.needs) == 0 {
 				if evs := r.eventsWith("fix.ended", words); len(evs) != 1 {

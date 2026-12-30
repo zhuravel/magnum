@@ -408,7 +408,7 @@ func TestAutofixOpenLeavesDraftsForksFixOffAndOthersPRsAlone(t *testing.T) {
 			}
 		}},
 		{name: "fix off", author: "zhuravel", off: OpenOffFixOff, edit: func(h *harness, pr store.PR) {
-			if err := h.e.setFixOff(h.ctx, pr.ID, FixOff{Since: h.clock.Now(), By: fixOffBy}); err != nil {
+			if err := h.e.setFixOff(h.ctx, pr.ID, FixOff{Since: h.clock.Now(), By: "magnum fix --off"}); err != nil {
 				h.t.Fatal(err)
 			}
 		}},

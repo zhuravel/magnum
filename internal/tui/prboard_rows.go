@@ -365,6 +365,10 @@ type PRBoardRow struct {
 	// when the config does not say.
 	Fixer  string
 	FixOff bool
+	// FixOffBy says who switched it out of autofix, since when, and how that
+	// ends by itself when an agent's session did: the card's line under its
+	// "fix off"; "" when the source does not say.
+	FixOffBy string
 	// FixUnread says, in words, that the PR's fix loop cannot be read (the
 	// factory's registry of a PR it fixes, or its record of the loop), so
 	// the fields above say nothing of it; the card shows it, and K asks to
@@ -1124,6 +1128,7 @@ func sanitizeRow(r PRBoardRow) PRBoardRow {
 	r.JudgeNote = cleanText(r.JudgeNote)
 	r.Fixing, r.AttentionSum, r.Fixer = cleanText(r.Fixing), cleanText(r.AttentionSum), cleanText(r.Fixer)
 	r.HeldMerge, r.FixUnread, r.KeptAttention = cleanText(r.HeldMerge), cleanText(r.FixUnread), cleanText(r.KeptAttention)
+	r.FixOffBy = cleanText(r.FixOffBy)
 	r.FixHeld, r.HeldReview, r.HeldReviewHead = cleanText(r.FixHeld), cleanText(r.HeldReview), cleanText(r.HeldReviewHead)
 	if r.Open != nil {
 		o := *r.Open

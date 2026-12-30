@@ -226,10 +226,10 @@ func TestFixDecideRefusals(t *testing.T) {
 			}
 		}, want: "the fixer App fixer-app's tokens do not reach example/shop"},
 		{name: "your opt-out", decide: []FixDecision{keep}, mod: func(r *settleRig, _ registry.PRWork) {
-			if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR}); q.State != registry.RequestDone {
+			if q := r.ask(ReqFixOff, FixSwitchPayload{PRRef: shopPR, Surface: fixwork.OffOnScreen}); q.State != registry.RequestDone {
 				r.t.Fatalf("fix off %+v", q)
 			}
-		}, want: "you took example/shop#7 out of the factory's fixes"},
+		}, want: "you (on the screen) took example/shop#7 out of the factory's fixes"},
 		{name: "below the floor", decide: []FixDecision{keep}, mod: func(r *settleRig, _ registry.PRWork) {
 			r.cfg.GitHub.BudgetFloor = 500
 			r.threads.mu.Lock()

@@ -26,7 +26,7 @@ import (
 const (
 	// sessionSkillVersion is the version in the embedded skill's header: raise
 	// both when its text changes.
-	sessionSkillVersion = 1
+	sessionSkillVersion = 2
 	// sessionSkillMarker begins the line that marks a SKILL.md as magnum's.
 	// It stands below the frontmatter, which has to come first.
 	sessionSkillMarker = "<!-- managed by magnum: session skill"

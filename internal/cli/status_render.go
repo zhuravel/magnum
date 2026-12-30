@@ -906,8 +906,9 @@ func inspDedupe(ss []string) []string {
 // and that its settle confirms the push while GitHub does not answer:
 // "claude-fix · confirming the push of e6c1f37 (GitHub does not answer)"),
 // under it the calls of the findings its fixer left to the author when it
-// pushed, one per line, and its opt-out of autofix ("off since 12:30
-// (magnum fix --off)"), the opt-out on a line of its own when it has a loop
+// pushed, one per line, and its opt-out of autofix ("off since 12:30, by
+// you (on the screen)", a session's with how it ends by itself), the opt-out
+// on a line of its own when it has a loop
 // too; nothing when it has neither. The calls of a loop that ended are the
 // attention's, which its own fix line prints. The factory's loop of a PR it
 // fixes reads the same, with its own words after the role for the states
@@ -985,8 +986,9 @@ func statusRenderFix(w io.Writer, view *statusFixLoop, off *engine.FixOff, waits
 		if !o.Since.IsZero() {
 			s += " since " + inspClock(now, o.Since)
 		}
-		if o.By != "" {
-			s += " (" + o.By + ")"
+		s += ", by " + o.Who()
+		if ends := o.Ends(func(t time.Time) string { return inspClock(now, t) }); ends != "" {
+			s += "; " + ends
 		}
 		if view != nil && view.OffRuns != "" { // a loop at work runs on to its cycle boundary (status_fix_kept.go)
 			s += ": " + view.OffRuns

@@ -381,7 +381,7 @@ func factoryFixRequest(pr factory.PRRef, o fixOpts, seen string) factoryFixReq {
 		if o.off {
 			kind = factory.ReqFixOff
 		}
-		return factoryFixReq{kind: kind, payload: &factory.FixSwitchPayload{PRRef: pr, DryRun: o.dryRun, Surface: surface}}
+		return factoryFixReq{kind: kind, payload: &factory.FixSwitchPayload{PRRef: pr, DryRun: o.dryRun, Surface: surface, Session: o.session}}
 	case o.done:
 		return factoryFixReq{kind: factory.ReqFixDone, payload: &factory.FixDonePayload{PRRef: pr, Seen: seen, DryRun: o.dryRun, Surface: surface}}
 	}

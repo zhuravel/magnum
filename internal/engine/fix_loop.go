@@ -232,6 +232,7 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 	// New findings, or the description line, are the next cycle's work while
 	// cycles are left, whatever calls the loop carries (fix_carry.go).
 	next := (work > 0 || described) && st.Cycle < st.Cap
+	off := e.offEnds(ctx, job)
 	switch {
 	case paused:
 		e.log.Info(fmt.Sprintf("fix: the re-review's turn continues after a %s pause; the loop waits for it", res.Outcome),
@@ -254,9 +255,9 @@ func (e *Engine) continueFixLoop(ctx context.Context, job *fixJob, raw string, r
 		e.fixLoopDone(ctx, job, raw, cmp.Or(res.TargetSHA, st.Head), found-work)
 	case st.Cycle >= st.Cap:
 		e.endLoopForAttention(ctx, job, raw, "fix.capped", e.capMessage(ctx, job, res, found, left))
-	case e.offEnds(ctx, job): // you took the PR out of autofix after the loop started: no next cycle
+	case off != nil: // the PR was taken out of autofix after the loop started: no next cycle
 		cycles, left := e.loopTally(ctx, job, res, found, left)
-		e.endLoopForOff(ctx, job, raw, calls, callsText, offEnd(cycles, "autofix", left, st.Report))
+		e.endLoopForOff(ctx, job, raw, calls, callsText, offEnd(off, cycles, "autofix", left, st.Report))
 	default:
 		// The next cycle carries the calls left so far to the loop's end, with
 		// no details: the factory screen reads no carried record of magnum's
@@ -462,17 +463,21 @@ func (e *Engine) endLoopForHandover(ctx context.Context, job *fixJob, raw string
 	}
 }
 
-// offEnds reports whether you took the job's PR out of autofix (`magnum fix
-// --off`) after its loop started (FixOff.EndsLoop), read at the cycle
-// boundary: an --on since clears it, and an opt-out from before the start
+// offEnds is the opt-out that took the job's PR out of autofix (`magnum fix
+// --off`) after its loop started (FixOff.EndsLoop; nil: none), read at the
+// cycle boundary: an --on since clears it, a session's that is over is gone
+// (fixOff), and an opt-out from before the start
 // (a `magnum fix` you asked for on a PR that was off) leaves the loop its
 // cycles. A read that fails leaves them too, logged.
-func (e *Engine) offEnds(ctx context.Context, job *fixJob) bool {
+func (e *Engine) offEnds(ctx context.Context, job *fixJob) *FixOff {
 	off, ok, err := e.fixOff(ctx, job.pr.ID)
 	if err != nil {
 		e.log.Warn("fix: read the PR's opt-out at the cycle boundary", "subject", job.subject(), "err", err)
 	}
-	return ok && off.EndsLoop(job.state.StartedAt)
+	if !ok || !off.EndsLoop(job.state.StartedAt) {
+		return nil
+	}
+	return &off
 }
 
 // offLoopWords is what the answer to `magnum fix --off` says of the loop at

@@ -38,7 +38,7 @@ import (
 	"github.com/zhuravel/magnum/internal/textx"
 )
 
-const fixUsage = "fix <url|owner/repo#N|repo#N|N> [--off | --on | --done | --ci | --drop-push | --decide <thread>=<reply>... | --recreate-dbs] [--wait] [--timeout <duration>] [--dry-run] [--json] [--yes]" +
+const fixUsage = "fix <url|owner/repo#N|repo#N|N> [(--off | --on) [--session <name>] | --done | --ci | --drop-push | --decide <thread>=<reply>... | --recreate-dbs] [--wait] [--timeout <duration>] [--dry-run] [--json] [--yes]" +
 	" | fix --drained [--json] | fix --handover all|<pr>|back <pr|all> [--dry-run] [--json] [--yes]"
 
 // fixDefaultTimeout is how long --wait follows a loop by default.
@@ -91,10 +91,16 @@ type fixOpts struct {
 	// whose claim recreates the fix copy's databases first
 	// (factory.FixPayload.RecreateDBs).
 	recreateDBs bool
+	// session is --session: with --off or --on, the agent session that asks,
+	// by its name (offCaller, engine.FixPayload.Session); named says that the
+	// flag was given.
+	session string
+	named   bool
 }
 
 func newFixCmd(c *Context) *cobra.Command {
 	var o fixOpts
+	var named func() bool // whether --session was given
 	cmd := newCommand(groupAct, fixUsage, "fix magnum's findings on your own PR now (--wait follows the loop to its end)",
 		"Fix magnum's findings on your own PR now. A fixer agent (the fix role, claude-fix by default) fixes the findings "+
 			"of magnum's review on the PR's current head, in the PR's slot and as the fix role's login (a fixer App's bot, or you; the question names it) (when the pool took that slot back, the fix "+
@@ -129,7 +135,9 @@ func newFixCmd(c *Context) *cobra.Command {
 			"current cycle (the fixer's turn, the push and the re-review) and ends where its next cycle would start, and the "+
 			"answer says what still runs and names `magnum abort`, which stops it now (the factory's stop keeps the fixer's "+
 			"commits and names where); a loop held for you starts no cycle, one you asked for while the PR was already off "+
-			"keeps its cycles, and a `magnum fix` you ask for still runs, with a note. --on puts it back, before that "+
+			"keeps its cycles, and a `magnum fix` you ask for still runs, with a note. Yours, asked at a terminal or on a screen, stays until --on. "+
+			"One an agent's session asks (its environment or a missing terminal tells, and --session names it) is a pause: it "+
+			"ends by itself after an hour, or with the next review of somebody else. --on puts the PR back (with --session, only when that session took it out), before that "+
 			"re-review keeping the loop; both ask y/N and start no loop. --done says you did what a loop left you "+
 			"(its Needs you, such as a change to the PR's description you made on GitHub): it shows that attention, asks y/N, "+
 			"and the PR goes back from needs attention to reviewed at the head magnum reviewed, with no review and no loop. "+
@@ -181,9 +189,14 @@ func newFixCmd(c *Context) *cobra.Command {
 			"(a fix job winding down) are not in it, and --handover <pr> --dry-run asks the daemon, which counts them. A fix held for a restart, a pause or the GitHub budget "+
 			"holds no PR back: it goes with the PR, and the factory imports it. --drop-push drops the record of a fixer's push that "+
 			"magnum keeps for its late settle (up to 24h), which the morning list names when the PR's head moved past it.",
-		func(pos []string) int { return runFix(c, o, pos) })
+		func(pos []string) int {
+			o.named = named()
+			return runFix(c, o, pos)
+		})
 	fs := cmd.Flags()
+	named = func() bool { return fs.Changed("session") }
 	fs.BoolVar(&o.off, "off", false, "take the PR out of autofix: its findings stay yours (starts no loop; a loop at work still finishes its cycle and pushes: `magnum abort` stops it now)")
+	fs.StringVar(&o.session, "session", "", "the agent session that asks, by its `name`: its --off ends by itself, and its --on lifts its own --off alone")
 	fs.BoolVar(&o.on, "on", false, "put the PR back into autofix (starts no loop)")
 	fs.BoolVar(&o.done, "done", false, "you did what the fix loop left you: back to reviewed with no review (starts no loop)")
 	fs.BoolVar(&o.ci, "ci", false, "fix your PR's failed required CI (a CI fix, at most 3 a PR; asks y/N with the daemon's plan)")
@@ -223,6 +236,10 @@ func runFix(c *Context, o fixOpts, pos []string) int {
 		return code
 	}
 	switch {
+	case o.named && !o.off && !o.on:
+		return actUsage(c, "fix", "--session goes with --off or --on alone", fixUsage)
+	case o.named && fixwork.SessionName(o.session) == "":
+		return actUsage(c, "fix", "--session needs the session's name", fixUsage)
 	case o.drained:
 		return runFixDrained(c, o, pos)
 	case o.handover != "":
@@ -368,7 +385,17 @@ func fixMain(ctx context.Context, c *Context, d *actDeps, ref string, o fixOpts)
 	if !o.json {
 		reviewDescribe(ctx, c.Stdout, d, t, label, false, o.dryRun)
 	}
+	o.session = fixwork.SessionName(o.session)
+	if o.off {
+		o.surface, o.session = offCaller(d, o)
+	}
 	payload := engine.FixPayload{PRTarget: t.prTarget(), DryRun: o.dryRun, Off: o.off, On: o.on, Decide: o.decisions, DropPush: o.dropPush, Drop: o.drop}
+	if o.off {
+		payload.OffAt = o.surface
+	}
+	if o.off || o.on {
+		payload.Session = o.session
+	}
 	if o.merge {
 		payload.Mode, payload.Asked = engine.FixModeMerge, o.asked
 	}

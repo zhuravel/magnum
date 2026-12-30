@@ -280,6 +280,11 @@ func (p *prbPainter) cardContent(r PRBoardRow, inner int) []string {
 	if r.Muted && r.MuteReason != "" {
 		add(p.st.Dim.Render(truncate("muted: "+oneLine(r.MuteReason), inner)))
 	}
+	if r.FixOff && r.FixOffBy != "" { // who, and until when
+		for l := range strings.SplitSeq(lipgloss.NewStyle().Width(max(inner, 10)).Render("fix off: "+oneLine(r.FixOffBy)), "\n") {
+			add(p.st.Dim.Render(l))
+		}
+	}
 	if r.FixUnread != "" { // the fix loop's fields say nothing of it
 		for l := range strings.SplitSeq(lipgloss.NewStyle().Width(max(inner, 10)).Render("fix: "+oneLine(r.FixUnread)), "\n") {
 			add(p.pal.yellow.Render(l))

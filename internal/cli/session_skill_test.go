@@ -73,6 +73,15 @@ func TestTheSessionSkillHoldsTheOperatorsRules(t *testing.T) {
 			t.Errorf("magnum comment has no --%s, which the skill names", flag)
 		}
 	}
+	fix := newFixCmd(&Context{})
+	for _, flag := range []string{"off", "on", "session", "yes"} {
+		if fix.Flags().Lookup(flag) == nil || !strings.Contains(body, "--"+flag) {
+			t.Errorf("magnum fix has no --%s, or the skill does not name it", flag)
+		}
+	}
+	if !strings.Contains(body, "Never run `magnum fix <pr> --off` to protect your own push") {
+		t.Error("the skill does not say that a session never switches fixes off for its own push")
+	}
 	if v, managed := sessionSkillHeader(magnum.SessionSkill); !managed || v != sessionSkillVersion {
 		t.Errorf("the skill's header reads v%d, managed %v, want v%d", v, managed, sessionSkillVersion)
 	}
@@ -94,7 +103,7 @@ func TestHooksInstallWritesTheSessionSkillForBothAgents(t *testing.T) {
 	}
 	var before []os.FileInfo
 	for _, path := range []string{f.claudeSkill(), f.codexSkill()} {
-		if f.read(path) != string(magnum.SessionSkill) || !strings.Contains(f.Out.String(), "session skill: wrote "+path+" (v1)") {
+		if f.read(path) != string(magnum.SessionSkill) || !strings.Contains(f.Out.String(), "session skill: wrote "+path+" (v2)") {
 			t.Fatalf("%s is not the build's skill, or the install does not name it:\n%s", path, f.Out)
 		}
 		fi, err := os.Stat(path)
@@ -125,12 +134,12 @@ func TestHooksInstallOfOneAgentWritesItsSkillAlone(t *testing.T) {
 // (the file's or a folder's above it) are refused, and nothing changes
 // anywhere, the hooks included.
 func TestHooksInstallRefusesASkillThatIsNotMagnumsAndChangesNothing(t *testing.T) {
-	newer := strings.Replace(string(magnum.SessionSkill), "session skill v1;", "session skill v2;", 1)
+	newer := strings.Replace(string(magnum.SessionSkill), "session skill v2;", "session skill v3;", 1)
 	for name, tc := range map[string]struct {
 		content, link, want string
 	}{
 		"foreign":         {content: "---\nname: magnum-session\n---\nmine\n", want: "is not magnum's"},
-		"newer":           {content: newer, want: "a newer magnum's (v2 > v1)"},
+		"newer":           {content: newer, want: "a newer magnum's (v3 > v2)"},
 		"dangling file":   {link: "magnum-session/SKILL.md", want: "which does not exist"},
 		"dangling folder": {link: "", want: "which does not exist"},
 	} {
@@ -165,7 +174,7 @@ func TestHooksInstallRefusesASkillThatIsNotMagnumsAndChangesNothing(t *testing.T
 func TestHooksInstallUpdatesTheSkillThroughItsLink(t *testing.T) {
 	f := newHooksFixture(t)
 	dotfile := filepath.Join(f.Home, "dotfiles", "SKILL.md")
-	f.write(dotfile, strings.Replace(string(magnum.SessionSkill), "session skill v1;", "session skill v0;", 1))
+	f.write(dotfile, strings.Replace(string(magnum.SessionSkill), "session skill v2;", "session skill v0;", 1))
 	if err := os.MkdirAll(filepath.Dir(f.claudeSkill()), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -200,13 +209,13 @@ func TestHooksStatusShowsTheSessionSkill(t *testing.T) {
 	if code := f.run("hooks", "install", "claude"); code != 0 {
 		t.Fatal(f.Err)
 	}
-	if code, line := status(); code != 0 || line != "claude session skill: current (v1) ("+f.claudeSkill()+")" {
+	if code, line := status(); code != 0 || line != "claude session skill: current (v2) ("+f.claudeSkill()+")" {
 		t.Fatalf("current = %d %q", code, line)
 	}
 	text := string(magnum.SessionSkill)
 	for _, tc := range []struct{ content, want string }{
-		{strings.Replace(text, "session skill v1;", "session skill v0;", 1), "claude session skill: outdated (v0 < v1) (" + f.claudeSkill() + ")"},
-		{text + "more\n", "differs from this build's (v1)"},
+		{strings.Replace(text, "session skill v2;", "session skill v0;", 1), "claude session skill: outdated (v0 < v2) (" + f.claudeSkill() + ")"},
+		{text + "more\n", "differs from this build's (v2)"},
 		{"mine\n", "is not magnum's"},
 	} {
 		f.write(f.claudeSkill(), tc.content)
@@ -277,9 +286,9 @@ func TestDoctorWarnsWhileTheSessionSkillIsMissingOrOld(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ content, status, detail, fix string }{
-		{strings.Replace(string(magnum.SessionSkill), "session skill v1;", "session skill v0;", 1), doctorWarn, "outdated (v0 < v1)", fix},
+		{strings.Replace(string(magnum.SessionSkill), "session skill v2;", "session skill v0;", 1), doctorWarn, "outdated (v0 < v2)", fix},
 		{"mine\n", doctorWarn, "not magnum's", "move " + path + " away (it is not magnum's), then " + fix},
-		{string(magnum.SessionSkill), doctorPass, "current (v1)", ""},
+		{string(magnum.SessionSkill), doctorPass, "current (v2)", ""},
 	} {
 		if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
 			t.Fatal(err)

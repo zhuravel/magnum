@@ -64,7 +64,7 @@ func (e *Engine) autofixOwn(ctx context.Context) {
 			return
 		}
 		watch := e.cfg.WatchFor(w.Repo)
-		if w.ImportedAt.IsZero() || watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOwn || w.FixOff != nil {
+		if w.ImportedAt.IsZero() || watch == nil || e.cfg.AutofixFor(watch) != config.AutofixOwn || e.offNow(ctx, w) != nil {
 			continue
 		}
 		e.autofixOwnPR(ctx, w, watch)
