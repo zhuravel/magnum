@@ -1947,6 +1947,7 @@ func TestTypeYourOwnAnswerTakesALine(t *testing.T) {
 // wrote comes back.
 func TestCtrlGEditsTheDraftInTheEditor(t *testing.T) {
 	h := testFactory(t, 100, 40)
+	h.m.draftDir = t.TempDir() // the editor never runs here, so nothing else removes the draft
 	h.press("n")
 	h.feed(typed("PR-12350")...)
 	h.press("ctrl+g")
