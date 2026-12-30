@@ -209,6 +209,21 @@ func TestAnEarlierBootsPendingWordsReloadNothingForARetake(t *testing.T) {
 	}
 }
 
+// A port that another server answers is a boot that failed, as any other: it
+// counts, so the pass ends after its boots and the next one waits, and the
+// retake never tries again on every tick without an end.
+func TestARetakeWhosePortIsTakenEndsItsPass(t *testing.T) {
+	r := newSchemaRetakeRig(t)
+	r.e.qaProbe = func(context.Context, string, string) (int, error) { return 200, nil }
+	r.begun()
+	if !r.tickUntil(8, func() bool { return len(r.retakeEvents("pass 1 of the retake failed: port 3001 already answers")) == 1 }) {
+		t.Fatalf("the retake's events %+v, want its pass failed", r.eventsWith("fix.retake", "example/shop#7"))
+	}
+	if n := len(r.retakeEvents("the server's boot 1 failed (port 3001 already answers")); n != retakeBoots-1 || r.starts() != 0 {
+		t.Errorf("%d boots failed before the pass did and %d servers started, want %d and none", n, r.starts(), retakeBoots-1)
+	}
+}
+
 // A repository with no reset_db retakes as before: nothing reads its
 // databases, a boot that meets pending migrations is a failed boot, and the
 // passes go on.

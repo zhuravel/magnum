@@ -51595,6 +51595,8 @@ beside calls alone, and the raise's words come before the call's, so the raise h
 - `retake.json` has two more fields: `reset_db` (the reload that ran) and `reset_db_due` (why one is due). The second is
   written before the reload starts, so a reload that a daemon stop cut runs again at the start.
 - A repository with no `reset_db` boots as before. No migration, no new configuration key.
+- A boot that another server on the copy's port stops counts now, as every boot does. It did not, so such a retake tried
+  again on every tick without an end.
 - Rejected: a start-up repair of retakes that failed so before this build, as QA has (`repairQASchema`). The record of a
   failed retake does not say which copy it used or which log to read. The PR's next fix loop retakes those images.
 

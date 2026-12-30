@@ -758,6 +758,8 @@ func (e *Engine) bootRetake(ctx context.Context, w registry.PRWork, rec *retakeR
 		e.retakeMu.Unlock()
 		close(sess.done)
 	}
+	rec.Boots++ // before what stops it too, so none is tried again on every tick
+	e.saveRetake(w, rec)
 	repo, ok := e.cfg.FactoryRepo(w.Repo)
 	if !ok || repo.QA == nil { // startRetakeSession fails such a retake first: never dereferenced
 		fail(w.Repo + " has no [factory.repo.qa]")
@@ -783,8 +785,6 @@ func (e *Engine) bootRetake(ctx context.Context, w registry.PRWork, rec *retakeR
 		return
 	}
 	sess.walker = wc
-	rec.Boots++
-	e.saveRetake(w, rec)
 	e.retakeNote(ctx, w, registry.PhaseBegin, fmt.Sprintf("starts %s's server, which has %s to answer %s", sess.server.Name, boot, ready))
 	sess.booted, sess.logFrom = true, qaLogSize(serverLogIn(e.d.Layout.Logs(), sess.server.Name))
 	if err := e.d.Copies.StartServer(ctx, sess.server); err != nil {
