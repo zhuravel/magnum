@@ -6,16 +6,34 @@
 # MAGNUM_LOGIN_ALLOW (comma or space separated, set in the gitignored
 # mise.local.toml). Tests use placeholders (alice, bob, rev-ann). Without a
 # registry (a fresh clone, CI) there is nothing to check.
+#
+# When the daemons run on a server, its registry alone learns new people.
+# `check-logins.sh --list` prints the logins of the registry here, one per
+# line. The script that installs magnum on the server runs that there and
+# keeps the answer on this machine as server-logins, beside the registry.
+# The check reads both.
 set -eu
+data="${XDG_DATA_HOME:-$HOME/.local/share}/magnum"
 db="${MAGNUM_DB:-}"
 if [ -z "$db" ]; then # the checkout's registry (MAGNUM_HOME), else the installed one
-  for c in state/magnum.db "${XDG_DATA_HOME:-$HOME/.local/share}/magnum/magnum.db"; do
+  for c in state/magnum.db "$data/magnum.db"; do
     if [ -f "$c" ]; then db="$c"; break; fi
   done
 fi
+mode="${1:-}"
+theirs="$data/server-logins"
+[ "$mode" != --list ] && [ -f "$theirs" ] || theirs=/dev/null
+have=1
 if [ ! -f "$db" ] || ! command -v sqlite3 >/dev/null 2>&1; then
-  echo "check-logins: no registry at $db (or no sqlite3): skipped"
-  exit 0
+  have=0
+  if [ "$mode" = --list ]; then
+    echo "check-logins: no registry at $db (or no sqlite3)" >&2
+    exit 1
+  fi
+  if [ "$theirs" = /dev/null ]; then
+    echo "check-logins: no registry at $db (or no sqlite3): skipped"
+    exit 0
+  fi
 fi
 list="$(mktemp)"
 trap 'rm -f "$list" "$list.raw" "$list.all"' EXIT
@@ -27,12 +45,19 @@ sql="
 # WAL files, and a read-only open cannot make them: it is read as a file that
 # does not change, but only with no WAL left over, whose rows that would miss.
 # One that neither reads fails the check, never passes it.
-if ! sqlite3 -readonly "$db" "$sql" > "$list.raw" 2>/dev/null &&
+if [ "$have" = 0 ]; then
+  : > "$list.raw"
+elif ! sqlite3 -readonly "$db" "$sql" > "$list.raw" 2>/dev/null &&
   { [ -s "$db-wal" ] || ! sqlite3 "file:$db?immutable=1" "$sql" > "$list.raw"; }; then
-  echo "check-logins: cannot read the registry at $db"
+  echo "check-logins: cannot read the registry at $db" >&2
   exit 1
 fi
-sed -e 's/\[bot\]$//' -e '/^$/d' "$list.raw" | sort -u > "$list.all"
+# A line that is no login is left out: an empty one would match every file.
+cat "$list.raw" "$theirs" | sed -e 's/\[bot\]$//' | LC_ALL=C grep -E '^[A-Za-z0-9][A-Za-z0-9_-]*$' | sort -u > "$list.all" || true
+if [ "$mode" = --list ]; then
+  cat "$list.all"
+  exit 0
+fi
 skip="$(printf '%s %s' "${MAGNUM_OWN_LOGINS:-}" "${MAGNUM_LOGIN_ALLOW:-}" | tr ', ' '\n\n' | sed '/^$/d')"
 if [ -n "$skip" ]; then
   printf '%s\n' "$skip" | /usr/bin/grep -vixF -f - "$list.all" > "$list" || true

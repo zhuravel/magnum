@@ -30768,6 +30768,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Rejected: to read `url.*.insteadOf` and apply it in magnum (git's rule is the longest match over every config level,
     and git has a command for it).
   - Test: TestDoctorJudgesTheURLGitReallyUses.
+- **The name check knows the people of the server's registry** (2026-12-30). `scripts/check-logins.sh` reads the registry
+  of the machine it runs on. The gate runs on the Mac, whose registry stopped at the move, so a person who came later was
+  no name it knew.
+  - `check-logins.sh --list` prints the logins of a registry. The script that installs magnum on the server runs it there
+    and keeps the answer on the Mac as `server-logins`, beside the registry. The check reads both, and either one alone.
+  - A login that comes after the last install is missed until the next one. The gate stays hermetic: it asks no server.
 
 ## The factory (2026-11-03)
 
