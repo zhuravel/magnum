@@ -19,10 +19,12 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/scratch"
+	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/store"
 )
 
@@ -242,6 +244,39 @@ func (m *Manager) TidyScratch(ctx context.Context, pr store.PR) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// KeepScratch copies what session id's agent wrote by hand since since in its
+// scratch folder to the folder name of report folder reports (scratch.Space.Keep:
+// the newest small text files, their secrets masked), for another agent to read once the
+// folder is emptied. The session's folder is only read. Without a space, or
+// for a session with no folder of it, or one that another session took since
+// (a retired session's pool slot), it copies nothing.
+func (m *Manager) KeepScratch(ctx context.Context, id int64, since time.Time, reports, name string) (scratch.Kept, error) {
+	sp := m.d.Scratch
+	if sp == nil {
+		return scratch.Kept{}, nil
+	}
+	s, err := m.d.Store.SessionByID(ctx, id)
+	if err != nil {
+		return scratch.Kept{}, fmt.Errorf("agents: keep the scratch of session %d: %w", id, err)
+	}
+	dir := m.scratchDir(s)
+	if dir == "" || !sp.Owns(dir) {
+		return scratch.Kept{}, nil
+	}
+	owners, err := m.scratchOwners(ctx)
+	if err != nil {
+		return scratch.Kept{}, fmt.Errorf("agents: keep the scratch of session %d: %w", id, err)
+	}
+	if own := owners[dir]; len(own) != 1 || own[0].ID != id {
+		return scratch.Kept{}, nil
+	}
+	kept, err := sp.Keep(dir, reports, name, since, scrub.Secrets)
+	if err != nil {
+		return kept, fmt.Errorf("agents: keep the scratch of session %d: %w", id, err)
+	}
+	return kept, nil
 }
 
 // dropScratch removes the folder of session s, which its retire just parked

@@ -721,6 +721,7 @@ func (e *Engine) roundInput(ctx context.Context, job *roundJob, rs roundSetup, w
 		in.Switch = e.switchHead(job, rs, base, ws)
 	}
 	in.FormerLogins = e.formerLogins(ctx, cur)
+	in.Earlier = e.earlierWork(ctx, job, rs) // earlier_work.go
 	reviewed := ""
 	if rev := deref(cur.ReviewedSHA); rev != "" && rs.kind != pipeline.KindInitial {
 		reviewed = rev

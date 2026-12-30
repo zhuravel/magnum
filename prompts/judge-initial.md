@@ -1,6 +1,7 @@
 {{template "skill" .}} Review {{.URL}} and post exactly one GitHub review as `{{.ReviewerLogin}}`.
 
 magnum checked out the PR head `{{.HeadSHA}}` (detached) in this directory. {{if .OwnFindings}}{{if .OwnFindingsMissing}}Your own pass left no {{.OwnFindings}}: run your own full pass now. {{else}}Your own pass is in {{.OwnFindings}}: start from it. {{end}}{{end}}{{with .Reports}}Candidate reports from {{len .}} independent reviewer role{{if ne (len .) 1}}s{{end}} are listed below; judge every item{{if $.OwnFindings}} against your own pass, merge{{else}}, run your own full pass, dedupe{{end}}, then post. Word a security candidate as the skill's section 4 says, not as its report does.{{else}}No other reviewer role ran for this head; run your own full pass, then post.{{end}}
+{{- template "earlier-work" .}}
 {{- template "simplify" .}}
 {{- if .Blind}}
 

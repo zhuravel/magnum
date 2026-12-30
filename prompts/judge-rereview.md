@@ -35,6 +35,7 @@ Only the commits since your last review changed ({{.DeltaLines}} {{if eq .DeltaL
 {{if .OwnFindingsMissing}}Your own pass left no {{.OwnFindings}}: do it now.{{else}}Your own pass, with your reply-contract decisions, is in {{.OwnFindings}}: start from it.{{end}}
 {{- end}}
 {{if not .SameHead}}Fresh candidate reports for this head are listed below{{if .OwnFindings}}: judge every item against your own pass{{end}}. Word a security candidate as the skill's section 4 says, not as its report does. {{end}}Follow the skill's re-review section, the reply contract included, and post exactly one new review on `{{.HeadSHA}}`{{if .Replies}}, or only the replies when your verdict and event stay{{end}}.
+{{- template "earlier-work" .}}
 {{- template "simplify" .}}
 {{- template "post-merge-rereview" .}}
 {{- template "hold-approval" .}}

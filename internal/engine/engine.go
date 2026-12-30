@@ -164,6 +164,10 @@ type Agents interface {
 	// reconcile after the start and daily (sweepScratch).
 	TidyScratch(ctx context.Context, pr store.PR) error
 	SweepScratch(ctx context.Context, checkouts []string) error
+	// KeepScratch copies what session id's agent wrote by hand since since in
+	// its scratch folder to the new folder name of report folder reports, for
+	// the fallback judge of a round that was refused (keepRefused).
+	KeepScratch(ctx context.Context, id int64, since time.Time, reports, name string) (scratch.Kept, error)
 	// ClearShellPanes makes sure, before a round's checkout switches the
 	// slot at checkout, that no command runs in the PR's shell panes there:
 	// an own leftover is stopped, anything else holds the round

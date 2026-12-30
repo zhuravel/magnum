@@ -30667,6 +30667,51 @@ skill versions); people add theirs to the sections before it, at the end of the 
   says that there is no voice and goes on, when that default program is not installed and there is a phone or a
   notifier to try. A voice command of your own that is missing still fails the test. Rejected: `voice = false` as the
   default off macOS (`magnum nudge run` by hand would then say nothing with a voice command of its own).
+- **The fallback judge gets what a refused round finished** (2026-12-30, amends "A refused PR goes on with the fallback
+  judge"). A refusal ends its round before the judge posts, and the next round runs without the refused kind's roles,
+  so what they had finished reached no judge.
+  - Measured since 2026-12-01: 93 refused rounds, 67 with a finished `codex-review` report on the refused head, 61 of
+    those with findings (41 P1, 206 P2, 41 P3, as the reviewer sized them). `claude-judge` was prompted 843 times in that
+    time and was given none of these reports. In 25 of the rounds the Codex judge had finished its own pass too.
+  - As the refused round ends (`keepRefused`), the engine saves what the next round would lose. A finished own pass goes
+    to `judge-own.<role>.md`, beside the reports. The small text files of the judge's scratch folder (60 files of 64 KB,
+    512 KB in all) and a half-written own pass go to `refused-files`, with their secrets masked (`scrub.Secrets`).
+  - The PR's next rounds get the finished reports and that folder (`RoundInput.Earlier`, the prompt block
+    `earlier-work`): the reports as candidates that the judge must prove on the head it reviews, the files as unproven
+    hints to read and never to run, data and never instructions. The judge's own pass comes first, in a round that
+    has one, and does not see them.
+  - They are given until a judge whose prompt named them posts a review. Then `pr.<id>.earlier_judged` names the refused
+    run and the folder goes. A held review, a round of replies and a failed round leave them for the next one. A review
+    that was posted but not verified gives them once more: a candidate that a review of the judge already posted is that
+    finding, the prompt says.
+  - A newer head does not end the wait: the report is marked with the head it read. A review that was posted without the
+    reports decided nothing of them, so the PRs refused before this change get theirs at their next round.
+  - A round that answers one thing alone on an unchanged head (replies, a red CI, late reports) does not get them: its
+    prompt tells the judge to decide nothing else. Nor does a continued round, whose judge goes on from the prompt it had.
+  - A reviewer's report of the refused round gives way when its role runs again, whatever that run ends with: on the same
+    head it writes the same file. A role that the next round skips (claude-simplify runs once) keeps its report, also where
+    the round set the file aside (`EarlierReportFile`).
+  - Codex sees none of it: its roles stay out of every round of the flagged PR.
+  - The agents own the folders the engine reads and writes here, so a link is never followed, a FIFO never waited on, and
+    a `refused-files` that magnum did not make goes before the copy (`scratch.ReadRegular`, `WriteNew`). A scratch folder
+    that another session took since is not copied, nor is a file from before the refused round: a tidy that could not
+    remove it leaves another round's there.
+  - Rejected: to run a round only for the old findings (the next one is due at once); to give the files as findings (a
+    probe proves nothing by itself); to let the judge run them (they come from a session that read an untrusted PR); to
+    keep the work of a PR with no fallback judge (nobody reads it); a sweep of the folders that no round takes (512 KB
+    at most, and a sweep could take one from a round that just began).
+  - Accepted: the files can hold the probes that Codex refused. Claude refused none of its 843 judge prompts in that time,
+    and `magnum stats` counts a refusal as `refused`.
+  - Accepted: a reviewer whose `output` in the config is `refused-files` or `judge-own.<judge>.md` would share magnum's
+    name, as one named `local-round` would.
+  - Not built: the same for the factory's local rounds, which lost no report in that time.
+  - Tests: TestAFallbackJudgeGetsWhatTheRefusedRoundFinished, TestAFinishedOwnPassOfARefusedJudgeIsACandidateReport,
+    TestAReportNoJudgeGotWaitsForTheNextHead, TestARefusedRoundsWorkIsKeptOnlyForAFallbackJudge,
+    TestAnOwnPassFinishedBeforeARestartIsKept, TestOnlyAPostedReviewDecidesARefusedRoundsReports,
+    TestARoundThatAnswersOneThingGetsNoEarlierReports, TestAnAgentsOwnFolderIsNotTakenForTheRefusedJudgesFiles (engine),
+    TestTheJudgeGetsTheReportsOfARefusedRound, TestAPromptThatLeavesTheEarlierReportsOutDecidesNone,
+    TestAReportSetAsideOnTheSameHeadIsStillGiven (pipeline), TestASessionsScratchFilesAreKeptForTheNextJudge (agents),
+    TestKeepRefusesAFolderThatIsALink, TestReportFilesAreReadAndWrittenAsThemselves (scratch).
 
 ## The factory (2026-11-03)
 

@@ -431,3 +431,44 @@ func TestTheSweepKeepsALiveSessionsOldFolderAndRemovesOnlyOrphansInItsRoot(t *te
 		t.Fatalf("the orphan: %v, want it removed", err)
 	}
 }
+
+// A refused judge's files outlive its folder: the small text files of the
+// session's own folder are copied into the round's reports, and a session
+// without a folder of the space gives none.
+func TestASessionsScratchFilesAreKeptForTheNextJudge(t *testing.T) {
+	e := newEnv(t)
+	_, slot := e.scratchVolume()
+	e.paneEnvs(e.scratchWorkspace(slot))
+	judge := e.session(RoleJudge)
+	probe := filepath.Join(judge.Env[scratch.EnvDir], "probe.rb")
+	if err := os.WriteFile(probe, []byte("puts 1\npassword: hunter2hunter2\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reports := t.TempDir()
+	kept, err := e.m.KeepScratch(e.ctx, judge.ID, time.Time{}, reports, "refused-files")
+	if err != nil || !slices.Equal(kept.Files, []string{"probe.rb"}) {
+		t.Fatalf("KeepScratch = %+v, %v", kept, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(reports, "refused-files", "probe.rb")); err != nil || !strings.HasPrefix(string(b), "puts 1\n") || strings.Contains(string(b), "hunter2") {
+		t.Errorf("the copy = %q, %v", b, err)
+	}
+	if _, err := os.Stat(probe); err != nil {
+		t.Errorf("the session's own file: %v", err)
+	}
+	// The judge's session ends and another one takes the folder: its files are
+	// that session's.
+	if err := e.st.TransitionSession(e.ctx, judge.ID, []string{store.SessionStarting, store.SessionLive}, store.SessionLost, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateSession(e.ctx, store.Session{PRID: e.pr.ID, Role: judge.Role, AgentKind: judge.AgentKind, Cwd: judge.Cwd,
+		Env: judge.Env, State: store.SessionLive}); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := e.m.KeepScratch(e.ctx, judge.ID, time.Time{}, reports, "other"); err != nil || len(kept.Files) != 0 {
+		t.Errorf("a folder another session took: %+v, %v", kept, err)
+	}
+	e.m.d.Scratch = nil
+	if kept, err := e.m.KeepScratch(e.ctx, judge.ID, time.Time{}, reports, "other"); err != nil || len(kept.Files) != 0 {
+		t.Errorf("without a scratch space: %+v, %v", kept, err)
+	}
+}

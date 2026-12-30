@@ -2259,8 +2259,16 @@ type JudgeData struct {
 	// (pipeline.Completion.Since): a late claude-simplify report's proposals
 	// keep to the lines changed since it; "" = the lines the whole PR added
 	// or modified (a first review's round). Only with LateReports.
-	LateSince  string
-	ResultFile string // <report dir>/<the judge's output>, e.g. codex-judge.json
+	LateSince string
+	// EarlierReports are the Reports with an Earlier head (always derived):
+	// what the reviewers of a round finished that a refusal ended before its
+	// judge posted (pipeline.EarlierWork). EarlierFiles is the folder with
+	// what that round's judge left (probe scripts, notes; "" = none). Every
+	// judge prompt but the own pass renders both as one instruction (the
+	// block `earlier-work`): candidates to decide, and unproven hints.
+	EarlierReports []Report
+	EarlierFiles   string
+	ResultFile     string // <report dir>/<the judge's output>, e.g. codex-judge.json
 	// Magnum is the magnum executable the judge's post_review line runs
 	// (the daemon's own, absolute; "" = magnum on PATH). ReviewFile is
 	// where the judge writes the review it posts (<report dir>/review.json,
@@ -2979,6 +2987,15 @@ func (m *Manager) InterruptShell(ctx context.Context, run store.Run) error
     (nil); a pane whose foreground carries another run's token, one without a
     token where the typed line carried it, and a pane that is not the role's get
     nothing: ErrNotOwn, or the error that kept herdr from saying.
+
+func (m *Manager) KeepScratch(ctx context.Context, id int64, since time.Time, reports, name string) (scratch.Kept, error)
+    KeepScratch copies what session id's agent wrote by hand since since
+    in its scratch folder to the folder name of report folder reports
+    (scratch.Space.Keep: the newest small text files, their secrets masked),
+    for another agent to read once the folder is emptied. The session's folder
+    is only read. Without a space, or for a session with no folder of it,
+    or one that another session took since (a retired session's pool slot),
+    it copies nothing.
 
 func (m *Manager) LastRestart() (PaneRestart, bool)
     LastRestart is the last restart the Manager's view noticed, ok false for
@@ -4230,8 +4247,13 @@ type Report struct {
 	// Late: a completion's report of a role the review it completes went
 	// without (pipeline.Completion), rendered as `<label> (late)` in
 	// `reports` and named in JudgeData.LateReports.
-	Late   bool
-	Detail string // why it is missing, e.g. "timed out after 40m"
+	Late bool
+	// Earlier is the head (7 characters) a report of an earlier round read
+	// that no judge decided (pipeline.EarlierWork), rendered as `<label>
+	// (earlier round, at <head>)` in `reports` and listed in
+	// JudgeData.EarlierReports; "" for a report of this round.
+	Earlier string
+	Detail  string // why it is missing, e.g. "timed out after 40m"
 	// Reason is Detail under its older name, for prompt files that still
 	// render `missing ({{.Reason}})`.
 	Reason string
@@ -13086,6 +13108,12 @@ const (
     The ends of a RebootDrain (RebootDrain.Until).
 
 const (
+	EventEarlierKept   = "round.earlier_kept"   // a refused round's work was saved for the fallback judge
+	EventEarlierJudged = "round.earlier_judged" // a judge that got it posted a review
+)
+    Events of the work a refused round left.
+
+const (
 	// MachineEventKind is the event a round records the review machine's
 	// failures in: subject pr:<owner>/<name>#<N>, data {"failures": [{"cmd",
 	// "error", "kind"} or a bare error string, ...]}.
@@ -14992,6 +15020,10 @@ type Agents interface {
 	// reconcile after the start and daily (sweepScratch).
 	TidyScratch(ctx context.Context, pr store.PR) error
 	SweepScratch(ctx context.Context, checkouts []string) error
+	// KeepScratch copies what session id's agent wrote by hand since since in
+	// its scratch folder to the new folder name of report folder reports, for
+	// the fallback judge of a round that was refused (keepRefused).
+	KeepScratch(ctx context.Context, id int64, since time.Time, reports, name string) (scratch.Kept, error)
 	// ClearShellPanes makes sure, before a round's checkout switches the
 	// slot at checkout, that no command runs in the PR's shell panes there:
 	// an own leftover is stopped, anything else holds the round
@@ -42983,6 +43015,12 @@ const DocsFile = "docs.json"
     DocsFile is the base docs that name the changed files, in the round's report
     directory.
 
+const EarlierFilesDir = "refused-files"
+    EarlierFilesDir is the folder of a refused round's report directory that
+    holds what its judge left (EarlierWork.Files), and EarlierOwnPass the name
+    of its judge's finished own pass there, by the judge role's name: the next
+    round's own pass takes agents.OwnFindingsFile.
+
 const EvidenceFile = agents.EvidenceFile
     EvidenceFile is the judge's evidence file in its report directory, and the
     name of the PR's evidence map (EvidenceMapPath).
@@ -43118,6 +43156,16 @@ func CompletionRoles(roles, toRun []config.Role, names []string) []config.Role
     lists (Completion.Roles), whatever their runs say: they ran in the round it
     completes. The engine lays out the round's panes by it, and RunRound runs
     it, so both agree.
+
+func EarlierOwnPass(role string) string
+    EarlierOwnPass is the file of judge role's finished own pass of a refused
+    round, beside the round's other reports.
+
+func EarlierReportFile(path string) string
+    EarlierReportFile is where the report a refused round left at path is now:
+    there, or set aside by a later round on the same head that did not run its
+    role (setAsideStale). "" = neither holds a report: a regular file itself,
+    never what a link names.
 
 func EnvKind(s string) string
     EnvKind is s as a kind of a failure of the review machine (EnvSetup,
@@ -43347,6 +43395,15 @@ type DirDocs struct {
 }
     DirDocs is one directory of BaseDocs: changed paths in it that no page
     names, and the pages that name the directory ("<dir>/").
+
+type EarlierWork struct {
+	Round   int             // that round
+	RunID   string          // the refused run, which names it
+	Reports []agents.Report // its finished reports, each with Earlier, the head it read
+	Files   string          // the folder with what its judge left; "" = none
+}
+    EarlierWork is what an earlier round of the PR left that a refusal ended
+    before its judge posted, and that no judge has decided since.
 
 type Evidence struct {
 	HeadSHA string          `json:"head_sha"` // the head the judge examined ("" = the round's)
@@ -43923,6 +43980,10 @@ type RoundInput struct {
 	// marked late. A continue of a paused completion (KindContinue) carries
 	// it too, so its judge's reports are the same. nil = no completion.
 	Complete *Completion
+	// Earlier is what a refused round of the PR left that no judge has
+	// decided (earlier.go): the judge gets it beside this round's reports.
+	// nil = nothing.
+	Earlier *EarlierWork
 	// CIRed (with SameHead): the round is a CI follow-up: a check of the
 	// head failed after the judge of its last review was prompted, so that
 	// review did not see it. The judge decides each failed check of the
@@ -44139,6 +44200,9 @@ type RoundResult struct {
 	// out: the replies and comments it re-decided are those it could read
 	// then (zero: no judge prompt).
 	JudgePromptedAt time.Time
+	// Earlier: the judge's prompt carried what a refused round left
+	// (RoundInput.Earlier), so a review it posted decided it.
+	Earlier bool
 	// NoApproval is why the judge's prompt asked for a COMMENT where its
 	// identity would approve a clean review: the approval's gates refused
 	// it (RoundInput.NoApproval, or CIGate's refusal when the prompt was
@@ -45916,6 +45980,16 @@ is refused (ErrRefused). The package is a leaf on the standard library.
 CONSTANTS
 
 const (
+	KeepFiles = 60        // files at most
+	KeepFile  = 64 << 10  // bytes of one file: a larger one is left
+	KeepTotal = 512 << 10 // bytes of all of them
+
+)
+    What Keep takes of a folder: small text files, the newest first, so the
+    copy stays small whatever an agent left (a build, a browser's profile,
+    a copy of the repository).
+
+const (
 	PhaseBegin   = "begin"
 	PhaseOK      = "ok"
 	PhaseFail    = "fail"
@@ -45986,6 +46060,10 @@ var ErrHeld = errors.New("scratch: the daemon holds its removals back (a drain)"
     ErrHeld is a removal that the daemon's Work held back: nothing of it was
     removed, and a sweep begins no removal more in its pass.
 
+var ErrNotRegular = errors.New("no regular file within the limit")
+    ErrNotRegular is ReadRegular's answer for what is no regular file (a
+    symlink, a FIFO) or holds more than its limit.
+
 var ErrRefused = errors.New("scratch: refused")
     ErrRefused is the error of a path outside a root this package checked,
     a root that is a symlink or not named .ms/<name>, or a folder that is a
@@ -46016,6 +46094,11 @@ func ID(checkout, role string) string
     sha256 of the cleaned checkout path and the role, the same for every round
     and every pane of the role there.
 
+func ReadRegular(r *os.Root, name string, limit int64) ([]byte, error)
+    ReadRegular reads file name of r, at most limit bytes: a regular file
+    itself, never what a symlink points at, and with no wait on a FIFO that an
+    agent puts in its place meanwhile.
+
 func RemoveReportFolder(dir string, f Folder, w Work, steps Steps) error
     RemoveReportFolder removes f, one of AgentFolders' of report folder dir,
     through an os.Root on dir (a symlink is removed as a link), with its steps,
@@ -46027,6 +46110,10 @@ func Size(dir string) int64
     below it (doctor's sizes of the roots and the report folders); 0 for a dir
     that is not there.
 
+func WriteNew(r *os.Root, name string, b []byte) error
+    WriteNew writes b to file name of r as a new file (0600): what has the name,
+    a symlink included, goes first, so nothing it points at is written.
+
 
 TYPES
 
@@ -46036,6 +46123,13 @@ type Folder struct {
 }
     Folder is an agent's folder in a round's report folder: its name there,
     its path and its size.
+
+type Kept struct {
+	Files []string
+	Bytes int64
+}
+    Kept is what Keep copied: the files' paths below the folder, the newest
+    first, and their bytes.
 
 type Space struct {
 	// Has unexported fields.
@@ -46103,6 +46197,18 @@ func (s *Space) Gen(dir string) uint64
 func (s *Space) Held(dir string) bool
     Held reports whether this process handed dir out (Ensure) and has not
     removed it since.
+
+func (s *Space) Keep(dir, to, name string, since time.Time, clean func(string) string) (Kept, error)
+    Keep copies what an agent wrote by hand in dir, a folder of this space's,
+    to the folder name of report folder to, which must not be there: the newest
+    small text files written since since (what an earlier tidy could not
+    remove is another round's, or another pull request's; KeepFiles, KeepFile,
+    KeepTotal), at their paths below dir, each passed through clean, with no
+    execute bit. No symlink is followed on either side, and no file or directory
+    whose name starts with a dot is read (a .env, a .git). In a checkout an
+    agent made in dir (a directory that holds a .git), only what is newer than
+    the checkout counts: the rest is the repository. A dir that is not there,
+    or holds nothing to keep, copies nothing and makes no folder.
 
 func (s *Space) Name() string
     Name is the space's root name ("" for a nil space).

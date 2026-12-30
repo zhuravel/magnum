@@ -83,6 +83,7 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 	rd.mu.Lock()
 	rd.res.JudgePromptedAt = rd.r.now() // the threads and comments it re-decides are those up to now
 	rd.mu.Unlock()
+	rd.addEarlier(ctx, &jd) // earlier.go
 	rd.addThreads(ctx, &jd)
 	rd.addDeltaCheck(ctx, &jd)
 	if err := rd.addFactoryRound(ctx, &jd); err != nil { // factory_round.go: a local check never judges alone without it
@@ -106,6 +107,7 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 		rd.finishRun(ctx, run.ID, store.RunFailed, OutcomeError, err.Error())
 		return rd.done(ctx, OutcomeError, fmt.Errorf("pipeline: judge prompt: %w", err))
 	}
+	rd.noteEarlier(jd, text)
 	msg := fmt.Sprintf("prompting %s (run %s, %s)", rd.judge.Name, run.ID, in.Kind)
 	if jd.Phase != "" {
 		msg = fmt.Sprintf("prompting %s for the candidates (run %s, %s; its own pass in %s)", rd.judge.Name, run.ID, in.Kind, agents.OwnFindingsFile)

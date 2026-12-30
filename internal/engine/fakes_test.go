@@ -27,6 +27,7 @@ import (
 	"github.com/zhuravel/magnum/internal/notify"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/pipeline"
+	"github.com/zhuravel/magnum/internal/scratch"
 	"github.com/zhuravel/magnum/internal/slots"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
@@ -1319,6 +1320,10 @@ type fakeAgents struct {
 	// call of calls, which the tests of the other calls compare whole.
 	tidied []int64
 	swept  [][]string
+	// scratchOf holds the files of each session's scratch folder, by name,
+	// which KeepScratch copies.
+	scratchOf map[int64]map[string]string
+	keptSince time.Time // the since of the last KeepScratch
 	// sweepGate, when set, holds each SweepScratch until it is closed, after
 	// a send on sweepStarted (when set).
 	sweepGate    chan struct{}
@@ -1332,6 +1337,28 @@ func (f *fakeAgents) TidyScratch(_ context.Context, pr store.PR) error {
 	defer f.mu.Unlock()
 	f.tidied = append(f.tidied, pr.ID)
 	return nil
+}
+
+// KeepScratch copies the files scratchOf holds for session id.
+func (f *fakeAgents) KeepScratch(_ context.Context, id int64, since time.Time, reports, name string) (scratch.Kept, error) {
+	f.mu.Lock()
+	files := f.scratchOf[id]
+	f.keptSince = since
+	f.mu.Unlock()
+	if len(files) == 0 {
+		return scratch.Kept{}, nil
+	}
+	if err := os.Mkdir(filepath.Join(reports, name), 0o700); err != nil {
+		return scratch.Kept{}, err
+	}
+	var kept scratch.Kept
+	for _, n := range slices.Sorted(maps.Keys(files)) {
+		if err := os.WriteFile(filepath.Join(reports, name, n), []byte(files[n]), 0o600); err != nil {
+			return kept, err
+		}
+		kept.Files, kept.Bytes = append(kept.Files, n), kept.Bytes+int64(len(files[n]))
+	}
+	return kept, nil
 }
 
 // SweepScratch notes the checkouts of a sweep and, with sweepGate, waits

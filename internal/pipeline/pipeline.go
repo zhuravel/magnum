@@ -407,6 +407,10 @@ type RoundInput struct {
 	// marked late. A continue of a paused completion (KindContinue) carries
 	// it too, so its judge's reports are the same. nil = no completion.
 	Complete *Completion
+	// Earlier is what a refused round of the PR left that no judge has
+	// decided (earlier.go): the judge gets it beside this round's reports.
+	// nil = nothing.
+	Earlier *EarlierWork
 	// CIRed (with SameHead): the round is a CI follow-up: a check of the
 	// head failed after the judge of its last review was prompted, so that
 	// review did not see it. The judge decides each failed check of the
@@ -698,6 +702,9 @@ type RoundResult struct {
 	// out: the replies and comments it re-decided are those it could read
 	// then (zero: no judge prompt).
 	JudgePromptedAt time.Time
+	// Earlier: the judge's prompt carried what a refused round left
+	// (RoundInput.Earlier), so a review it posted decided it.
+	Earlier bool
 	// NoApproval is why the judge's prompt asked for a COMMENT where its
 	// identity would approve a clean review: the approval's gates refused
 	// it (RoundInput.NoApproval, or CIGate's refusal when the prompt was
@@ -1238,6 +1245,9 @@ func (rd *round) newRun(ctx context.Context, role config.Role, kind string) (*st
 	return &run, nil
 }
 
+// staleSuffix is what setAsideStale adds to the name of a file it sets aside.
+const staleSuffix = ".prev"
+
 // setAsideStale renames report files a previous attempt on the same head left
 // behind to <name>.prev, so they are never read as this round's output, the
 // judge's own-pass file included. A continued round keeps the other roles'
@@ -1265,7 +1275,7 @@ func (rd *round) setAsideStale() error {
 			continue
 		}
 		if err == nil {
-			err = os.Rename(p, p+".prev")
+			err = os.Rename(p, p+staleSuffix)
 		}
 		if err != nil {
 			return fmt.Errorf("pipeline: set aside the stale %s: %w", name, err)

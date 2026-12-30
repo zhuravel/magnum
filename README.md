@@ -1226,8 +1226,11 @@ reads the earlier reviews and threads from GitHub. You have nothing to do. The P
 reviewed one as `rereview_pending`, an unreviewed one `queued`), keeps its slot and agents, and its next
 round starts at once: no re-review interval, daily cap or quiet hours hold it, the refused round is taken
 back from the cap, a refused full pass is followed by a full pass, and a review you asked for stays yours (a
-dry run stays one). A push that came after the refusal waits its quiet period; a mute, a snooze, a pin and `magnum
-pause` hold the round as ever. Only the refusal that newly flagged the PR does this, so a fallback judge that
+dry run stays one). What the refused round had finished is not lost: the next judge gets its reports
+(`codex-review`'s, and the Codex judge's own pass) as candidates to prove, and the small text files that judge
+left as unproven hints to read, until one review is posted with them (`round.earlier_kept` and
+`round.earlier_judged` in `magnum logs`). A push that came after the refusal waits its quiet period; a mute, a
+snooze, a pin and `magnum pause` hold the round as ever. Only the refusal that newly flagged the PR does this, so a fallback judge that
 fails retries as any round does. The row, its card and `magnum status` show the PR's ordinary state, with no
 flag and no toast; `r`, `R` and `magnum review` start the review and say `Claude reviews this one`, as the
 card does (`judge_note` in `tui --json`).

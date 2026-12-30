@@ -217,6 +217,7 @@ func (e *Engine) finish(ctx context.Context, job *roundJob, in pipeline.RoundInp
 		e.recordRoundNotes(ctx, job, in, res) // notes_record.go
 	}
 	e.noteStalemates(ctx, job.repo, pr, res) // stalemate.go
+	e.settleEarlier(ctx, job, in, res)       // earlier_work.go
 
 	// Role health → pauses of the roles' agent kinds (the round itself may
 	// have posted). A model limit never pauses a kind: the pipeline switched

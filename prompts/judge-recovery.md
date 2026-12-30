@@ -31,6 +31,7 @@ The head is unchanged (`{{.PreviousHeadShort}}`): re-read the replies and the co
 {{- end}}
 {{- template "threads-and-stops" .}}
 {{template "rebuttals" .}}
+{{- template "earlier-work" .}}
 {{- template "simplify" .}}
 {{- template "post-merge-rereview" .}}
 {{- template "hold-approval" .}}

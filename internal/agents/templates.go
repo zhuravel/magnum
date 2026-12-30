@@ -203,8 +203,13 @@ type Report struct {
 	// Late: a completion's report of a role the review it completes went
 	// without (pipeline.Completion), rendered as `<label> (late)` in
 	// `reports` and named in JudgeData.LateReports.
-	Late   bool
-	Detail string // why it is missing, e.g. "timed out after 40m"
+	Late bool
+	// Earlier is the head (7 characters) a report of an earlier round read
+	// that no judge decided (pipeline.EarlierWork), rendered as `<label>
+	// (earlier round, at <head>)` in `reports` and listed in
+	// JudgeData.EarlierReports; "" for a report of this round.
+	Earlier string
+	Detail  string // why it is missing, e.g. "timed out after 40m"
 	// Reason is Detail under its older name, for prompt files that still
 	// render `missing ({{.Reason}})`.
 	Reason string
@@ -332,8 +337,16 @@ type JudgeData struct {
 	// (pipeline.Completion.Since): a late claude-simplify report's proposals
 	// keep to the lines changed since it; "" = the lines the whole PR added
 	// or modified (a first review's round). Only with LateReports.
-	LateSince  string
-	ResultFile string // <report dir>/<the judge's output>, e.g. codex-judge.json
+	LateSince string
+	// EarlierReports are the Reports with an Earlier head (always derived):
+	// what the reviewers of a round finished that a refusal ended before its
+	// judge posted (pipeline.EarlierWork). EarlierFiles is the folder with
+	// what that round's judge left (probe scripts, notes; "" = none). Every
+	// judge prompt but the own pass renders both as one instruction (the
+	// block `earlier-work`): candidates to decide, and unproven hints.
+	EarlierReports []Report
+	EarlierFiles   string
+	ResultFile     string // <report dir>/<the judge's output>, e.g. codex-judge.json
 	// Magnum is the magnum executable the judge's post_review line runs
 	// (the daemon's own, absolute; "" = magnum on PATH). ReviewFile is
 	// where the judge writes the review it posts (<report dir>/review.json,
@@ -762,7 +775,7 @@ const OwnFindingsFile = "judge-own.md"
 // (JudgeData.EvidenceMap).
 const EvidenceFile = "evidence.json"
 
-// completed is d with its Reports (and LateReports), notes fields, PreviousHeadShort,
+// completed is d with its Reports (and LateReports, EarlierReports), notes fields, PreviousHeadShort,
 // post-review line, RelatedStack and simplification cap
 // (MaxSimplifications) completed (a copy; d is not modified).
 func (d *JudgeData) completed() JudgeData {
@@ -783,11 +796,14 @@ func (d *JudgeData) completed() JudgeData {
 		out.PostRepliesCommand = PostRepliesLine(out)
 	}
 	out.Reports = make([]Report, len(d.Reports))
-	out.LateReports = nil
+	out.LateReports, out.EarlierReports = nil, nil
 	for i, r := range d.Reports {
 		out.Reports[i] = r.completed()
 		if r.Late {
 			out.LateReports = append(out.LateReports, out.Reports[i].Label)
+		}
+		if r.Earlier != "" && !out.Reports[i].Missing {
+			out.EarlierReports = append(out.EarlierReports, out.Reports[i])
 		}
 	}
 	if out.NotesPath != "" {

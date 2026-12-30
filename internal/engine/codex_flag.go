@@ -473,6 +473,7 @@ func (e *Engine) onRefused(ctx context.Context, job *roundJob, pr store.PR, in p
 	if n := e.interruptPR(ctx, pr, &job.watch); n > 0 { // abort.go
 		e.log.Info("refused round: agents interrupted", "subject", subject, "agents", n)
 	}
+	e.keepRefused(context.WithoutCancel(ctx), job, f) // earlier_work.go: its agents stopped, their folders not emptied yet
 	e.keptApprovalFailed(ctx, job.repo, pr, f.Who()+" refused its round")
 	if next.atOnce {
 		e.refundRefused(ctx, job, res.Round)

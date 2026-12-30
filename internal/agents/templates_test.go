@@ -571,6 +571,18 @@ func TestRenderGolden(t *testing.T) {
 	completeSimplify.LateSince = "0011223344556677889900112233445566778899"
 	completeSimplifyFirst := completeSimplify
 	completeSimplifyFirst.LateSince = ""
+	// A round after one Codex refused (pipeline.EarlierWork): the finished
+	// report no judge decided, marked with the head it read, and the folder
+	// with what the refused judge left; on a new head with the refused
+	// judge's own pass too, on the unchanged head, and in a first review.
+	earlier := func(d JudgeData, more ...Report) JudgeData {
+		d.Reports = append(slices.Clone(d.Reports), append([]Report{{Role: "codex-review", Path: "/r/0011223/codex-review.md", Status: "ok", Earlier: "0011223"}}, more...)...)
+		d.EarlierFiles = "/r/0011223/refused-files"
+		return d
+	}
+	earlierOwn := earlier(judgeFixture(), Report{Role: "codex-judge", Label: "codex-judge's own pass", Path: "/r/0011223/judge-own.codex-judge.md", Status: "ok", Earlier: "0011223"})
+	earlierNoFiles := earlier(sameHead)
+	earlierNoFiles.EarlierFiles = ""
 	stopped := withNotes
 	stopped.StopThreads = 2
 
@@ -841,6 +853,9 @@ func TestRenderGolden(t *testing.T) {
 		{"judge_rereview_replies", "judge-rereview.md", replies},
 		{"judge_recovery_replies", "judge-recovery.md", replies},
 		{"judge_continue_replies", "judge-continue.md", replies},
+		{"judge_initial_earlier_work", "judge-initial.md", earlier(judgeFixture())},
+		{"judge_recovery_earlier_work", "judge-recovery.md", earlierOwn},
+		{"judge_rereview_earlier_work_same_head", "judge-rereview.md", earlierNoFiles},
 		{"judge_rereview_stop", "judge-rereview.md", stopped},
 		{"judge_initial", "judge-initial.md", judgeFixture()},
 		{"judge_initial_blind", "judge-initial.md", blindJudge},
