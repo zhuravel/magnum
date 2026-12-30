@@ -43,8 +43,8 @@ type CopyDatabases interface {
 var _ CopyDatabases = (*mysqlx.Client)(nil)
 
 // kindCopyResetDB is the kind of a copy's reset_db events in the agents
-// store: a claim's (an info row beside its step's rows) and QA's reload
-// before its server starts (begin, ok and fail rows).
+// store: a claim's (an info row beside its step's rows) and the reload of
+// QA or of a retake before its server starts (begin, ok and fail rows).
 const kindCopyResetDB = "factory.copy_reset_db"
 
 // SchemaGap is how a copy's development database lacks the code checked out
@@ -170,15 +170,50 @@ func (c *copySet) SchemaBehind(ctx context.Context, cp Copy) (SchemaGap, error) 
 }
 
 // ResetDB runs the repository's reset_db in task t's copy cp before its
-// server starts, because why (QA's reload, qa_schema.go): under the copy's
-// own lock, after the copy's guard (guard: no factory pane works in it, and
-// magnum's slot guard lets it go, so a person's agent or process in it holds
-// it), with begin, ok and fail events of kind factory.copy_reset_db in the
-// agents store. Each command has slots.ResetDBTimeout, and a run that MySQL
-// refused with 3730 recreates the copy's own databases and runs once more
-// (runResetDB). It returns the copy's databases, which reset_db loads, with
-// its error too (nil for a copy no [[factory.repo]] or slot has).
+// server starts, because why (QA's reload, qa_schema.go), after the copy's
+// guard (guard: no factory pane works in it, and magnum's slot guard lets it
+// go, so a person's agent or process in it holds it): resetForBoot.
 func (c *copySet) ResetDB(ctx context.Context, t registry.Task, cp Copy, why string) ([]string, error) {
+	return c.resetForBoot(ctx, cp, why, func(ctx context.Context, sl store.Slot, cp Copy) error {
+		pr, err := c.owner(ctx, t)
+		if err != nil {
+			return fmt.Errorf("reset_db in %s: %w", cp.Name, err)
+		}
+		return c.guard(ctx, t, pr, sl, cp)
+	})
+}
+
+// ResetFixDB is ResetDB in fix copy cp, which PR work w holds (a retake's
+// reload, retake_schema.go): with the work's owner row (fixOwnerOf) and the
+// guard of a fix claim's steps that move no HEAD (fixDataGuard, w's own
+// sessions as at a move: fixAtWork), so a person's agent or process in the
+// copy holds it, and commits its fixer left on HEAD do not. A copy that w
+// does not hold now is refused.
+func (c *copySet) ResetFixDB(ctx context.Context, w registry.PRWork, cp Copy, why string) ([]string, error) {
+	return c.resetForBoot(ctx, cp, why, func(ctx context.Context, sl store.Slot, cp Copy) error {
+		owner, err := c.fixOwnerOf(ctx, w.ID)
+		if err != nil {
+			return fmt.Errorf("reset_db in %s: %w", cp.Name, err)
+		}
+		switch held, err := c.st.SlotByPR(ctx, owner.ID); {
+		case errors.Is(err, store.ErrNotFound) || err == nil && held.ID != sl.ID:
+			return fmt.Errorf("reset_db in %s: %s does not hold it: %w", cp.Name, workKey(w), store.ErrConflict)
+		case err != nil:
+			return fmt.Errorf("reset_db in %s: %w", cp.Name, err)
+		}
+		return c.fixDataGuard(ctx, w, owner, sl, c.fixAtWork(w))
+	})
+}
+
+// resetForBoot runs the repository's reset_db in copy cp before its server
+// starts, because why: under the copy's own lock, after guard, with begin,
+// ok and fail events of kind factory.copy_reset_db in the agents store. Each
+// command has slots.ResetDBTimeout, and a run that MySQL refused with 3730
+// recreates the copy's own databases and runs once more (runResetDB). It
+// returns the copy's databases, which reset_db loads, with its error too
+// (nil for a copy no [[factory.repo]] or slot has).
+func (c *copySet) resetForBoot(ctx context.Context, cp Copy, why string,
+	guard func(ctx context.Context, sl store.Slot, cp Copy) error) ([]string, error) {
 	repo, n, ok := c.repoOf(cp.Name)
 	if !ok {
 		return nil, fmt.Errorf("reset_db in %s: no [[factory.repo]] has that copy", cp.Name)
@@ -193,13 +228,9 @@ func (c *copySet) ResetDB(ctx context.Context, t registry.Task, cp Copy, why str
 	}
 	cp.Env = copyEnv(repo, n)
 	cp.Path = cmp.Or(cp.Path, sl.Path, repo.Pool().Path(n))
-	pr, err := c.owner(ctx, t)
-	if err != nil {
-		return dbs, fmt.Errorf("reset_db in %s: %w", cp.Name, err)
-	}
 	unlock := c.lockCopy(cp.Name)
 	defer unlock()
-	if err := c.guard(ctx, t, pr, sl, cp); err != nil {
+	if err := guard(ctx, sl, cp); err != nil {
 		return dbs, err
 	}
 	c.phase(ctx, cp.Name, kindCopyResetDB, store.PhaseBegin, why)

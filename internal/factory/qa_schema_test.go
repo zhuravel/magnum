@@ -30,10 +30,21 @@ func (f *fakeCopies) SchemaBehind(_ context.Context, c Copy) (SchemaGap, error) 
 
 // ResetDB records the reload, runs onReset, and answers the next of
 // resetErrs (nil once they run out) with resetDBs; a reload that ran meets
-// the check: the copy lacks nothing after it.
-func (f *fakeCopies) ResetDB(_ context.Context, _ registry.Task, c Copy, why string) ([]string, error) {
+// the check: the copy lacks nothing after it. While resetBlock is set it
+// waits for it to close, or ends with its context.
+func (f *fakeCopies) ResetDB(ctx context.Context, _ registry.Task, c Copy, why string) ([]string, error) {
 	f.mu.Lock()
 	f.resets = append(f.resets, c.Name+": "+why)
+	block := f.resetBlock
+	f.mu.Unlock()
+	if block != nil {
+		select {
+		case <-block:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	f.mu.Lock()
 	var err error
 	if len(f.resetErrs) > 0 {
 		err, f.resetErrs = f.resetErrs[0], f.resetErrs[1:]
@@ -49,7 +60,15 @@ func (f *fakeCopies) ResetDB(_ context.Context, _ registry.Task, c Copy, why str
 	return dbs, err
 }
 
-// reloads are the reloads ResetDB ran, "<copy>: <why>".
+// ResetFixDB is ResetDB in a fix copy, for PR work w, which it records.
+func (f *fakeCopies) ResetFixDB(ctx context.Context, w registry.PRWork, c Copy, why string) ([]string, error) {
+	f.mu.Lock()
+	f.fix.resets = append(f.fix.resets, w.ID)
+	f.mu.Unlock()
+	return f.ResetDB(ctx, registry.Task{}, c, why)
+}
+
+// reloads are the reloads ResetDB and ResetFixDB ran, "<copy>: <why>".
 func (f *fakeCopies) reloads() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -93,19 +112,19 @@ const railsPending = "ActiveRecord::PendingMigrationError: You have 7 pending mi
 
 // appendLog appends text to copy name's server log, as its server writes
 // it.
-func (r *qaRig) appendLog(name, text string) {
-	r.t.Helper()
-	path := serverLogIn(r.layout.Logs(), name)
+func (h *harness) appendLog(name, text string) {
+	h.t.Helper()
+	path := serverLogIn(h.layout.Logs(), name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		r.t.Fatal(err)
+		h.t.Fatal(err)
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		r.t.Fatal(err)
+		h.t.Fatal(err)
 	}
 	defer f.Close()
 	if _, err := f.WriteString(text); err != nil {
-		r.t.Fatal(err)
+		h.t.Fatal(err)
 	}
 }
 
@@ -113,19 +132,19 @@ func (r *qaRig) appendLog(name, text string) {
 // are stale write Rails' refusal of pending migrations to its log and end
 // before it answers. A reload freshens them unless keep is set (a migration
 // the code adds without its schema dump stays pending after one).
-func (r *qaRig) staleDatabases(keep bool) *atomic.Bool {
+func (h *harness) staleDatabases(keep bool) *atomic.Bool {
 	stale := &atomic.Bool{}
 	stale.Store(true)
-	r.copies.mu.Lock()
-	defer r.copies.mu.Unlock()
-	r.copies.resetDBs = qaDBs
-	r.copies.onStart = func(c Copy) { // under the fake's lock
+	h.copies.mu.Lock()
+	defer h.copies.mu.Unlock()
+	h.copies.resetDBs = qaDBs
+	h.copies.onStart = func(c Copy) { // under the fake's lock
 		if stale.Load() {
-			r.appendLog(c.Name, "=> Booting Puma\n"+railsPending+"Exiting\n")
-			r.copies.endAtStart++
+			h.appendLog(c.Name, "=> Booting Puma\n"+railsPending+"Exiting\n")
+			h.copies.endAtStart++
 		}
 	}
-	r.copies.onReset = func(Copy) {
+	h.copies.onReset = func(Copy) {
 		if !keep {
 			stale.Store(false)
 		}

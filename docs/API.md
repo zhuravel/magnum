@@ -21574,6 +21574,7 @@ type Copies interface {
 	StopServer(ctx context.Context, c Copy) error
 	SchemaBehind(ctx context.Context, c Copy) (SchemaGap, error)
 	ResetDB(ctx context.Context, t registry.Task, c Copy, why string) ([]string, error)
+	ResetFixDB(ctx context.Context, w registry.PRWork, c Copy, why string) ([]string, error)
 	ServerRunning(ctx context.Context, c Copy) (bool, error)
 	StartBrowser(ctx context.Context, c Copy, dir string) (cdp string, err error)
 	StopBrowser(ctx context.Context, c Copy) error

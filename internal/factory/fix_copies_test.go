@@ -57,6 +57,9 @@ type fakeFixes struct {
 	// recreates says, for each claim, whether it carried your ask to
 	// recreate the fix copy's databases (fixwork.Ledger.Recreate).
 	recreates []bool
+	// resets are the PR works whose fix copies' databases ResetFixDB
+	// reloaded, in order.
+	resets []int64
 	// kept are the commits the next release answers that it kept, once,
 	// moveKept the ones the next move does (beside its error too, as a
 	// guard that kept and then failed), and keptRefs the kept refs a main

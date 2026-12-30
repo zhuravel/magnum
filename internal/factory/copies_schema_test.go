@@ -169,6 +169,83 @@ func TestTheCopysReloadBeforeQAGoesThroughItsGuard(t *testing.T) {
 	}
 }
 
+// A retake's reload of a fix copy has the copy's own owner and guard: the
+// fixer's commit on its HEAD, on no remote, does not hold it and stays; the
+// PR's fixer at work, you in its pane and your console in the copy each do,
+// with nothing reloaded; and no other PR's work reloads a copy it does not
+// hold. Once nobody is in it, reset_db runs with its begin and ok rows.
+// Mutant: a task's owner and guard, which know no fix work's sessions.
+func TestARetakesReloadOfAFixCopyGoesThroughTheFixWorksGuard(t *testing.T) {
+	r := newFixRig(t, 1, 2)
+	r.pushPR(r.origin, 7, "fix.txt", "v1\n")
+	r.pushPR(r.origin, 8, "other.txt", "v1\n")
+	w, other := r.prWork("talkable/talkable", 7), r.prWork("talkable/talkable", 8)
+	fc := r.claimFix(w)
+	cp := Copy{Name: fc.Name, Path: fc.Path, Number: fc.Number}
+	mine := r.commit(fc.Path, "fix.txt", "v2\n")
+	owner, err := r.c.fixOwnerOf(r.ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.CreateSession(r.ctx, store.Session{PRID: owner.ID, Role: "fx-fixer", State: store.SessionLive, Cwd: new(fc.Path)}); err != nil {
+		t.Fatal(err)
+	}
+	why := fc.Name + "'s server refused to boot with pending migrations: reset_db, then its server starts once more"
+	loads := func() int { return len(r.calls("bin/rails db:schema:load", fc.Path)) }
+	before := loads()
+
+	if _, err := r.c.ResetFixDB(r.ctx, other, cp, why); err == nil || claimWaitWhat(err) != "" {
+		t.Fatalf("ResetFixDB for a PR with no copy = %v, want it refused", err)
+	}
+	if _, err := r.c.fixOwner(r.ctx, other, fc.Head); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(which string) {
+		t.Helper()
+		if _, err := r.c.ResetFixDB(r.ctx, other, cp, why); !errors.Is(err, store.ErrConflict) || !strings.Contains(err.Error(), "talkable/talkable#8 does not hold it") {
+			t.Fatalf("ResetFixDB for a PR's work with %s = %v, want it refused", which, err)
+		}
+	}
+	refused("no copy")
+	if theirs := r.claimFix(other); theirs.Name == fc.Name {
+		t.Fatalf("both PRs hold %s", fc.Name)
+	}
+	refused("a copy of its own")
+	for _, you := range []bool{false, true} {
+		r.setFixAtWork("fx-fixer", you)
+		if _, err := r.c.ResetFixDB(r.ctx, w, cp, why); !errors.Is(err, ErrPaneInCopy) || claimWaitWhat(err) == "" {
+			t.Fatalf("ResetFixDB with the fixer at work (you in its pane: %v) = %v, want a wait on it", you, err)
+		}
+	}
+	r.setFixAtWork("", false)
+	r.yourHerdr.pane("w1", "w1:p2", filepath.Join(fc.Path, "app"), "", herdr.Process{PID: 77, Name: "ruby", Cmdline: "bin/rails console"})
+	if _, err := r.c.ResetFixDB(r.ctx, w, cp, why); !strings.HasPrefix(claimWaitWhat(err), "held: "+slots.HoldForegroundProcess) {
+		t.Fatalf("ResetFixDB = %v, want the guard's hold for your console", err)
+	}
+	if n := loads() - before; n != 0 {
+		t.Fatalf("reset_db ran %d times while the copy was held, want none", n)
+	}
+	r.yourHerdr.mu.Lock()
+	r.yourHerdr.snap = herdr.Snapshot{}
+	r.yourHerdr.mu.Unlock()
+
+	dbs, err := r.c.ResetFixDB(r.ctx, w, cp, why)
+	if err != nil || !slices.Equal(dbs, []string{"talkable_development__" + fc.Name, "talkable_test__" + fc.Name}) {
+		t.Fatalf("ResetFixDB = %v, %v; want the copy's databases", dbs, err)
+	}
+	if n := loads() - before; n != 1 {
+		t.Fatalf("reset_db ran %d times, want once", n)
+	}
+	if got, _ := r.head(fc.Path); got != mine {
+		t.Fatalf("%s is at %s after the reload, want the fixer's commit %s still on HEAD", fc.Name, got, mine)
+	}
+	if evs := r.resetEvents(fc.Name); !slices.Contains(evs, "begin: "+why) || !slices.ContainsFunc(evs, func(s string) bool {
+		return strings.HasPrefix(s, "ok: reset_db loaded "+strings.Join(dbs, ", ")+" in "+fc.Name)
+	}) {
+		t.Fatalf("reset_db events %q, want its begin and ok rows", evs)
+	}
+}
+
 // A read of the database's migrations that fails fails the claim's step, as
 // foreignSchema's does: the next claim reads again.
 func TestAFailedReadOfTheMigrationsFailsTheClaim(t *testing.T) {

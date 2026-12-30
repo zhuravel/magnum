@@ -15,7 +15,8 @@ package factory
 // qaBootFailed). A run reloads once: a boot that fails so after its reload
 // is QA that could not run, naming the reload, the databases and the log.
 // A daemon start of this build lets a task go on once that QA stopped so
-// before it (repairQASchema).
+// before it (repairQASchema). A retake's walk reloads its fix copy with the
+// same check, net and words (retake_schema.go).
 
 import (
 	"bytes"
@@ -58,7 +59,8 @@ const (
 var qaPendingWords = [][]byte{[]byte("pending migration"), []byte("migrations are pending")}
 
 // qaReset is a QA run's one reload of its copy's databases (qa-run.json's
-// reset_db): why it ran, and the databases reset_db loaded.
+// reset_db), or a retake's pass's (retake.json's): why it ran, and the
+// databases reset_db loaded.
 type qaReset struct {
 	Why       string   `json:"why"`
 	Databases []string `json:"databases,omitempty"`
@@ -74,38 +76,51 @@ type qaReloadWait struct {
 }
 
 // qaReloadDue is why run's QA reloads copy c's databases before its server
-// starts ("" for no reload): none once the run's one reload ran
-// (qa-run.json's reset_db) or for a repository with no reset_db; else the
-// net's words once a boot failed with pending migrations (reset_db_due),
-// else the check of the copy's development database (Copies.SchemaBehind,
-// one query, on the loop within qaSchemaReadCap) when it lacks some of the
-// code's migrations or has no schema_migrations. A read that fails ends
-// nothing: the boot goes ahead, and the net decides.
+// starts ("" for no reload: bootReloadDue). A read that fails is an event.
 func (e *Engine) qaReloadDue(ctx context.Context, t registry.Task, c Copy, repo config.FactoryRepo, run qaRun) string {
+	why, err := e.bootReloadDue(ctx, c, repo, run.ResetDB, run.ResetDBDue)
+	if err != nil {
+		e.log.Warn("read a copy's migrations before its QA boot; the boot goes ahead", "task", t.ID, "copy", c.Name, "err", err)
+		e.event(ctx, t.ID, "qa", registry.PhaseInfo, fmt.Sprintf("run %d: %s", run.N, qaUnreadWords(c.Name, err)))
+	}
+	return why
+}
+
+// bootReloadDue is why copy c's databases are reloaded before its server
+// starts ("" for no reload): none once the one reload ran (ran) or for a
+// repository with no reset_db; else due, the words of a reload asked for
+// already (the net's, once a boot failed with pending migrations), else the
+// check of the copy's development database (Copies.SchemaBehind, one query,
+// on the loop within qaSchemaReadCap) when it lacks some of the code's
+// migrations or has no schema_migrations. A read that fails ends nothing:
+// the boot goes ahead, and the net decides.
+func (e *Engine) bootReloadDue(ctx context.Context, c Copy, repo config.FactoryRepo, ran *qaReset, due string) (string, error) {
 	switch {
-	case run.ResetDB != nil || len(repo.ResetDB) == 0:
-		return ""
-	case run.ResetDBDue != "":
-		return run.ResetDBDue
+	case ran != nil || len(repo.ResetDB) == 0:
+		return "", nil
+	case due != "":
+		return due, nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, qaSchemaReadCap)
 	defer cancel()
 	gap, err := e.d.Copies.SchemaBehind(rctx, c)
-	if err != nil {
-		e.log.Warn("read a copy's migrations before its QA boot; the boot goes ahead", "task", t.ID, "copy", c.Name, "err", err)
-		e.event(ctx, t.ID, "qa", registry.PhaseInfo, fmt.Sprintf("run %d: the migrations of %s's development database could not be read "+
-			"(%s); its server starts, and a boot that fails with pending migrations reloads its databases", run.N, c.Name,
-			textx.Clip(textx.FirstLine(scrub.Text(err.Error())), qaWhyRunes)))
-		return ""
-	}
 	switch {
+	case err != nil:
+		return "", err
 	case gap.Missing == 0:
-		return ""
+		return "", nil
 	case gap.Absent:
-		return fmt.Sprintf("%s's development database %s: reset_db before its server starts", c.Name, gap.lacks())
+		return fmt.Sprintf("%s's development database %s: reset_db before its server starts", c.Name, gap.lacks()), nil
 	}
 	return fmt.Sprintf("%s's development database lacked %d of the code's migrations (newest %s): reset_db before its server starts",
-		c.Name, gap.Missing, gap.Newest)
+		c.Name, gap.Missing, gap.Newest), nil
+}
+
+// qaUnreadWords says that the check of copy name's development database
+// failed (err), and what the boot does then.
+func qaUnreadWords(name string, err error) string {
+	return fmt.Sprintf("the migrations of %s's development database could not be read (%s); its server starts, and a boot that fails "+
+		"with pending migrations reloads its databases", name, textx.Clip(textx.FirstLine(scrub.Text(err.Error())), qaWhyRunes))
 }
 
 // qaNetWords is why a run reloads copy name's databases after a boot that
@@ -139,16 +154,23 @@ func (e *Engine) startQAReload(ctx context.Context, t registry.Task, c Copy, ses
 	e.bg.Go(func() {
 		defer close(done)
 		defer cancel()
-		defer func() {
-			if p := recover(); p != nil {
-				msg := textx.Clip(strings.Join(strings.Fields(scrub.Text(fmt.Sprint(p))), " "), panicRunes)
-				e.log.Error("panic in a QA run's reset_db; the daemon goes on", "task", t.ID, "panic", msg, "stack", execx.Redact(string(debug.Stack())))
-				sess.reloadErr = errors.New("its reset_db panicked: " + msg)
-			}
-		}()
-		sess.reloadDBs, sess.reloadErr = e.d.Copies.ResetDB(rctx, t, c, why)
+		sess.reloadDBs, sess.reloadErr = e.bootReload(c.Name, func() ([]string, error) { return e.d.Copies.ResetDB(rctx, t, c, why) })
 	})
 	return nil
+}
+
+// bootReload runs reset, the reload of copy name's databases before its
+// server starts, off the loop, and answers what it did: a panic in it is
+// its error.
+func (e *Engine) bootReload(name string, reset func() ([]string, error)) (dbs []string, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			msg := textx.Clip(strings.Join(strings.Fields(scrub.Text(fmt.Sprint(p))), " "), panicRunes)
+			e.log.Error("panic in a copy's reset_db; the daemon goes on", "copy", name, "panic", msg, "stack", execx.Redact(string(debug.Stack())))
+			err = errors.New("its reset_db panicked: " + msg)
+		}
+	}()
+	return reset()
 }
 
 // qaReloadEnded takes the end of session sess's reload. One the copy's
@@ -172,8 +194,7 @@ func (e *Engine) qaReloadEnded(ctx context.Context, t registry.Task, c Copy, ses
 			return heldError{who: waitCopy, what: what}
 		}
 		delete(e.qaReloadWaits, t.ID)
-		return e.qaUnavailable(ctx, t, run, fmt.Sprintf("reset_db of %s in %s failed before its server started: %s",
-			qaDatabases(c.Name, sess.reloadDBs), c.Name, textx.Clip(textx.FirstLine(scrub.Text(err.Error())), qaWhyRunes)))
+		return e.qaUnavailable(ctx, t, run, qaResetFailedWhy(c.Name, sess.reloadDBs, err))
 	}
 	delete(e.qaReloadWaits, t.ID)
 	took := e.now().Sub(sess.reloadFrom)
@@ -191,9 +212,17 @@ func (e *Engine) qaReloadEnded(ctx context.Context, t registry.Task, c Copy, ses
 	return e.bootQASession(ctx, t, c, sess)
 }
 
-// qaStillPendingWhy is why QA could not run when copy name's server still
-// refused to boot with pending migrations after the run's reload, reset (its
-// log at log): what a reload cannot load, and what to do before a retry.
+// qaResetFailedWhy is why copy name's server did not start: the reload of
+// its databases dbs before it failed (err).
+func qaResetFailedWhy(name string, dbs []string, err error) string {
+	return fmt.Sprintf("reset_db of %s in %s failed before its server started: %s", qaDatabases(name, dbs), name,
+		textx.Clip(textx.FirstLine(scrub.Text(err.Error())), qaWhyRunes))
+}
+
+// qaStillPendingWhy is why QA could not run (or a retake) when copy name's
+// server still refused to boot with pending migrations after its reload,
+// reset (its log at log): what a reload cannot load, and what to do before a
+// retry.
 func qaStillPendingWhy(name string, reset qaReset, log string) string {
 	return fmt.Sprintf("%s's server still refused to boot with pending migrations after reset_db loaded %s; its log is %s. "+
 		"A migration the code adds without its schema dump stays pending after a reload: dump it into its database's schema file, "+
@@ -201,14 +230,14 @@ func qaStillPendingWhy(name string, reset qaReset, log string) string {
 }
 
 // qaReloadNote is what the reason of QA that could not run after a failed
-// boot, why, adds for a run whose reload ran: the reload and its databases,
-// and the server's log at log when why does not name it ("" for a run with
-// no reload).
-func qaReloadNote(run qaRun, why, log string) string {
-	if run.ResetDB == nil {
+// boot, why, adds for a run whose reload ran (reset): the reload and its
+// databases, and the server's log at log when why does not name it ("" for a
+// run with no reload).
+func qaReloadNote(reset *qaReset, why, log string) string {
+	if reset == nil {
 		return ""
 	}
-	note := "; reset_db loaded " + qaDatabases("the copy", run.ResetDB.Databases) + " before its boot"
+	note := "; reset_db loaded " + qaDatabases("the copy", reset.Databases) + " before its boot"
 	if !strings.Contains(why, log) {
 		note += "; its log is " + log
 	}

@@ -207,13 +207,20 @@ func (r *retakeRig) staleTurn(entries ...string) registry.PRWork {
 // clean, idle.
 func (r *retakeRig) endsClean(w registry.PRWork) {
 	r.t.Helper()
-	ref := r.inReview(w)
-	r.reviewSays(7002, "talkable", reReviewBody())
-	r.reReviewKeeps(ref, 7002, "APPROVE", [4]int{}, [4]int{})
+	r.reviewedClean(w)
 	r.fixTick()
 	if got := r.work(w.ID); got.Phase != registry.PRWorkIdle {
 		r.t.Fatalf("the loop is %s, want it ended idle", got.Phase)
 	}
+}
+
+// reviewedClean is magnum's re-review of the push that finds nothing: the
+// next tick ends the loop.
+func (r *retakeRig) reviewedClean(w registry.PRWork) {
+	r.t.Helper()
+	ref := r.inReview(w)
+	r.reviewSays(7002, "talkable", reReviewBody())
+	r.reReviewKeeps(ref, 7002, "APPROVE", [4]int{}, [4]int{})
 }
 
 // retake is PR work w's retake record, which must read.

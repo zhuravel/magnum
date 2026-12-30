@@ -22,7 +22,9 @@ package factory
 //     the retake began gets the same alert when its walk would start.
 //   - The walk: in the fix copy at the PR's head, the copy's server boots
 //     (one more boot in the pass, then two more passes, after 15 minutes
-//     and an hour), the factory's Chrome starts, and fx-qa-retake captures
+//     and an hour; a copy whose databases lack the code's migrations is
+//     reloaded first, once in the pass: retake_schema.go), the factory's
+//     Chrome starts, and fx-qa-retake captures
 //     each image's page and state on the fix row (Runtime.AskFix) from
 //     images.json, the factory's file of ids, paths and states, never PR
 //     text. Its verdict is the QA verdict, one page per image by its token;
@@ -195,6 +197,11 @@ type retakeRecord struct {
 	Carry   bool         `json:"carry,omitempty"`
 	Why     string       `json:"why,omitempty"`
 	At      time.Time    `json:"at"`
+	// The pass's one reload of its fix copy's databases (retake_schema.go):
+	// the one that ran, and why one is due, from before it starts until it
+	// ran.
+	ResetDB    *qaReset `json:"reset_db,omitempty"`
+	ResetDBDue string   `json:"reset_db_due,omitempty"`
 }
 
 // retakeShot is one image of a retake: its URL in the description, its
@@ -231,7 +238,9 @@ type retakeRun struct {
 // browser and its ask (asked once the walker was asked, askErr its
 // failure, askN the ask's number: an ask that returns after its walk ended
 // sets neither), and what it releases: the QA lock, the heavy slot, the
-// drain's work item.
+// drain's work item. booted says that its boot started the server, whose log
+// was logFrom bytes long before; reload is set on a session that reloads the
+// copy's databases instead, whose done closes when the reload ends.
 type retakeSession struct {
 	server, walker Copy
 	cap            time.Duration
@@ -246,6 +255,9 @@ type retakeSession struct {
 	release        func()
 	unlock         func()
 	endWork        func()
+	booted         bool
+	logFrom        int64
+	reload         *retakeReload
 }
 
 // retakeKey is the key of a retake's words: the PR's.
@@ -577,6 +589,7 @@ func (e *Engine) retakeMovedHead(ctx context.Context, w registry.PRWork, rec *re
 	rec.Moves++
 	rec.Head, rec.Step, rec.Run, rec.Next, rec.Notes = head, retakeWalk, nil, time.Time{}, ""
 	rec.Boots, rec.Walks, rec.Uploads, rec.Passes = 0, 0, 0, 0
+	rec.ResetDB, rec.ResetDBDue = nil, "" // the new head's schema files are others
 	for i := range rec.Shots {
 		if s := &rec.Shots[i]; s.open() {
 			s.Shot, s.New = "", ""
@@ -606,7 +619,11 @@ func (e *Engine) retakeWalkStep(ctx context.Context, w registry.PRWork, rec *ret
 	select {
 	case <-sess.done:
 	default:
-		return // its boot runs
+		return // its boot or its reload runs
+	}
+	if sess.reload != nil {
+		e.retakeReloadEnded(ctx, w, rec, sess)
+		return
 	}
 	e.retakeMu.Lock()
 	ready, berr, browser, asked, askErr := sess.ready, sess.err, sess.browser, sess.asked, sess.askErr
@@ -617,7 +634,7 @@ func (e *Engine) retakeWalkStep(ctx context.Context, w registry.PRWork, rec *ret
 	case !browser:
 		e.retakeAsk(ctx, w, rec, sess)
 	case askErr != nil && retakeAskWaits(askErr):
-		e.retakeAskHeld(ctx, w, rec, askErr)
+		e.retakeHeld(ctx, w, rec, askErr)
 	case askErr != nil:
 		e.retakeWalkFailed(ctx, w, rec, sess, "the walker did not start: "+textx.Clip(textx.FirstLine(scrub.Text(askErr.Error())), retakeWhyRunes), "")
 	case asked:
@@ -637,13 +654,16 @@ func retakeAskWaits(err error) bool {
 	return wait || errors.Is(err, runtime.ErrDraining) || errors.Is(err, agents.ErrHumanActive) || errors.Is(err, agents.ErrBusy)
 }
 
-// retakeAskHeld takes an ask of PR work w's walker that a hold of starts
-// stopped (why): no walk counts, the session (its server, browser, QA lock
-// and heavy slot) goes while the fix copy stays, and the walk starts again
-// after retakeHoldWait, said once.
-func (e *Engine) retakeAskHeld(ctx context.Context, w registry.PRWork, rec *retakeRecord, why error) {
+// retakeHeld takes a step of PR work w's walk that a hold stopped (why): an
+// ask of its walker that a hold of starts stopped, or a reload of the copy's
+// databases that its guard held. No walk and no pass counts, the session
+// (its server, browser, QA lock and heavy slot) goes while the fix copy
+// stays, and the walk starts again after retakeHoldWait, said once. The
+// release sweep may let the copy go meanwhile (retakeHoldsCopy), so a reload
+// that ran counts no more; one that is due stays due.
+func (e *Engine) retakeHeld(ctx context.Context, w registry.PRWork, rec *retakeRecord, why error) {
 	e.endRetakeSession(ctx, w, false)
-	rec.Run, rec.Boots, rec.Next = nil, 0, e.now().Add(retakeHoldWait).UTC()
+	rec.Run, rec.Boots, rec.ResetDB, rec.Next = nil, 0, nil, e.now().Add(retakeHoldWait).UTC()
 	e.saveRetake(w, rec)
 	e.fixNote(ctx, w, "retake: held: "+why.Error(), "the retake's walk waits: "+textx.Clip(textx.FirstLine(scrub.Text(why.Error())),
 		retakeWhyRunes))
@@ -652,7 +672,8 @@ func (e *Engine) retakeAskHeld(ctx context.Context, w registry.PRWork, rec *reta
 // startRetakeSession starts PR work w's walk: once no hold stops launches
 // and its fixer is parked, the fix copy (claimFix: the one the loop held,
 // or a claim at the PR's head), the machine's QA lock and a heavy slot,
-// then the copy's server and its boot, off the loop. Each wait is said once
+// then the reload of the copy's databases when one is due (retake_schema.go),
+// else the copy's server and its boot, off the loop. Each wait is said once
 // (fixNote) and tried again on the next tick. A repository that can no
 // longer run a retake (its [factory.repo.qa] or fix_copies gone in a config
 // edit since the retake began) fails it, with the copy let go.
@@ -691,6 +712,10 @@ func (e *Engine) startRetakeSession(ctx context.Context, w registry.PRWork, rec 
 		return
 	}
 	sess.server = Copy{Name: fc.Name, Path: fc.Path, Number: fc.Number, Port: fc.Port, Env: fc.Env}
+	if why := e.retakeReloadDue(ctx, w, rec, sess.server); why != "" {
+		e.startRetakeReload(ctx, w, rec, sess, why)
+		return
+	}
 	e.bootRetake(ctx, w, rec, sess)
 }
 
@@ -722,9 +747,10 @@ func (e *Engine) retakeHold(w registry.PRWork) (*retakeSession, string) {
 	return sess, ""
 }
 
-// bootRetake starts the server of session sess's fix copy and its boot,
-// off the loop: a port another server answers, or a server that does not
-// start, is a boot that failed.
+// bootRetake starts the server of session sess's fix copy (its log's size
+// noted first: the boot's own bytes start there) and its boot, off the loop:
+// a port another server answers, or a server that does not start, is a boot
+// that failed.
 func (e *Engine) bootRetake(ctx context.Context, w registry.PRWork, rec *retakeRecord, sess *retakeSession) {
 	fail := func(why string) { // sess.ready stays false
 		e.retakeMu.Lock()
@@ -760,6 +786,7 @@ func (e *Engine) bootRetake(ctx context.Context, w registry.PRWork, rec *retakeR
 	rec.Boots++
 	e.saveRetake(w, rec)
 	e.retakeNote(ctx, w, registry.PhaseBegin, fmt.Sprintf("starts %s's server, which has %s to answer %s", sess.server.Name, boot, ready))
+	sess.booted, sess.logFrom = true, qaLogSize(serverLogIn(e.d.Layout.Logs(), sess.server.Name))
 	if err := e.d.Copies.StartServer(ctx, sess.server); err != nil {
 		fail("the copy's server did not start: " + textx.Clip(textx.FirstLine(scrub.Text(err.Error())), retakeWhyRunes))
 		return
@@ -778,20 +805,26 @@ func (e *Engine) bootRetake(ctx context.Context, w registry.PRWork, rec *retakeR
 }
 
 // retakeBootFailed takes a boot of PR work w's walk that failed (berr):
-// one more boot in the pass, else the pass failed.
+// one more boot in the pass, else the pass failed. A boot that Rails refused
+// for pending migrations is the net's (retakePending).
 func (e *Engine) retakeBootFailed(ctx context.Context, w registry.PRWork, rec *retakeRecord, sess *retakeSession, berr error) {
 	why := "the copy's server did not answer"
 	if berr != nil {
 		why = textx.Clip(textx.FirstLine(scrub.Text(berr.Error())), retakeWhyRunes)
 	}
 	logs := serverLogIn(e.d.Layout.Logs(), sess.server.Name)
+	pending := e.retakePendingBoot(w, sess, logs) // read before the server stops
 	e.endRetakeSession(ctx, w, false)
+	if pending {
+		e.retakePending(ctx, w, rec, sess.server.Name, why, logs)
+		return
+	}
 	if rec.Boots < retakeBoots {
 		e.retakeNote(ctx, w, registry.PhaseFail, fmt.Sprintf("the server's boot %d failed (%s): it boots once more", rec.Boots, why))
 		e.saveRetake(w, rec)
 		return
 	}
-	e.retakePassFailed(ctx, w, rec, why, " (log: "+logs+")")
+	e.retakePassFailed(ctx, w, rec, why, qaReloadNote(rec.ResetDB, logs, logs)+" (log: "+logs+")")
 }
 
 // retakePassFailed ends a pass of PR work w's walk that failed (why, and
@@ -805,6 +838,7 @@ func (e *Engine) retakePassFailed(ctx context.Context, w registry.PRWork, rec *r
 		e.failRetake(ctx, w, rec, why+more)
 		return
 	}
+	rec.ResetDB, rec.ResetDBDue = nil, "" // the next pass claims a copy again
 	wait := retakePassWaits[rec.Passes-1]
 	rec.Next = e.now().Add(wait).UTC()
 	e.saveRetake(w, rec)

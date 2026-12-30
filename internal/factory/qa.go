@@ -1431,7 +1431,7 @@ func (e *Engine) qaBootFailed(ctx context.Context, t registry.Task, c Copy, sess
 	case pending:
 		run.ResetDBDue = qaNetWords(c.Name)
 	case run.BootTries >= qaBootMore:
-		return e.qaUnavailable(ctx, t, run, why+qaReloadNote(run, why, log))
+		return e.qaUnavailable(ctx, t, run, why+qaReloadNote(run.ResetDB, why, log))
 	}
 	run.BootTries++
 	run.Started = time.Time{} // no server runs until the next start

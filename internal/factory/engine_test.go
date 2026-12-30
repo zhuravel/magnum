@@ -1247,14 +1247,16 @@ type fakeCopies struct {
 	// gapReads counts its reads; resets name the copies ResetDB ran in, with
 	// its why ("<copy>: <why>"), resetErrs are what the next ResetDB calls
 	// return, one each (nil once they run out), resetDBs the databases it
-	// names, and onReset runs at each reset.
-	gaps      map[string]SchemaGap
-	gapErr    error
-	gapReads  int
-	resets    []string
-	resetErrs []error
-	resetDBs  []string
-	onReset   func(c Copy)
+	// names, onReset runs at each reset, and resetBlock holds each one until
+	// it closes or the reset's context ends.
+	gaps       map[string]SchemaGap
+	gapErr     error
+	gapReads   int
+	resets     []string
+	resetErrs  []error
+	resetDBs   []string
+	onReset    func(c Copy)
+	resetBlock chan struct{}
 	// onStart runs at each StartServer, after its record (a test's server
 	// log).
 	onStart func(c Copy)

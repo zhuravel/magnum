@@ -51570,6 +51570,34 @@ beside calls alone, and the raise's words come before the call's, so the raise h
   fault, gives way to the error after it. What a command says on stdout is not read: the error
   holds stderr only. Rejected: a longer tail of the output (the panic stood 70 lines before its end).
 
+### A retake reloads its fix copy's databases that lack the code's migrations (2026-12-30)
+
+- The failure: the retake of a PR's stale screenshots booted the server of the PR's fix copy, whose reporting database
+  lacked migrations. Rails in development refuses to boot then, so every boot of every pass failed the same way and the
+  retake ended failed. QA reloads such a copy ("A copy's development database that lacks the code's migrations is
+  reloaded before its server starts"). The retake has a boot of its own, which never did.
+- The change (`internal/factory/retake_schema.go`): the retake uses QA's check, net and words. Before the server starts,
+  a development database that lacks migrations of the code gets `reset_db` in the copy, off the loop. The check reads
+  the development database alone. So a boot that fails with Rails' pending-migration words in its own bytes of the
+  server's log (a reporting database's or a shard's) asks for the same reload.
+- The reload belongs to the PR's fix work (`Copies.ResetFixDB`): the work's owner row, the copy's lock, and the guard of
+  a fix claim's steps that move no HEAD. A copy the work does not hold is refused. QA's `ResetDB` wants a task's owner,
+  and its guard would let commits the fixer left on HEAD hold the reload.
+- A person's agent or process in the copy holds the reload. The retake then waits as it does for its walker: 5 minutes
+  at a time, said once, with the QA lock and the heavy slot let go and no pass counted.
+- A pass reloads once, and its two boots count from the reload, so the boot after it is never one too many. The reload's
+  minutes count toward neither the boot's limit nor the walk's. A new pass, a new head and a walk that starts again after
+  a wait may reload again, since the copy may have been let go in between.
+- A server that still refuses for pending migrations after the reload fails the retake at once, with no further pass: at
+  the same head each pass would load the same schema files. The alert names the reload, the databases and the log. The
+  end of the PR's next fix loop takes the images on, as for every failed retake.
+- A `reset_db` that fails fails the pass, and the next pass comes after its usual wait.
+- `retake.json` has two more fields: `reset_db` (the reload that ran) and `reset_db_due` (why one is due). The second is
+  written before the reload starts, so a reload that a daemon stop cut runs again at the start.
+- A repository with no `reset_db` boots as before. No migration, no new configuration key.
+- Rejected: a start-up repair of retakes that failed so before this build, as QA has (`repairQASchema`). The record of a
+  failed retake does not say which copy it used or which log to read. The PR's next fix loop retakes those images.
+
 ## Learned rules
 
 The self-improving review loop appends these: the skill editor's decisions and the reverts of skill
