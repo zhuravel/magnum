@@ -255,7 +255,11 @@ func Serve(ctx context.Context, socket string, in io.Reader, out io.Writer) erro
 			}
 		}
 	}()
-	context.AfterFunc(ctx, func() { _ = ln.Close() })
+	closed := make(chan struct{})
+	context.AfterFunc(ctx, func() {
+		defer close(closed)
+		_ = ln.Close()
+	})
 	var asks sync.WaitGroup
 	defer asks.Wait()
 	for {
@@ -264,6 +268,7 @@ func Serve(ctx context.Context, socket string, in io.Reader, out io.Writer) erro
 			if ctx.Err() == nil {
 				cancel(err)
 			}
+			<-closed // an Accept ends before its Close does, and until then the socket takes an ask that nobody answers
 			if cause := context.Cause(ctx); !errors.Is(cause, io.EOF) && !errors.Is(cause, context.Canceled) {
 				return cause
 			}

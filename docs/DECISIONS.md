@@ -30712,6 +30712,11 @@ skill versions); people add theirs to the sections before it, at the end of the 
     TestTheJudgeGetsTheReportsOfARefusedRound, TestAPromptThatLeavesTheEarlierReportsOutDecidesNone,
     TestAReportSetAsideOnTheSameHeadIsStillGiven (pipeline), TestASessionsScratchFilesAreKeptForTheNextJudge (agents),
     TestKeepRefusesAFolderThatIsALink, TestReportFilesAreReadAndWrittenAsThemselves (scratch).
+- **`magnum opener` ends only once its socket is closed** (2026-12-30). `Serve` returned as soon as its `Accept` failed,
+  which is a moment before the listener's `Close` is done. An ask in that moment connected and got a reset instead of
+  "nobody listens". It showed as one failure of TestWithoutAConnectionNobodyOpensIt on the Linux CI. `Serve` now waits for
+  that close. The failure is too rare to repeat by hand (24,000 runs on Linux and 18,000 on macOS showed none), so the
+  cause was read in Go's `poll.FD`, whose `Close` wakes `Accept` first and closes the descriptor after.
 
 ## The factory (2026-11-03)
 
