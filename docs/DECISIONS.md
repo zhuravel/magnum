@@ -30615,6 +30615,28 @@ skill versions); people add theirs to the sections before it, at the end of the 
   slot row, also of removed slots. After the move to another machine 35 of those folders exist no more, and each
   start logged 35 failed git runs. A folder that does not exist is skipped with a debug line. The rows stay: they
   are history.
+- **The roles that wait for a checkout's databases take fair turns** (2026-12-30, amends "The roles of a round take
+  turns on the slot's databases"). A claude-review put eight spec runs of its own into the lock's line in two minutes,
+  each with a `--timeout` it chose (6 or 8 minutes, not the 20 of the line), and three of them gave up with exit 75
+  behind its other runs, so a review went out without three specs. The judge of that round waited more than 5 minutes
+  twice, for runs of 13 and 3 seconds: the flock gives a freed lock to whoever tries first, so eight waiters had eight
+  chances where the judge had one, and a run that came last went before three older ones. A fixer lost 20 minutes the
+  same way the day before. Now a caller that waits keeps a ticket in the folder `<lock file>.queue`
+  (`internal/dblock/queue.go`) and tries the flock only at its turn: the role whose last turn is the longest ago goes
+  next (`turns.json`, numbered turns, written by the holder alone), and one role's commands keep the order they came
+  in. With the lock in hand it looks at the queue once more: a process paused between its look and its try would else
+  take a second turn on an old order. Callers without a role are one role. The flock stays what protects the
+  databases, so a binary without the queue beside a new one is safe, it only takes its turn early. A ticket is locked
+  while its waiter lives, so a killed one's is dead at once, and one that did not mark its ticket for 10 seconds (a
+  stopped process) is passed over. Arrivals and marks are times of the machine's monotonic clock (the one that stands
+  while it sleeps), so neither a time of day that is set back nor a sleep changes a turn. Where the folder cannot be
+  written or read, the lock works as before. A caller that does not wait (`magnum push`, a case of an eval) stands in
+  no line. The Claude prompts and the fixer's now say: no `--timeout` of your own, and never more of your own commands
+  waiting than can start in the line's 20 minutes. Rejected: one waiting command per role (six mutants of a few
+  seconds each go through in one go, and the fair turns let the others in between); a longer wait (it hides the line
+  and holds the round); one shared spec run per round (each role proves its own findings, with its own mutants); a
+  database per role (three schema loads per slot, as before); a wait that does not count while the role's own command
+  holds the lock (a role that queues many would have no limit).
 
 ## The factory (2026-11-03)
 

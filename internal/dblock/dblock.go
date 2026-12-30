@@ -2,7 +2,8 @@
 // round (the judge's own pass and the reviewers run at the same time) take
 // turns on a checkout's databases. One exclusive flock per checkout
 // (paths.Layout.DBLock), so a holder that crashes or is killed frees it;
-// the holder writes who it is into the file for the roles that wait. It
+// the holder writes who it is into the file for the roles that wait, which
+// take fair turns (queue.go). It
 // reads no config and opens no registry. `magnum push` takes the same kind
 // of lock, once, per repository and branch (paths.Layout.PushLock), so one
 // agent pushes a branch at a time, and a clone step of internal/slots one
@@ -86,7 +87,11 @@ type Lock struct{ f *os.File }
 // its directory, private) when needed, and writes me into it (a zero
 // me.Start becomes the time it took the lock). While another
 // process holds it, Acquire tries again every poll until timeout has passed
-// (0: one try), then returns a *TimeoutError; ctx ends the wait early.
+// (0: one try), then returns a *TimeoutError; ctx ends the wait early. The
+// callers that wait take turns by me.Role (queue.go): the role whose last
+// turn is the longest ago goes next, each role's calls in their order, and
+// callers that name no role are one role. One
+// that does not wait (timeout 0) takes a free lock out of turn.
 // waiting, when set, is called once with the holder as soon as the lock is
 // found held and the holder readable (after a second, unknown).
 func Acquire(ctx context.Context, path string, me Holder, timeout time.Duration, waiting func(Holder)) (*Lock, error) {
@@ -100,10 +105,16 @@ func Acquire(ctx context.Context, path string, me Holder, timeout time.Duration,
 	began := time.Now()
 	deadline := began.Add(max(timeout, 0))
 	announced := waiting == nil
+	var place *ticket
+	if timeout > 0 {
+		place = join(path, me.Role)
+		defer place.leave()
+	}
 	for {
-		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := place.try(f)
 		if err == nil {
 			l := &Lock{f: f}
+			place.tookTurn()
 			if me.Start.IsZero() {
 				me.Start = time.Now()
 			}

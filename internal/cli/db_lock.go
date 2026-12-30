@@ -60,13 +60,15 @@ func newDBLockCmd(c *Context) *cobra.Command {
 			"tasks, migrations) through the db_lock line of its prompt, so they take turns: db-lock holds an exclusive lock "+
 			"per checkout while COMMAND runs, with the role's stdin, stdout and stderr, and exits with COMMAND's status.\n\n"+
 			"A role that finds the lock held prints once \"db-lock: waiting for <role> (<command>) since <time>\" on stderr "+
-			"and waits at most --timeout (0: no wait). The lock is a file under magnum's state directory "+
+			"and waits at most --timeout (0: no wait). The roles that wait take fair turns: the role whose last turn is the "+
+			"longest ago goes next, and the commands of one role keep the order they came in, so a role that queues many "+
+			"does not keep another waiting behind them. The lock is a file under magnum's state directory "+
 			"(db-locks/<checkout>-<hash>.lock), taken with flock, so a holder that crashes or is killed frees it; the "+
 			"holder writes its role, its run, its command, its pid and its start time into it. --checkout defaults to "+
 			"the git work tree of the current directory. --run names the run of a shell role's line, magnum's run "+
 			"token: the daemon signals a command in a role's pane only when its db-lock line names a run of that PR "+
 			"and role. db-lock only records it.\n\n"+
-			"Exit statuses: COMMAND's own; 75 when the lock stayed held for --timeout (\"db-lock: waited <timeout> for "+
+			"Exit statuses: COMMAND's own; 75 when its turn did not come within --timeout (\"db-lock: waited <timeout> for "+
 			"<role> (<command>); the check did not run\"): the check did not run, which is no finding; 125 when db-lock "+
 			"itself failed and ran nothing; 126 and 127 when COMMAND cannot be started or is not found; 128+n when "+
 			"signal n ended it (db-lock passes SIGINT, SIGTERM and SIGHUP on). A command that still runs 10s after the "+

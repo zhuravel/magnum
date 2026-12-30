@@ -5111,7 +5111,11 @@ reviewers run theirs. So every role that runs tests gets `magnum db-lock` in its
 runner`, rake tasks, migrations). It holds an exclusive lock per checkout while the command runs (a
 flock on `db-locks/<checkout>-<hash>.lock` in the state directory, so a holder that crashes or is killed
 frees it), passes the command's output and exit status through, and makes the other roles wait: a
-waiting role prints once `db-lock: waiting for <role> (<command>) since <time>`. After `--timeout`
+waiting role prints once `db-lock: waiting for <role> (<command>) since <time>`. The roles that wait take
+fair turns: the role whose last turn is the longest ago goes next, and the commands of one role keep the order
+they came in, so a role that queues many does not keep another waiting behind them (the queue is the folder
+`<lock file>.queue`, one ticket per waiter; a waiter that was killed blocks nobody, and one that was stopped blocks the others for 10
+seconds at most). After `--timeout`
 (default 20m) it gives up with exit 75 and `db-lock: waited <timeout> for <role> (<command>); the check
 did not run`, which the skill treats as a check that did not run, never a finding. Exit 125 is db-lock's
 own failure (no command, a checkout it cannot find), 126 and 127 a command it cannot start, 128+n one a
@@ -5120,7 +5124,8 @@ on gets SIGTERM, then SIGKILL 5 seconds later, with the processes under it, so a
 too; db-lock holds the lock until the processes it noted under the command at the interrupt are gone. Without `--checkout` it locks the git work tree it runs in. Like `post-review` it reads no
 config and no registry. The lock covers one command: the claude prompts ask for one spec command per call
 (never a batch or a loop of them) and for each mutant or overlay run to take the lock on its own, so the other
-roles get their turn between commands. codex-review takes its turn on the databases like the others: it
+roles get their turn between commands, with no `--timeout` of the role's own and never more of its commands waiting
+than can start in the line's 20 minutes (they run one after another too). codex-review takes its turn on the databases like the others: it
 reaches MySQL and Postgres on localhost (Codex's workspace-write sandbox did too, before codex-review ran
 without it), and its sessions ran specs on the slot's test databases (Rails boots and truncates them) while
 the other roles did, which lost their fixture rows. Its shell line therefore runs `codex review` through

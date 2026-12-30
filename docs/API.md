@@ -12473,11 +12473,12 @@ Package dblock is the lock behind `magnum db-lock`: the roles of a review round
 (the judge's own pass and the reviewers run at the same time) take turns on a
 checkout's databases. One exclusive flock per checkout (paths.Layout.DBLock),
 so a holder that crashes or is killed frees it; the holder writes who it is into
-the file for the roles that wait. It reads no config and opens no registry.
-`magnum push` takes the same kind of lock, once, per repository and branch
-(paths.Layout.PushLock), so one agent pushes a branch at a time, and a clone
-step of internal/slots one per main clone's path (paths.Layout.CloneLock),
-so magnum's review and the factory never clone into one path at once.
+the file for the roles that wait, which take fair turns (queue.go). It reads
+no config and opens no registry. `magnum push` takes the same kind of lock,
+once, per repository and branch (paths.Layout.PushLock), so one agent pushes a
+branch at a time, and a clone step of internal/slots one per main clone's path
+(paths.Layout.CloneLock), so magnum's review and the factory never clone into
+one path at once.
 
 TYPES
 
@@ -12506,11 +12507,14 @@ type Lock struct {
 func Acquire(ctx context.Context, path string, me Holder, timeout time.Duration, waiting func(Holder)) (*Lock, error)
     Acquire takes the exclusive lock at path for me, creating the file (and its
     directory, private) when needed, and writes me into it (a zero me.Start
-    becomes the time it took the lock). While another process holds it,
-    Acquire tries again every poll until timeout has passed (0: one try),
-    then returns a *TimeoutError; ctx ends the wait early. waiting, when set,
-    is called once with the holder as soon as the lock is found held and the
-    holder readable (after a second, unknown).
+    becomes the time it took the lock). While another process holds it, Acquire
+    tries again every poll until timeout has passed (0: one try), then returns a
+    *TimeoutError; ctx ends the wait early. The callers that wait take turns by
+    me.Role (queue.go): the role whose last turn is the longest ago goes next,
+    each role's calls in their order, and callers that name no role are one
+    role. One that does not wait (timeout 0) takes a free lock out of turn.
+    waiting, when set, is called once with the holder as soon as the lock is
+    found held and the holder readable (after a second, unknown).
 
 func (l *Lock) Release()
     Release empties the file (no waiter reads a holder that is gone) and
@@ -40670,7 +40674,9 @@ func PauseWatch(owner string, since, now time.Time) Item
 
 func PhonePause(result string, since, now time.Time) Item
     PhonePause is the phone channel that fails since since: what only you can
-    end no longer reaches the phone. result is its last try's.
+    end no longer reaches the phone. result is its last try's. A program that
+    does not start is one to check; for the rest the phone's own app is paired
+    again.
 
 func SharedSetup(repo, id, size, cause string, since, now time.Time) Item
     SharedSetup is the setup failure that several slots of repo's pool share

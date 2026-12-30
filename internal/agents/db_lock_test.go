@@ -84,11 +84,15 @@ func TestRolePromptNamesTheRoleInTheDBLockLine(t *testing.T) {
 // codex-review report was lost, because claude-review held the lock for a
 // multi-file spec batch or a whole mutation loop in one call. The lock is
 // per command: one spec command per call, each mutant or overlay run takes it
-// on its own, and the other roles get their turn between commands.
+// on its own, and the other roles get their turn between commands. Later a
+// claude-review queued eight spec runs at once, each with a wait of its own
+// of 6 or 8 minutes, and three gave up behind its other runs: it keeps the
+// line's own wait and queues no more than that wait can hold.
 func TestClaudePromptsTakeTheLockPerCommand(t *testing.T) {
 	const clause = "which waits its turn and covers one command: one spec command per call, never a batch or a loop of them, " +
-		"and each mutant or overlay run takes the lock on its own, so other roles get their turn between commands"
-	for _, name := range []string{"claude-review.md", "claude-rereview.md", "claude-restart.md", "claude-simplify.md"} {
+		"and each mutant or overlay run takes the lock on its own, so other roles get their turn between commands. " +
+		"Add no `--timeout` to it: its wait is 20 minutes. Your own commands, your subagents' included, run one after another too"
+	for _, name := range []string{"claude-review.md", "claude-review-local.md", "claude-rereview.md", "claude-restart.md", "claude-simplify.md"} {
 		got, err := RenderPrompt(prompt(t, name), roleFixture())
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
