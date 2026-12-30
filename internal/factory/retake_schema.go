@@ -13,7 +13,8 @@ package factory
 // after it fails the retake at once: every later pass would load the same
 // schema files. The reload is due in the record (retake.json's
 // reset_db_due) from before it starts until it ran, so one a daemon stop
-// cut, or the copy's guard held, runs again.
+// cut runs again. One that the copy's guard held is due no more: after the
+// wait the walk looks at its copy again.
 
 import (
 	"context"
@@ -48,10 +49,10 @@ func (e *Engine) retakeReloadDue(ctx context.Context, w registry.PRWork, rec *re
 
 // startRetakeReload runs reset_db in the fix copy of session sess off the
 // loop (Copies.ResetFixDB: PR work w's owner row and the copy's guard),
-// because why, recorded as due and said first, once for all its tries. The
-// session's end cancels it as it would a boot. Its minutes count toward
-// neither the boot's bound, which starts with the server, nor the walk's
-// cap, which starts with the browser.
+// because why, recorded as due and said first. The session's end cancels it
+// as it would a boot. Its minutes count toward neither the boot's bound,
+// which starts with the server, nor the walk's cap, which starts with the
+// browser.
 func (e *Engine) startRetakeReload(ctx context.Context, w registry.PRWork, rec *retakeRecord, sess *retakeSession, why string) {
 	if rec.ResetDBDue != why {
 		rec.ResetDBDue = why
@@ -70,7 +71,7 @@ func (e *Engine) startRetakeReload(ctx context.Context, w registry.PRWork, rec *
 
 // retakeReloadEnded takes the end of session sess's reload. One the copy's
 // guard held (a person's agent or process in the copy, a factory pane in it)
-// is a wait of the walk (retakeHeld), due still. One that failed fails the
+// is a wait of the walk (retakeHeld). One that failed fails the
 // pass, naming reset_db, the databases and its first line. One that ran is
 // the pass's one reload: the pass's boots count from it, so the boot after
 // it is never one too many, and the copy's server starts in a session of

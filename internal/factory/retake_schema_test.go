@@ -278,8 +278,26 @@ func TestYourConsoleInTheFixCopyHoldsTheRetakesReload(t *testing.T) {
 	if !r.doneBy(w, 8) {
 		t.Fatalf("the retake %+v, want done once you left", r.retake(w))
 	}
-	if evs := r.retakeEvents(retakeGapWords); len(evs) != 1 || len(r.copies.reloads()) != 3 {
-		t.Fatalf("the reload said %d times and tried %d, want said once and run at the third", len(evs), len(r.copies.reloads()))
+	if n := len(r.copies.reloads()); n != 3 {
+		t.Fatalf("%d tries of the reload, want it run at the third", n)
+	}
+}
+
+// After a hold the retake looks again: what you did in the copy meanwhile
+// (its migrations run, rows of yours) is never wiped by a reload that was
+// due before you came.
+func TestAReloadYourConsoleHeldIsNoLongerDueOnceYouRanTheMigrations(t *testing.T) {
+	r := newSchemaRetakeRig(t)
+	r.copies.setGap("fix1", 3, "20261021113000")
+	r.copies.resetErrs = []error{slots.ErrHold{Reason: slots.HoldForegroundProcess, Detail: "pane yours:w1:p2 runs bin/rails console"}}
+	w := r.begun()
+	if !r.tickUntil(4, func() bool { return !r.retake(w).Next.IsZero() }) {
+		t.Fatalf("the retake %+v, want it held", r.retake(w))
+	}
+	r.copies.setGap("fix1", 0, "")
+	r.clock.Add(retakeHoldWait)
+	if !r.doneBy(w, 8) || len(r.copies.reloads()) != 1 {
+		t.Fatalf("the retake %+v, tries of the reload %q; want the held one alone, and the retake done", r.retake(w), r.copies.reloads())
 	}
 }
 

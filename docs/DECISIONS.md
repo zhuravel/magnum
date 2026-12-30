@@ -51584,7 +51584,9 @@ beside calls alone, and the raise's words come before the call's, so the raise h
   a fix claim's steps that move no HEAD. A copy the work does not hold is refused. QA's `ResetDB` wants a task's owner,
   and its guard would let commits the fixer left on HEAD hold the reload.
 - A person's agent or process in the copy holds the reload. The retake then waits as it does for its walker: 5 minutes
-  at a time, said once, with the QA lock and the heavy slot let go and no pass counted.
+  at a time, said once, with the QA lock and the heavy slot let go and no pass counted. After the wait it looks at the
+  copy again, so migrations that the person ran there, and rows of theirs, are not wiped by a reload that is no longer
+  needed.
 - A pass reloads once, and its two boots count from the reload, so the boot after it is never one too many. The reload's
   minutes count toward neither the boot's limit nor the walk's. A new pass, a new head and a walk that starts again after
   a wait may reload again, since the copy may have been let go in between.

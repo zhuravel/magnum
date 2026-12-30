@@ -659,11 +659,13 @@ func retakeAskWaits(err error) bool {
 // databases that its guard held. No walk and no pass counts, the session
 // (its server, browser, QA lock and heavy slot) goes while the fix copy
 // stays, and the walk starts again after retakeHoldWait, said once. The
-// release sweep may let the copy go meanwhile (retakeHoldsCopy), so a reload
-// that ran counts no more; one that is due stays due.
+// release sweep may let the copy go meanwhile (retakeHoldsCopy), and you may
+// have run the migrations in it yourself, so neither a reload that ran nor
+// one that was due counts any more: the walk looks at its copy again.
 func (e *Engine) retakeHeld(ctx context.Context, w registry.PRWork, rec *retakeRecord, why error) {
 	e.endRetakeSession(ctx, w, false)
-	rec.Run, rec.Boots, rec.ResetDB, rec.Next = nil, 0, nil, e.now().Add(retakeHoldWait).UTC()
+	rec.Run, rec.Boots, rec.Next = nil, 0, e.now().Add(retakeHoldWait).UTC()
+	rec.ResetDB, rec.ResetDBDue = nil, ""
 	e.saveRetake(w, rec)
 	e.fixNote(ctx, w, "retake: held: "+why.Error(), "the retake's walk waits: "+textx.Clip(textx.FirstLine(scrub.Text(why.Error())),
 		retakeWhyRunes))
