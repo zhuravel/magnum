@@ -30654,6 +30654,13 @@ skill versions); people add theirs to the sections before it, at the end of the 
   older than the pairing. `result` is now the last step's too, so `magnum needs` does not ask you to check `[herdr]
   urgent_push` for a program that starts again and is not paired. Rejected: a record per failed step (the pauses'
   reminders fail up to 8 times a day, each page the same).
+- **A tool version that failed on another system is tried again** (2026-12-30, amends "A pool runs an exact version of
+  each of its mise_tools"). A Ruby that did not build on a Mac, for a header its compiler did not find, stayed refused
+  after the registry moved to a Linux server that has the library: a failed trial was kept with the hash of the base's
+  lockfiles and pins alone. The hash now holds the system and the architecture too. A record of an older build names
+  neither, so each refused version gets one more trial, in one free slot as always. Rejected: the machine's name (a
+  laptop's changes with its network, and each change would cost a trial); a trial each week whatever changed (the same
+  failure again, for a slot's setup each time).
 
 ## The factory (2026-11-03)
 

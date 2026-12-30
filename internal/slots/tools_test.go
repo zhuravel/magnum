@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -444,6 +445,39 @@ func TestAFailedVersionIsTriedAgainOnceTheBaseChanged(t *testing.T) {
 	h.failsOn("4.1.1", bundle, headerError)
 	h.installed["ruby"] = append(h.installed["ruby"], "4.1.1", "4.1.2")
 	h.wantCandidate("4.1.2")
+}
+
+// A version that failed on another machine (a library that was missing there)
+// is tried again on this one, at the same base: the registry moves with the
+// daemon, the machine's libraries do not. A record of an older build names no
+// machine, and may be another's. One of this system is not tried again.
+func TestAVersionThatFailedOnAnotherMachineIsTriedAgain(t *testing.T) {
+	here := runtime.GOOS + "/" + runtime.GOARCH
+	for name, machine := range map[string][]string{"an older build's record": nil, "another system's": {"plan9/mips"}, "this system's": {here}} {
+		t.Run(name, func(t *testing.T) {
+			h := rubyPool(t)
+			h.provisioned(1)
+			h.installed["ruby"] = append(h.installed["ruby"], "4.1.0")
+			files, err := h.m.git.TreeFiles(h.ctx, h.pool.MainClone, "origin/"+h.pool.Base, slices.Concat(LockFiles, toolPinFiles)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.m.saveTrial(h.ctx, h.pool, "ruby", ToolTrial{Version: "4.1.0", Cause: "setup: " + headerError,
+				Fingerprint: hashLines(slices.Concat(files, machine)), At: h.now.Add(-toolRetryAfter)}); err != nil {
+				t.Fatal(err)
+			}
+			if cause, err := h.try("review1", h.wantCandidate("4.1.0")); err != nil || cause != "" {
+				t.Fatalf("the trial on this machine = %q, %v", cause, err)
+			}
+			want := "4.1.0"
+			if slices.Contains(machine, here) {
+				want = "4.0.10"
+			}
+			if got := rubyAt(t, h.slot("review1").Path); got != want {
+				t.Fatalf("the slot runs %s, want %s", got, want)
+			}
+		})
+	}
 }
 
 // A slot that fails on the adopted version too, at its installs, its

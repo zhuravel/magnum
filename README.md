@@ -3248,8 +3248,8 @@ checkout or release, where `post_checkout` runs again. When one fails, the slot 
 version and goes back to the pool, or is `broken` when it fails there too. That is no alert: a `pool.tool_trial_failed` event, a `tools:` line in `magnum status`
 (`tool_notes` in the JSON) and `magnum doctor` say "ruby 4.1.0 does not work for talkable/talkable yet
 (post_checkout: fatal error: 'jemalloc/jemalloc.h' file not found): slots stay on 4.0.10". The same version is tried
-again only once a lockfile or a pin at the base changed, and at most once a day. After a fix on the machine itself (a
-missing library), name the version (`ruby = "4.1.0"`): an exact version is rendered as it is, with no trial. Magnum
+again only once a lockfile or a pin at the base changed, or the system or its architecture did (a move from macOS to
+Linux), and at most once a day. After a fix on the machine itself (a missing library), name the version (`ruby = "4.1.0"`): an exact version is rendered as it is, with no trial. Magnum
 never installs a version for a trial, and keeps mise from it. When mise cannot list the installed versions, or git
 cannot read the base's pin, the render fails and is tried again. An adopted version that is no longer installed stays (a `pool.tool_missing`
 warning once), and mise installs it again at its next use. With no installed match the selector itself is rendered.

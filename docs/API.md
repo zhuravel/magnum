@@ -48669,9 +48669,9 @@ type ToolTrial struct {
 	Version string `json:"version"`
 	// Cause is the failure's one line, with the step that failed first.
 	Cause string `json:"cause"`
-	// Fingerprint is that of the base's files a version depends on
-	// (toolFingerprint) at the commit tried: the version is tried again only
-	// once it changed.
+	// Fingerprint is that of the base's files a version depends on and of the
+	// system it was tried on (toolFingerprint) at the commit tried: the version
+	// is tried again only once it changed.
 	Fingerprint string `json:"fingerprint"`
 	// At is the trial, or the last look that found the base unchanged.
 	At time.Time `json:"at"`
