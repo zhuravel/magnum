@@ -30717,6 +30717,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   "nobody listens". It showed as one failure of TestWithoutAConnectionNobodyOpensIt on the Linux CI. `Serve` now waits for
   that close. The failure is too rare to repeat by hand (24,000 runs on Linux and 18,000 on macOS showed none), so the
   cause was read in Go's `poll.FD`, whose `Close` wakes `Accept` first and closes the descriptor after.
+- **The staging resolver's agent is no foreign agent** (2026-12-30). While the resolver solved a merge conflict in a slot,
+  `magnum status` said "foreign_agent: claude agent in pane … is not a magnum session" about magnum's own agent. That
+  agent's session is in a registry of the job's own. Herdr's name of the pane (`mg-…`) hid this until the panes moved to
+  herdr-core, where a pane has the name that magnum's registry gives it.
+  - The inventory now reads the running jobs' rows (`staging.ResolverPanes`) and marks the agent in the job's pane
+    (`AgentView.Resolver`). While that agent starts, the row does not name its pane yet, so each agent in the slot counts as
+    the job's until the prompt is delivered. Before that phase the job installs gems for up to 15 minutes and has no agent:
+    an agent there is a finding as before.
+  - Cleanup leaves a slot with a marked agent alone. No session of the registry says that the slot is in use, and on herdr
+    the name `mg-…` let cleanup take that agent for one with a session.
+  - Accepted: when a nudge must start the agent again, the line can show for the seconds until the row names the new pane.
+  - Tests: TestAStagingResolversAgentIsNoForeignAgent (inventory), TestAResolverJobsRowNamesItsPaneForTheInventory (engine),
+    TestCleanupLeavesTheSlotOfAStagingResolverAlone (cleanup).
 
 ## The factory (2026-11-03)
 

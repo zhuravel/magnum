@@ -97,14 +97,14 @@ const (
 // is prepared), its agent at work, the daemon's commit and checks.
 const (
 	resolvePhaseSlot   = "slot"
-	resolvePhaseAgent  = "agent"
+	resolvePhaseAgent  = staging.ResolvePhaseAgent
 	resolvePhaseCommit = "commit"
 )
 
 // KVStagingResolves matches every staging resolver job's row
 // (kvStagingResolve) in one KVValues read: StagingResolverSays reads them
 // for the card and `magnum staging`.
-const KVStagingResolves = "staging.resolve.*"
+const KVStagingResolves = staging.KVResolves
 
 // whyUnknownJob is the Why of a job the journal does not hold.
 const whyUnknownJob = "unknown job"
@@ -113,7 +113,7 @@ const whyUnknownJob = "unknown job"
 const whyCancelled = "cancelled"
 
 // kvStagingResolve is job id's row.
-func kvStagingResolve(id string) string { return "staging.resolve." + id }
+func kvStagingResolve(id string) string { return staging.KVResolve(id) }
 
 // resolveJob is a job's journal row.
 type resolveJob struct {

@@ -2,6 +2,7 @@ package cleanup
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -155,6 +156,26 @@ func TestSlotGuardSkips(t *testing.T) {
 	if len(rel) != 1 || rel[0].Slot != "review8" {
 		t.Fatalf("only review8 (magnum's own working agent) should release: %+v", rel)
 	}
+}
+
+// A staging resolver's agent has no session in the registry, so nothing else
+// says that its slot is in use: cleanup leaves the slot alone, also where the
+// pane has a name of magnum's (herdr's), which the inventory reads as one of
+// its sessions.
+func TestCleanupLeavesTheSlotOfAStagingResolverAlone(t *testing.T) {
+	f := newFixture(t)
+	for i, a := range []inventory.AgentView{
+		{Agent: "claude", Status: herdr.StatusWorking, PaneID: "t1", Resolver: true},
+		{Name: "mg-1-claude-fix-3a7c43", Status: herdr.StatusWorking, PaneID: "p1", Magnum: true, Resolver: true},
+	} {
+		name := fmt.Sprintf("review%d", i+1)
+		pr := f.closedPR(f.talkable, i+1, store.GHMerged, -time.Minute)
+		f.poolSlot(name, store.SlotHeld, pr.ID, true, nil)
+		f.agent(name, a)
+	}
+	p := f.plan(Options{})
+	mustSkip(t, p, "talkable/talkable#1", SkipAgentWorking)
+	mustSkip(t, p, "talkable/talkable#2", SkipAgentWorking)
 }
 
 // A human's changes in a per-PR worktree (tracked or untracked: the removal

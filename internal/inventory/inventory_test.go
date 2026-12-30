@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -257,6 +258,59 @@ func TestForeignAgentInManagedSlot(t *testing.T) {
 	got := findingsOf(inv, KindForeignAgent)
 	if len(got) != 1 || got[0].Subject != "slot:review1" || got[0].Safe || !strings.Contains(got[0].Message, "w9:p2") {
 		t.Fatalf("foreign agents = %+v", got)
+	}
+}
+
+// The agent of a staging resolver's job works in a slot and is in no session
+// of the registry: its pane is in the job's row. It is no foreign agent, also
+// while it starts and the row does not name its pane yet; another agent there
+// is one, and so is any agent while the job still prepares its merge, and
+// after it ended. The job's agent stays in the slot's list, marked, so that
+// cleanup leaves the slot alone.
+func TestAStagingResolversAgentIsNoForeignAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name, row string // %d: the slot's id
+		foreign   []string
+		resolver  []string
+	}{
+		{"at work", `{"id":"j","state":"running","phase":"agent","slot_id":%d,"pane":"t1"}`, []string{"t2"}, []string{"t1"}},
+		{"its merge is made", `{"id":"j","state":"running","phase":"commit","slot_id":%d,"pane":"t1"}`, []string{"t2"}, []string{"t1"}},
+		{"it starts", `{"id":"j","state":"running","phase":"agent","slot_id":%d}`, nil, []string{"t1", "t2", "t3"}},
+		{"its pane was not found", `{"id":"j","state":"running","phase":"agent","slot_id":%d,"run":"r"}`, []string{"t1", "t2"}, nil},
+		{"its merge is prepared", `{"id":"j","state":"running","phase":"slot","slot_id":%d}`, []string{"t1", "t2"}, nil},
+		{"with a name of magnum's", `{"id":"j","state":"running","phase":"agent","slot_id":%d,"pane":"t3"}`, []string{"t1", "t2"}, []string{"t3"}},
+		{"ended", `{"id":"j","state":"done","slot_id":%d,"pane":"t1"}`, []string{"t1", "t2"}, nil},
+		{"in another slot", `{"id":"j","state":"running","phase":"agent","slot_id":9%d,"pane":"t1"}`, []string{"t1", "t2"}, nil},
+		{"under another job's key", `{"id":"k","state":"running","phase":"agent","slot_id":%d,"pane":"t1"}`, []string{"t1", "t2"}, nil},
+		{"a row that does not parse", `{"id":%d`, []string{"t1", "t2"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			sl := f.slot("review1", store.SlotFree, true)
+			f.worktree(gitx.Worktree{Path: f.path("talkable.review1"), Head: sha("h"), Detached: true})
+			if err := f.st.SetKV(t.Context(), "staging.resolve.j", fmt.Sprintf(tc.row, sl.ID)); err != nil {
+				t.Fatal(err)
+			}
+			f.hd.snap = herdr.Snapshot{Agents: []herdr.AgentInfo{
+				{PaneID: "t1", Agent: "claude", AgentStatus: herdr.StatusWorking, Cwd: f.path("talkable.review1")},
+				{PaneID: "t2", Agent: "claude", AgentStatus: herdr.StatusIdle, Cwd: f.path("talkable.review1/app")},
+				{PaneID: "t3", Name: "mg-1-claude-fix-3a7c43", Agent: "claude", AgentStatus: herdr.StatusIdle, Cwd: f.path("talkable.review1")},
+			}}
+			inv := f.scan(Options{})
+			var foreign, resolver []string
+			for _, d := range findingsOf(inv, KindForeignAgent) {
+				foreign = append(foreign, strings.Fields(d.Message)[4])
+			}
+			agents := slotView(t, inv, "review1").Agents
+			for _, a := range agents {
+				if a.Resolver {
+					resolver = append(resolver, a.PaneID)
+				}
+			}
+			if len(agents) != 3 || !slices.Equal(foreign, tc.foreign) || !slices.Equal(resolver, tc.resolver) {
+				t.Fatalf("%d agents, foreign in panes %q, the resolver's in %q; want 3, %q and %q", len(agents), foreign, resolver, tc.foreign, tc.resolver)
+			}
+		})
 	}
 }
 

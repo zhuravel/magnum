@@ -39,6 +39,7 @@ import (
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/paths"
 	"github.com/zhuravel/magnum/internal/slots"
+	"github.com/zhuravel/magnum/internal/staging"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
 )
@@ -210,6 +211,11 @@ type AgentView struct {
 	Cwd         string       `json:"cwd"`
 	SessionID   string       `json:"session_id,omitempty"` // agent_session.value
 	Magnum      bool         `json:"magnum"`               // a live magnum session or an mg- name
+	// Resolver: the agent of a staging resolver's running job, or each agent
+	// in its slot while the job's agent starts and its pane is not recorded.
+	// It is no foreign agent, and no session of the registry holds the slot
+	// for it: cleanup must leave the slot alone, whatever Magnum says.
+	Resolver bool `json:"resolver,omitempty"`
 }
 
 // Finding is one drift item. Safe means magnum may fix it automatically
@@ -286,6 +292,7 @@ type scan struct {
 	repoByName   map[string]store.Repo // lower-case owner/name
 	ownedNames   map[string]bool
 	ownedPanes   map[string]bool
+	resolvers    map[int64]string // slot id -> pane of the staging resolver's agent (staging.ResolverPanes)
 
 	clones   []*clone
 	cloneIdx map[string]int // canonical path -> index in clones
@@ -375,6 +382,11 @@ func (sc *scan) loadRegistry(ctx context.Context) error {
 			sc.ownedPanes[p] = true
 		}
 	}
+	resolves, err := st.KVValues(ctx, staging.KVResolves)
+	if err != nil {
+		return fmt.Errorf("inventory: %w", err)
+	}
+	sc.resolvers = staging.ResolverPanes(resolves)
 	return nil
 }
 
@@ -549,6 +561,17 @@ func (sc *scan) agentsUnder(root string) []AgentView {
 	return out
 }
 
+// markResolver sets AgentView.Resolver among the agents in slot slotID.
+func (sc *scan) markResolver(agents []AgentView, slotID int64) {
+	pane, ok := sc.resolvers[slotID]
+	if !ok {
+		return
+	}
+	for i := range agents {
+		agents[i].Resolver = pane == "" || pane == agents[i].PaneID
+	}
+}
+
 // headTracked are the slot states in which HEAD must equal checked_out_sha.
 var headTracked = []string{store.SlotClaimed, store.SlotBusy, store.SlotHeld}
 
@@ -614,13 +637,14 @@ func (sc *scan) buildSlots(ctx context.Context) error {
 		sc.known[v.Slug] = true
 		if v.Exists {
 			v.Agents = sc.agentsUnder(fsx.Canon(sl.Path))
+			sc.markResolver(v.Agents, sl.ID)
 		}
 
 		if !v.Exists && !slices.Contains(lostExempt, sl.State) {
 			sc.addFinding(KindLostSlot, subject, true, "slot directory %s is missing (registry state %s)", sl.Path, sl.State)
 		}
 		for _, ag := range v.Agents {
-			if !ag.Magnum {
+			if !ag.Magnum && !ag.Resolver {
 				sc.addFinding(KindForeignAgent, subject, false, "%s agent in pane %s (%s) is not a magnum session", orDash(ag.Agent), ag.PaneID, orDash(string(ag.Status)))
 			}
 		}

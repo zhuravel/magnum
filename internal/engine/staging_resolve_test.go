@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1053,6 +1054,29 @@ func TestAStagingResolverJobFailsWhileItsAgentKindIsPaused(t *testing.T) {
 	}
 	if got := f.gitIn(f.slot, "rev-parse", "HEAD"); got != f.head {
 		t.Errorf("slot review1's HEAD is %s, want the PR's head back", got)
+	}
+}
+
+// The inventory reads the pane of a running job from the row the engine
+// writes, under the names of the row's fields.
+func TestAResolverJobsRowNamesItsPaneForTheInventory(t *testing.T) {
+	values := map[string]string{}
+	for _, j := range []resolveJob{
+		{ID: "bart-5-20261005t100000-abcd.r1.00000001", State: resolveRunning, SlotID: 7, Pane: "t1"},
+		{ID: "bart-6-20261005t100000-abcd.r1.00000002", State: resolveRunning, Phase: resolvePhaseAgent, SlotID: 8},
+		{ID: "bart-9-20261005t100000-abcd.r1.00000005", State: resolveRunning, Phase: resolvePhaseSlot, SlotID: 10},
+		{ID: "bart-7-20261005t100000-abcd.r1.00000003", State: resolveQueued},
+		{ID: "bart-8-20261005t100000-abcd.r1.00000004", State: resolveDone, SlotID: 9, Pane: "t2"},
+	} {
+		b, err := json.Marshal(j)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values[kvStagingResolve(j.ID)] = string(b)
+	}
+	values["staging.resolve.elsewhere"] = `{"id":"bart-10-20261005t100000-abcd.r1.00000006","state":"running","slot_id":11,"pane":"t3"}`
+	if got, want := staging.ResolverPanes(values), map[int64]string{7: "t1", 8: ""}; !maps.Equal(got, want) {
+		t.Fatalf("panes by slot %v, want %v", got, want)
 	}
 }
 

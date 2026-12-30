@@ -3,6 +3,7 @@ package staging
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -161,6 +162,45 @@ const (
 	ResolveDone    = "done"
 	ResolveFailed  = "failed"
 )
+
+// ResolvePhaseAgent is the phase of a running resolver job from the start of
+// its agent on, once the merge is prepared (the engine's phases).
+const ResolvePhaseAgent = "agent"
+
+// KVResolves matches the rows of the resolver's jobs in the review registry's
+// kv (KVResolve), for one KVValues read. The engine writes them (its
+// resolveJob).
+const KVResolves = "staging.resolve.*"
+
+// KVResolve is the key of job id's row.
+func KVResolve(id string) string { return "staging.resolve." + id }
+
+// ResolverPanes is the pane of the agent of each running resolver job by the
+// id of the job's slot, among values (a KVValues read of KVResolves): "" while
+// the agent starts, before the job records its run and its pane. A job that
+// still prepares its merge has no agent, so it is not named. The agent's
+// session is in a registry of the job's own, so the review registry's sessions
+// do not name its pane.
+func ResolverPanes(values map[string]string) map[int64]string {
+	panes := map[int64]string{}
+	for k, v := range values {
+		var j struct {
+			ID     string `json:"id"`
+			State  string `json:"state"`
+			Phase  string `json:"phase"`
+			SlotID int64  `json:"slot_id"`
+			Pane   string `json:"pane"`
+			Run    string `json:"run"`
+		}
+		if json.Unmarshal([]byte(v), &j) != nil || KVResolve(j.ID) != k || j.State != ResolveRunning || j.SlotID == 0 {
+			continue
+		}
+		if j.Pane != "" || j.Phase == ResolvePhaseAgent && j.Run == "" {
+			panes[j.SlotID] = j.Pane
+		}
+	}
+	return panes
+}
 
 // The bounds of a deploy.
 const (

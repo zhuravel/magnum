@@ -13835,7 +13835,7 @@ const KVStagingEnvs = "staging.envs"
 const KVStagingLasts = "staging.last.*"
     KVStagingLasts matches every KVStagingLast in one KVValues read.
 
-const KVStagingResolves = "staging.resolve.*"
+const KVStagingResolves = staging.KVResolves
     KVStagingResolves matches every staging resolver job's row
     (kvStagingResolve) in one KVValues read: StagingResolverSays reads them for
     the card and `magnum staging`.
@@ -38344,6 +38344,11 @@ type AgentView struct {
 	Cwd         string       `json:"cwd"`
 	SessionID   string       `json:"session_id,omitempty"` // agent_session.value
 	Magnum      bool         `json:"magnum"`               // a live magnum session or an mg- name
+	// Resolver: the agent of a staging resolver's running job, or each agent
+	// in its slot while the job's agent starts and its pane is not recorded.
+	// It is no foreign agent, and no session of the registry holds the slot
+	// for it: cleanup must leave the slot alone, whatever Magnum says.
+	Resolver bool `json:"resolver,omitempty"`
 }
     AgentView is a herdr agent whose pane or foreground cwd is inside a path.
 
@@ -49047,6 +49052,11 @@ const HeadMoved = "the head moved since the last read"
     HeadMoved is the why of an env whose record the review daemon read for an
     older head than the PR's (its StagingShown), which UnreadBeforeMerge names.
 
+const KVResolves = "staging.resolve.*"
+    KVResolves matches the rows of the resolver's jobs in the review registry's
+    kv (KVResolve), for one KVValues read. The engine writes them (its
+    resolveJob).
+
 const KindCleanup = "cleanup"
     KindCleanup is the kind of an effect that cleans a stale resolution
     (cleanup.go).
@@ -49055,6 +49065,10 @@ const NotConfirmed = "pushed, not confirmed"
     NotConfirmed starts the Why of an effect done without a deployment that
     holds its merge: none ConfirmAfterCI after ci.yml passed, or the deployments
     are not readable.
+
+const ResolvePhaseAgent = "agent"
+    ResolvePhaseAgent is the phase of a running resolver job from the start of
+    its agent on, once the merge is prepared (the engine's phases).
 
 const ResolverGaveUp = "conflict: the resolver"
     ResolverGaveUp starts the Why of every deploy that ended because the
@@ -49116,6 +49130,9 @@ func DeployBeforeMergeWords(migrations []string) string
     count: the board stores the words as they are, and the factory's short form
     is that clause (it cuts at the first " ("). No migration is no line: "".
 
+func KVResolve(id string) string
+    KVResolve is the key of job id's row.
+
 func MigrationWords(migrations []string) string
     MigrationWords say which migrations a PR changes: the first of
     migrations (byte order) by name, and how many more there are ("it changes
@@ -49145,6 +49162,14 @@ func RanWords(inTip string, behind, ran int) string
     here". The board's card and the factory's say them for such an env, which
     satisfies DeployBeforeMerge; "" for ran 0, an env that does not satisfy it
     so.
+
+func ResolverPanes(values map[string]string) map[int64]string
+    ResolverPanes is the pane of the agent of each running resolver job by
+    the id of the job's slot, among values (a KVValues read of KVResolves):
+    "" while the agent starts, before the job records its run and its pane.
+    A job that still prepares its merge has no agent, so it is not named. The
+    agent's session is in a registry of the job's own, so the review registry's
+    sessions do not name its pane.
 
 func RunnerLostRun(r *Run) bool
     RunnerLostRun reports whether the run failed on lost runners alone:

@@ -903,12 +903,13 @@ func (b *builder) baseFor(ctx context.Context, repo string) (string, error) {
 
 // foreignAgent returns a herdr agent in a managed slot that is not
 // magnum's, whatever its status: a human's idle session holds the slot too
-// (the slots guard refuses it the same way).
+// (the slots guard refuses it the same way). A staging resolver's agent counts
+// as one, since no session of the registry says that the slot is in use.
 func foreignAgent(view *inventory.SlotView) (inventory.AgentView, bool) {
 	if view == nil {
 		return inventory.AgentView{}, false
 	}
-	i := slices.IndexFunc(view.Agents, func(a inventory.AgentView) bool { return !a.Magnum })
+	i := slices.IndexFunc(view.Agents, func(a inventory.AgentView) bool { return !a.Magnum || a.Resolver })
 	if i < 0 {
 		return inventory.AgentView{}, false
 	}
