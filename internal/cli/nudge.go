@@ -110,7 +110,8 @@ func newNudgeCmd(c *Context) *cobra.Command {
 	test := newCommand("", strings.TrimPrefix(nudgeTestUsage, "nudge "), "say one line now and post one notification, to try them",
 		"Say text (or a line of its own) now through [nudge] voice_command, and post it as a notification through [nudge] "+
 			"notifier, to try a voice or to let macOS ask whether terminal-notifier may post. With [herdr] urgent_push and notify set it "+
-			"also sends a marked message to the phone, with the voice off and no notifier too, and one that its server "+
+			"also sends a marked message to the phone, with the voice off and no notifier too (a server without the Mac's "+
+			"`say` passes over that default voice), and one that its server "+
 			"takes ends a failure of the phone channel that this machine's registry holds (with [nudge] needs_command set "+
 			"nothing is recorded: run it on the machine of the daemons). It runs while [nudge] enabled is "+
 			"false too, and ignores the quiet hours, the snooze and a call (it does not run on_call_command).",
@@ -319,11 +320,17 @@ func runNudgeTest(c *Context, pos []string) int {
 		}
 	}
 	if n.Voice {
-		if err := nudgeSpeak(ctx, run, n.VoiceCommand, text); err != nil {
+		err := nudgeSpeak(ctx, run, n.VoiceCommand, text)
+		_, notHere := errors.AsType[nudgeNotHere](err)
+		switch {
+		case err == nil:
+			fmt.Fprintf(c.Stdout, "said it through %s\n", strings.Join(n.VoiceCommand, " "))
+		case notHere && execx.HostOS() != "darwin" && slices.Equal(n.VoiceCommand, []string{"say"}) && (phone != "" || n.Notifier != ""):
+			// The default voice is the Mac's own, which a server does not have.
+			fmt.Fprintln(c.Stdout, "no voice here: only a Mac has say")
+		default:
 			fmt.Fprintf(c.Stderr, "magnum nudge test: the voice (%s): %v\n", strings.Join(n.VoiceCommand, " "), err)
 			failed = true
-		} else {
-			fmt.Fprintf(c.Stdout, "said it through %s\n", strings.Join(n.VoiceCommand, " "))
 		}
 	}
 	if phone != "" {

@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -709,18 +710,26 @@ func (n *nudgeLoop) deliver(ctx context.Context, line nudge.Line, now time.Time)
 	return posted
 }
 
+// nudgeNotHere is the failure of a program that this machine does not have.
+type nudgeNotHere struct{ error }
+
 // nudgeSpeak says text through argv, on its stdin; the error says how it
-// failed (its exit status, or its timeout), never the text or its output.
+// failed (its exit status, or its timeout), never the text or its output, and
+// is a nudgeNotHere for a program that is not installed.
 func nudgeSpeak(ctx context.Context, run execx.Runner, argv []string, text string) error {
 	if len(argv) == 0 || argv[0] == "" {
 		return errors.New("[nudge] voice_command names no program")
 	}
 	res, err := run.Run(ctx, execx.Cmd{Name: argv[0], Args: argv[1:], Stdin: []byte(text + "\n"), Timeout: nudgeVoiceTimeout,
 		NoTTY: true, Quiet: true, Label: "nudge voice"})
-	if err != nil {
-		return errors.New(nudgeFailureText(res, err, nudgeVoiceTimeout))
+	if err == nil {
+		return nil
 	}
-	return nil
+	failure := errors.New(nudgeFailureText(res, err, nudgeVoiceTimeout))
+	if errors.Is(err, exec.ErrNotFound) {
+		return nudgeNotHere{failure}
+	}
+	return failure
 }
 
 // nudgeFailureText says how a command failed: it ran out of time, the

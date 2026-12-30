@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -344,6 +345,51 @@ func TestNudgeTestTriesThePhoneAlone(t *testing.T) {
 	}
 	if got := h.said(); len(got) != 0 {
 		t.Errorf("said %q with the voice off", got)
+	}
+}
+
+// A server with no [nudge] section has the voice on, with `say`, which only a
+// Mac has: the test goes on to the phone and passes. With nothing else to
+// try, on a Mac, or with a voice command of your own, a voice that is not
+// there still fails the test.
+func TestNudgeTestPassesOverTheMacsVoiceOnAServer(t *testing.T) {
+	missing := func(name string) execx.Rule {
+		return execx.Rule{Prefix: []string{name}, Result: execx.Result{Code: -1},
+			Err: &execx.RunError{Cmd: execx.Cmd{Name: name}, Err: &exec.Error{Name: name, Err: exec.ErrNotFound}}}
+	}
+	for _, c := range []struct {
+		name, host, voice string
+		there, phone      bool
+		code              int
+		says              string
+	}{
+		{"a server", "linux", "say", false, true, 0, "no voice here"},
+		{"a server with a say of its own", "linux", "say", true, true, 0, "said it through say"},
+		{"a server with nothing else to try", "linux", "say", false, false, 1, "did not start"},
+		{"a server whose own voice is gone", "linux", "espeak", false, true, 1, "did not start"},
+		{"a Mac", "darwin", "say", false, true, 1, "did not start"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Cleanup(execx.SetHostOS(c.host))
+			var rules []execx.Rule
+			if !c.there {
+				rules = append(rules, missing(c.voice))
+			}
+			h := newNudgeHarness(t, rules...)
+			h.registry(t)
+			cfg := *h.ctx.preset
+			cfg.Nudge.Enabled, cfg.Nudge.Voice, cfg.Nudge.VoiceCommand, cfg.Nudge.Notifier = false, true, []string{c.voice}, ""
+			h.ctx.preset = &cfg
+			pushed := func() []string { return nil }
+			if c.phone {
+				var fail error
+				pushed = h.phone(t, &fail)
+			}
+			code := h.run("nudge", "test")
+			if out := h.stdout.String() + h.stderr.String(); code != c.code || !strings.Contains(out, c.says) || (len(pushed()) == 1) != c.phone {
+				t.Errorf("test: %d, pushed %q, said:\n%s\nwant %d and %q", code, pushed(), out, c.code, c.says)
+			}
+		})
 	}
 }
 

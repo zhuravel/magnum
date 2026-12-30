@@ -30661,6 +30661,12 @@ skill versions); people add theirs to the sections before it, at the end of the 
   neither, so each refused version gets one more trial, in one free slot as always. Rejected: the machine's name (a
   laptop's changes with its network, and each change would cost a trial); a trial each week whatever changed (the same
   failure again, for a slot's setup each time).
+- **The nudge test passes over the Mac's voice on a server** (2026-12-30). On a server with no `[nudge]` section the
+  voice is on by default, with `say`, which macOS alone has: `magnum nudge test`, the command that the phone's failure
+  names, reached the phone and still ended with "the voice (say): it did not start" and exit 1. Off macOS the test now
+  says that there is no voice and goes on, when that default program is not installed and there is a phone or a
+  notifier to try. A voice command of your own that is missing still fails the test. Rejected: `voice = false` as the
+  default off macOS (`magnum nudge run` by hand would then say nothing with a voice command of its own).
 
 ## The factory (2026-11-03)
 

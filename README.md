@@ -11232,7 +11232,7 @@ Every 30 seconds `magnum nudge run` reads the list that `magnum needs` prints an
   and `magnum needs` and `magnum status` say `Magnum cannot send alerts to your phone` until a message is accepted.
   `magnum nudge test` also sends such a message to the phone, with the voice off and no notifier too (a server), and
   one that is accepted ends the failure (run it on the machine of the daemons: with `[nudge] needs_command` set it
-  records nothing).
+  records nothing). A server does not have the default voice, the Mac's `say`: the test says so and goes on to the phone.
 - The nudges and the review daemon share that record, so one message is enough. While the nudges run and read the
   daemon's list, the daemon leaves its alerts to them. It sends an alert itself when no message about it was accepted
   within a minute, or at once when the nudges do not run or cannot read the list. What stood already when the daemon
