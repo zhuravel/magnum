@@ -416,6 +416,51 @@ func apiError(at time.Time, text string) tline {
 	return l
 }
 
+// Only an API call that failed on its way cut the turn off: Claude Code's
+// class server_error with no HTTP status, whatever its words (every such
+// text of three weeks of transcripts, 2026-12-31). An overload, a limit, a
+// logout and a refused request are none: asking again would not help, or
+// must not happen. Neither is an error the turn went on after.
+func TestAClaudeTurnTheNetworkCutOffIsToldFromEveryOtherError(t *testing.T) {
+	at := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	of := func(text string, class, status any) tline {
+		l := apiError(at.Add(time.Minute), text)
+		l["error"] = class
+		if status != nil {
+			l["apiErrorStatus"] = status
+		}
+		return l
+	}
+	nullStatus := of("API Error: Connection lost mid-response. The response above may be incomplete.", "server_error", nil)
+	nullStatus["apiErrorStatus"] = nil
+	for _, tc := range []struct {
+		name string
+		end  []any
+		want bool
+	}{
+		{"no network", []any{of("API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", "server_error", nil)}, true},
+		{"a lost connection, its status null", []any{nullStatus}, true},
+		{"a computer that slept", []any{of("API Error: Your computer went to sleep mid-response. The response above may be incomplete.", "server_error", nil)}, true},
+		{"an answer that stopped", []any{of("API Error: The response stopped arriving. The response above may be incomplete.", "server_error", nil)}, true},
+		{"an overload", []any{of("API Error: 529 Overloaded. This is a server-side issue, usually temporary", "server_error", 529)}, false},
+		{"a usage limit", []any{of("You've hit your limit · resets 4pm (UTC)", "rate_limit", 429)}, false},
+		{"a logout", []any{of("Login expired · Please run /login", "authentication_failed", nil)}, false},
+		{"a refused request", []any{of("API Error: the model's safeguards flagged this message", "invalid_request", nil)}, false},
+		{"an error with no class", []any{apiError(at.Add(time.Minute), "API Error: something else")}, false},
+		{"an error the turn went on after", []any{of("API Error: The response stopped arriving.", "server_error", nil),
+			assistantSays(at.Add(2*time.Minute), "Reproduced."), turnEnded(at.Add(2 * time.Minute))}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "t.jsonl")
+			writeLines(t, path, append([]any{humanPrompt(at.Add(time.Second), endPrompt)}, tc.end...)...)
+			end, ok, err := claudeTurnEnd(path, 0, at, PromptDigest(endPrompt))
+			if err != nil || !ok || end.CutOff != tc.want {
+				t.Fatalf("claudeTurnEnd = %+v, %v, %v; want an end with CutOff %v", end, ok, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestAClaudeTurnsEndIsReadFromItsOwnTranscript(t *testing.T) {
 	at := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
 	const limit = "You've hit your limit · resets 4pm (UTC)"

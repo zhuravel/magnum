@@ -97,6 +97,8 @@ type fakeAgents struct {
 	// because herdr never registered its agent (agent_not_ready after
 	// Submit's wait): run failed.
 	notReady map[agents.Role]int
+	// noRun, when it returns an error for a run's kind, fails its NewRun.
+	noRun func(kind string) error
 	// hangs: a role's Submit, once its run is working, returns only when
 	// ctx ends (or after 10 s, an error), and its behaviors never run: a
 	// turn still in flight when the round cancels it, whose waits cannot
@@ -119,6 +121,8 @@ type fakeAgents struct {
 	// turnErrors is what TurnError reports per role (absent: none), the
 	// error a Codex turn's rollout records.
 	turnErrors map[agents.Role]agents.TurnError
+	// turnEnds is what TurnEnd reports per run id (absent: unknown).
+	turnEnds map[string]agents.TurnError
 	// onTurnError runs at each TurnError call (nil: nothing), before it
 	// answers and outside the lock.
 	onTurnError func(run store.Run)
@@ -330,6 +334,14 @@ func (f *fakeAgents) TurnError(ctx context.Context, run store.Run) (agents.TurnE
 	return te, ok
 }
 
+// TurnEnd reports turnEnds[run.ID] (ok false when absent).
+func (f *fakeAgents) TurnEnd(ctx context.Context, s store.Session, run store.Run) (agents.TurnError, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	te, ok := f.turnEnds[run.ID]
+	return te, ok
+}
+
 // SessionRefusal is the real agents.Manager's read of the session's
 // rollouts (none without a Codex home and a session id), or unread's
 // error for the session's role.
@@ -377,6 +389,11 @@ func (f *fakeAgents) SwitchModel(ctx context.Context, s store.Session, model, re
 }
 
 func (f *fakeAgents) NewRun(ctx context.Context, pr store.PR, role agents.Role, kind string, round int) (store.Run, error) {
+	if f.noRun != nil {
+		if err := f.noRun(kind); err != nil {
+			return store.Run{}, err
+		}
+	}
 	return f.m.NewRun(ctx, pr, role, kind, round)
 }
 
@@ -595,6 +612,20 @@ func hang() behavior { return func(*fakeAgents, store.Run, string) error { retur
 // endSilently ends the turn without writing anything.
 func endSilently() behavior {
 	return func(f *fakeAgents, run store.Run, text string) error { return f.end(run.ID) }
+}
+
+// endsOn ends the turn without writing anything, on te as the session's own
+// record tells it.
+func endsOn(te agents.TurnError) behavior {
+	return func(f *fakeAgents, run store.Run, text string) error {
+		f.mu.Lock()
+		if f.turnEnds == nil {
+			f.turnEnds = map[string]agents.TurnError{}
+		}
+		f.turnEnds[run.ID] = te
+		f.mu.Unlock()
+		return f.end(run.ID)
+	}
 }
 
 var runIDLine = regexp.MustCompile(`run_id:? (r-[A-Za-z0-9._-]+)`)

@@ -4360,7 +4360,12 @@ readings as before, and so does one with no id or no rollout to read. The role's
 as the time budget, still bounds the turn: when it passes, Magnum asks the agent once to stop its background
 tasks (TaskStop), write its report with what it found and list the checks it stopped as pending
 (`round.time_up`), and waits 5 more minutes before it interrupts the agent and counts the report as
-`timeout`. A reviewer whose turn ended without a report is interrupted too, and so is one whose turn a push
+`timeout`. A Claude turn that the network cut off
+("API Error: The response stopped arriving", "Can't reach the API server") is asked to go on in the same
+conversation, up to three times, after 15 seconds, 1 minute and 4 minutes (`round.go_on`), each
+time for what is left of the role's `timeout` (at least 1 minute, for the judge 10); the judge is asked too, and
+keeps its one nudge. A usage limit, a logout, an overload and
+a refusal are never asked. A reviewer whose turn ended without a report is interrupted too, and so is one whose turn a push
 or the end of the round cuts short. An interrupt does not stop a claude agent's background work, so an
 agent whose transcript still shows some is told once more to stop it with TaskStop and do nothing else
 (after a push, that the head moved and the next message restarts the review on it), and the warning says

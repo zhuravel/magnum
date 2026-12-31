@@ -9926,6 +9926,37 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Accepted: the first send to a new terminal can hold its caller some seconds longer.
   - Rejected: a Claude setting that stops the picture. It would cover one program and one version of it.
 
+- **A Claude turn the network cut off is asked to go on** (2026-12-31). A reviewer wrote "so I'm writing the report",
+  its answer stopped arriving, and Claude Code ended the turn with "API Error: The response stopped arriving". Magnum
+  read a turn that finished without a report: nine minutes of work were lost, and the judge posted without them.
+  - The transcript tells such an end from every other: Claude Code's class `server_error` with no HTTP status. In one
+    machine's transcripts all 94 network errors (no network, a lost connection, a computer that slept, an answer that
+    stopped) have it, and none of the 95 limits, logouts, refusals and overloads (529 has its status).
+  - The ask goes into the same conversation as a run of kind `continue` (the judge's own pass: `own_pass`), so what
+    the agent read is not read again. A report already written is taken as it is.
+  - Up to three asks after one prompt, after 15 s, 1 min and 4 min: half of the 94 were a network that was gone, and
+    one ask at once would meet the same error.
+  - What is left of the role's `timeout` bounds each ask. A reviewer's first ask goes also when that is nearly nothing,
+    for one minute, since the report may be all that is missing; the later ones need their minute left. The judge's
+    review is the round, so each of its asks gets at least 10 minutes.
+  - The turn is looked at again after each wait. No ask goes when the report or the judge's result is there by then,
+    the login is gone, another session took the role, or the agent went on by itself.
+  - The judge is asked beside its one nudge, which is for a judge that stopped by itself. Its ask is a run of kind
+    `nudge` with the nudge's text, so the marker and the result file stay the first run's. A judge cut off by all three
+    asks gets no nudge: it would meet the same error at once.
+  - A push during a wait of a reviewer or of the judge's own pass restarts the round, as it does during their turns.
+    The judge's last turn is not restarted by a push, nor is its wait. After a restart of the round or of the daemon
+    the count begins again, as the nudge's does.
+  - A pane at rest after such an error reports `error`. The terminal adapters took a prompt only at `idle` or `done`,
+    so they refused the ask (and any next prompt): now an ended turn takes it, whatever it ended on.
+  - Accepted: hc checks a program's status in the same step as the paste only for `idle`. For `error`, as for `done`
+    before, a second read right before the send stands in. A turn that starts between that read and the paste (one a person sends
+    while hc holds the paste for their draft too) gets the text as its next message.
+  - Rejected: an ask after any end without a report. It would send a prompt into a usage limit or a logout, and past a
+    refusal.
+  - Open: the factory's own agents. Their runtime knows the error but does not ask again yet.
+  - Tests: `go_on_test.go` (pipeline), `turn_end_test.go` (agents), the adapters' suites.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

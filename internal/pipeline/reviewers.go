@@ -51,9 +51,9 @@ func (rd *round) runRole(ctx context.Context, role config.Role, run store.Run) R
 
 // turn prompts role (an agent session) or runs its command (a shell role)
 // and waits for the turn to end. A session turn that ended on its model's
-// own limit continues on the kind's fallback models (reviewerFallbacks); the
-// returned turn is then the last continuation's. anchor locates the last
-// prompt in the pane text. early is set when the role ended without a turn
+// own limit continues on the kind's fallback models (reviewerFallbacks), and
+// one the network cut off is asked to go on (goOn); the returned turn is then
+// the last continuation's. anchor locates the last prompt in the pane text. early is set when the role ended without a turn
 // (a prompt that could not be rendered, no pane, a busy shell,
 // cancellation); its run is final then.
 func (rd *round) turn(ctx context.Context, role config.Role, run store.Run, path string) (t turn, anchor string, early *RoleReport) {
@@ -80,7 +80,9 @@ func (rd *round) turn(ctx context.Context, role config.Role, run store.Run, path
 	if strings.Contains(text, path) {
 		anchor = path
 	}
+	began := rd.r.now()
 	t, anchor = rd.reviewerFallbacks(ctx, role, rd.submitAndWait(ctx, run, text, rd.timeout(role), "", nil), path, anchor)
+	t, anchor = rd.goOn(ctx, role, t, path, anchor, began) // go_on.go: a turn the network cut off
 	if t.kind == waitTimeout {
 		t, anchor = rd.timeUp(ctx, role, t, path, anchor)
 	}
@@ -714,7 +716,8 @@ func (rd *round) failureHealth(ctx context.Context, role config.Role, run store.
 
 // checkReport inspects a finished role: the report on disk, else the pane's
 // health (a model limit still on screen had no fallback left: a usage
-// limit), else a refusal its Codex rollout records (the pane scrolled).
+// limit), else a refusal its Codex rollout records (the pane scrolled). A
+// missing report's detail names the network error that cut the turn off.
 func (rd *round) checkReport(ctx context.Context, role config.Role, run store.Run, path, anchor string) RoleReport {
 	rep := rd.newReport(role, run.ID)
 	if rd.helperRefused(ctx, role, run, &rep) { // refused.go
@@ -734,6 +737,8 @@ func (rd *round) checkReport(ctx context.Context, role config.Role, run store.Ru
 	}
 	if h.Kind != agents.HealthOK {
 		rep.Status, rep.Detail, rep.Health = string(h.Kind), h.Detail, &h
+	} else if te, ok := rd.cutOff(ctx, role, turn{kind: waitEnded, run: run}); ok { // go_on.go: also after the asks to go on
+		rep.Detail += ": its turn was cut off: " + te.Message
 	}
 	return rep
 }

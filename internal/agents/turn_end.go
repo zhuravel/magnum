@@ -176,7 +176,7 @@ func claudeTurnEnd(path string, from int64, since time.Time, digest string) (end
 		if e.Type == "assistant" {
 			end = TurnError{}
 			if e.IsAPIErrorMessage {
-				end.Message = detail(firstText(blocks))
+				end.Message, end.CutOff = detail(firstText(blocks)), e.cutOff()
 			}
 		}
 		if mark, work := claudeTurnMark(&e.tEntry, e.Subtype); mark {

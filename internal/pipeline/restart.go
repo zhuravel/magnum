@@ -303,7 +303,8 @@ func (rd *round) endStages(ctx context.Context, runs map[string]*store.Run, op *
 }
 
 // ownRun is the own pass's latest run: own, or its continuation on a
-// fallback model (modelFallback keeps it under the judge's name).
+// fallback model or after a cut-off (continuation keeps it under the judge's
+// name).
 func (rd *round) ownRun(own store.Run) store.Run {
 	rd.mu.Lock()
 	defer rd.mu.Unlock()
@@ -311,6 +312,17 @@ func (rd *round) ownRun(own store.Run) store.Run {
 		return c
 	}
 	return own
+}
+
+// latestRun is a reviewer's latest run: run, or the continuation that went
+// on with it (continuation).
+func (rd *round) latestRun(role config.Role, run store.Run) store.Run {
+	rd.mu.Lock()
+	defer rd.mu.Unlock()
+	if c, ok := rd.cont[role.Name]; ok {
+		return c
+	}
+	return run
 }
 
 // restart starts the reviewers over on head: the turns cut short are
@@ -456,7 +468,7 @@ func (rd *round) cutTurns(runs map[string]*store.Run, own *store.Run) []cutTurn 
 			continue
 		}
 		if c, ok := cont[role.Name]; ok {
-			run = &c // the turn in flight is the continuation on a fallback model
+			run = &c // the latest turn is a continuation: on a fallback model, or after a cut-off (go_on.go)
 		}
 		out = append(out, cutTurn{role: role, run: *run})
 	}

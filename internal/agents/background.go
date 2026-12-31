@@ -1056,6 +1056,13 @@ type (
 		// IsAPIErrorMessage marks the assistant entry Claude Code writes
 		// itself when it gives up on an API call: the turn ends there.
 		IsAPIErrorMessage bool `json:"isApiErrorMessage"`
+		// Error is that entry's class ("server_error", "rate_limit",
+		// "authentication_failed", "invalid_request"), APIErrorStatus the
+		// HTTP status of the API's answer, absent without one. An entry of
+		// another type holds an error of a shape of its own, so both are
+		// read as they are.
+		Error          json.RawMessage `json:"error"`
+		APIErrorStatus json.RawMessage `json:"apiErrorStatus"`
 	}
 	tBlock struct {
 		Type      string         `json:"type"`
@@ -1081,6 +1088,16 @@ var turnEnds = map[string]bool{"end_turn": true, "stop_sequence": true, "refusal
 // reason in turnEnds, or an API error Claude Code wrote itself.
 func (e *tEntry) endsTurn() bool {
 	return e.IsAPIErrorMessage || turnEnds[e.Message.StopReason]
+}
+
+// cutOff reports whether e is the entry of an API call that failed on its
+// way: Claude Code's class server_error with no HTTP status, which it gives
+// a network that is gone ("Can't reach the API server"), a connection lost
+// or a computer that slept in the middle of an answer, and an answer that
+// stopped arriving. An overload (529) has its status, and a limit, a logout
+// and a refusal are classes of their own.
+func (e *tEntry) cutOff() bool {
+	return e.IsAPIErrorMessage && string(e.Error) == `"server_error"` && (len(e.APIErrorStatus) == 0 || string(e.APIErrorStatus) == "null")
 }
 
 // prompt is the text of a user entry that starts a turn: a prompt typed

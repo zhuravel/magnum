@@ -54,24 +54,14 @@ func (rd *round) modelFallback(ctx context.Context, role config.Role, t turn, h 
 		return turn{}, "", "", false
 	}
 	*tried = append(*tried, model)
-	if finishOld {
-		rd.finishRun(ctx, t.run.ID, store.RunFailed, string(agents.HealthModelLimit), h.Detail)
-	}
-	kind := store.RunContinue
-	if t.run.Kind == store.RunOwnPass {
-		kind = store.RunOwnPass
-	}
-	nrun, err := rd.newRun(ctx, role, kind)
-	if err != nil {
+	nrun, err := rd.continuation(ctx, role, t.run)
+	if err != nil { // t's run is the caller's to settle
 		rd.warn(ctx, "%v", err)
 		return turn{}, "", "", false
 	}
-	rd.mu.Lock()
-	if rd.cont == nil {
-		rd.cont = map[string]store.Run{}
+	if finishOld {
+		rd.finishRun(ctx, t.run.ID, store.RunFailed, string(agents.HealthModelLimit), h.Detail)
 	}
-	rd.cont[role.Name] = *nrun
-	rd.mu.Unlock()
 	text, err := rd.r.Agents.FallbackPrompt(agents.FallbackData{Model: model, Previous: limit.Model, Role: role.Name,
 		URL: rd.pr.URL, HeadSHA: rd.in.TargetSHA, ReportPath: reportPath})
 	if err != nil {
@@ -91,6 +81,28 @@ func (rd *round) modelFallback(ctx context.Context, role config.Role, t turn, h 
 		map[string]any{"run": nrun.ID, "previous_run": t.run.ID, "role": role.Name, "from": limit.Model, "to": model,
 			"detail": execx.Redact(h.Detail)})
 	return rd.submitAndWait(ctx, *nrun, text, rd.timeout(role), resultFile, ids), fallbackAnchor(text, reportPath, rd.in.TargetSHA), nrun.ID, true
+}
+
+// continuation is a new run that goes on with prev, a run of role that ended
+// before its work was done: of kind continue, or own_pass for the judge's
+// own pass, whose runs all keep that kind. It is the role's latest run from
+// now on (rd.cont).
+func (rd *round) continuation(ctx context.Context, role config.Role, prev store.Run) (*store.Run, error) {
+	kind := store.RunContinue
+	if prev.Kind == store.RunOwnPass {
+		kind = store.RunOwnPass
+	}
+	nrun, err := rd.newRun(ctx, role, kind)
+	if err != nil {
+		return nil, err
+	}
+	rd.mu.Lock()
+	defer rd.mu.Unlock()
+	if rd.cont == nil {
+		rd.cont = map[string]store.Run{}
+	}
+	rd.cont[role.Name] = *nrun
+	return nrun, nil
 }
 
 // reviewerFallbacks continues a reviewer's ended turn on fallback models

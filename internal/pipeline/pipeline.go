@@ -198,6 +198,10 @@ type Agents interface {
 	// rollout: how a refusal the pane scrolled past is still found
 	// (refused.go).
 	TurnError(ctx context.Context, run store.Run) (agents.TurnError, bool)
+	// TurnEnd is how session s's turn of run ended, from the session's own
+	// record: what tells an answer that the network cut off from one the
+	// agent finished (round.cutOff).
+	TurnEnd(ctx context.Context, s store.Session, run store.Run) (agents.TurnError, bool)
 	// SessionRefusal is the refusal Codex recorded anywhere in Codex
 	// session s, its helpers' helpers at any depth included, with no time
 	// bound: what a turn's end reads besides the turn's own error
@@ -1197,7 +1201,7 @@ func (rd *round) runStage(ctx context.Context, cancel context.CancelCauseFunc, s
 func (rd *round) runRoleSafely(ctx context.Context, role config.Role, run store.Run) (rep RoleReport) {
 	defer func() {
 		if r := recover(); r != nil {
-			rep = rd.rolePanicked(ctx, role, run, r, debug.Stack())
+			rep = rd.rolePanicked(ctx, role, rd.latestRun(role, run), r, debug.Stack())
 		}
 	}()
 	return rd.runRole(ctx, role, run)

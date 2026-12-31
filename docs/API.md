@@ -4755,8 +4755,13 @@ type TurnError struct {
 	// session spawned) whose turn ended with the error; "" for the
 	// session's own turn.
 	Helper string
+	// CutOff: the API call failed on its way (a lost connection, an answer
+	// that stopped arriving; Claude alone, tEntry.cutOff), so the work up to
+	// there stands and the next prompt goes on from it.
+	CutOff bool
 }
-    TurnError is the error a Codex turn ended with, as its rollout records it.
+    TurnError is the error a turn ended with, as the session's own record names
+    it: a Codex rollout, or (TurnEnd) a Claude transcript.
 
 type Typed int
     Typed is what the delivery records of a run say of a text typed within it
@@ -37777,6 +37782,7 @@ var NotCounted = []Skip{
 	{Kind: "agents.prompt_retried", Why: "a repair's start: no event says whether the second prompt worked"},
 	{Kind: "round.judge_restarted", Why: "a repair's start: a round that still fails is raised as failed"},
 	{Kind: "round.model_fallback", Why: "a configured switch at a model's limit"},
+	{Kind: "round.go_on", Why: "a repair's start: a reviewer whose report still misses is raised by its own event"},
 	{Kind: "login.incident", Why: "a wait for the login; what became of the agent has an event of its own"},
 	{Kind: "login.repair_begin", Why: "a repair's start: its result has an event of its own"},
 	{Kind: "login.repair_none", Why: "the agent changed right before the try, so none was made and nobody is asked: magnum looks again, and login.needs_person follows if that lasts"},
@@ -43377,6 +43383,10 @@ type Agents interface {
 	// rollout: how a refusal the pane scrolled past is still found
 	// (refused.go).
 	TurnError(ctx context.Context, run store.Run) (agents.TurnError, bool)
+	// TurnEnd is how session s's turn of run ended, from the session's own
+	// record: what tells an answer that the network cut off from one the
+	// agent finished (round.cutOff).
+	TurnEnd(ctx context.Context, s store.Session, run store.Run) (agents.TurnError, bool)
 	// SessionRefusal is the refusal Codex recorded anywhere in Codex
 	// session s, its helpers' helpers at any depth included, with no time
 	// bound: what a turn's end reads besides the turn's own error
@@ -54697,7 +54707,7 @@ var (
 	// started: a shell would run each line of the text as a command), or,
 	// on a backend that types only into a program that reports itself at
 	// rest (Traits.SendsOnlyAtRest), the program reports a status other than
-	// idle or done, or none.
+	// idle, done or error, or none.
 	ErrNotReady = errors.New("terminal program not ready for text")
 	// ErrTimeout: the call ran out of time, the client's or the backend's.
 	ErrTimeout = errors.New("terminal call timed out")
@@ -54851,7 +54861,7 @@ type Backend interface {
 	// types and, where it can, again before the Enter (herdr-core cannot:
 	// its terminal.send presses Enter about 200 ms after the paste without a
 	// second look, so there Send types only into a program that reports
-	// itself at rest, idle or done, Traits.SendsOnlyAtRest, which opens no
+	// itself at rest, idle, done or error, Traits.SendsOnlyAtRest, which opens no
 	// dialog in between; see hcterm's Send). Where the pane's shell alone
 	// runs (the program ended: the shell would run each line as a command),
 	// Send types nothing and fails with ErrNotReady; a backend checks that
@@ -55230,15 +55240,15 @@ type Traits struct {
 	// working. Without it Turn is 0.
 	Turns bool
 	// SendsOnlyAtRest: Send types only into a program that reports itself
-	// at rest, idle or done (a turn it ended), and refuses any other status,
+	// at rest, idle, done or error (a turn it ended), and refuses any other status,
 	// or none, with nothing typed: blocked with ErrBlocked, as on every
 	// backend, and any other with ErrNotReady. herdr-core's: its
 	// terminal.send presses Enter about 200 ms after the paste without a
 	// second look at the status, so its adapter asks it to type only into a
 	// program whose status is still the idle it just read (if), which opens
-	// no dialog in between, and into one that reports done (which hc's if
-	// does not take) only while a second read still shows the same turn
-	// done (see hcterm's Send for what is left). Without it Send types into
+	// no dialog in between, and into one that reports done or error (which
+	// hc's if does not take) only while a second read still shows the same
+	// turn's end (see hcterm's Send for what is left). Without it Send types into
 	// a program of any status but blocked.
 	SendsOnlyAtRest bool
 }
@@ -55492,7 +55502,7 @@ func (b *Backend) Run(ctx context.Context, id, line string) error
 func (b *Backend) Send(ctx context.Context, id, text string) error
     Send is send of text, once it is a text Send may paste (CheckText; nothing
     is asked of the core, not even a hello, when it is not), to a program that
-    reports itself at rest alone, idle or done (Traits.SendsOnlyAtRest).
+    reports itself at rest alone: idle, done or error (Traits.SendsOnlyAtRest).
 
     What hc 0.1.23 promises of terminal.send, and what it does not (probed):
       - It looks at the program's status in the same step as it types the paste,
@@ -55539,13 +55549,14 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
         draft is held): a program at rest at its prompt opens no dialog between
         the paste and the Enter, and one that went working meanwhile (a person
         sent their draft) is refused.
-      - A program that reports done (a turn it ended) has no if that hc takes:
-        it is read again right after the look, and gets the text only when
-        the second read still shows it done, of the same turn, with the same
-        foreground (anything else is ErrNotReady, nothing typed), and then
-        with no if: hc's own refusal of a blocked program stays, in the same
-        step as the paste. What is left: a turn that starts between that read
-        and the paste (a person's draft that hc held the paste for, or the
+      - A program that reports done (a turn it ended), or error (a turn that
+        ended on one, as Claude Code's on an API error), has no if that hc
+        takes: it is read again right after the look, and gets the text only
+        when the second read still shows that status, of the same turn,
+        with the same foreground (anything else is ErrNotReady, nothing typed),
+        and then with no if: hc's own refusal of a blocked program stays, in the
+        same step as the paste. What is left: a turn that starts between that
+        read and the paste (a person's draft that hc held the paste for, or the
         program's own), which gets the paste, and its Enter about 200 ms later:
         a dialog that turn opens within those 200 ms gets the Enter, which is a
         Yes on Claude Code and Codex. A model's answer takes longer than that,
@@ -55554,7 +55565,7 @@ func (b *Backend) Send(ctx context.Context, id, text string) error
         exists to exclude.
       - Any other status, or none, is asked for idle, which hc refuses
         (status_mismatch): ErrNotReady with nothing typed. A program that
-        reports working or error, or reports nothing, is never prompted here.
+        reports working, or reports nothing, is never prompted here.
 
 func (b *Backend) Size() terminal.Size
     Size is the size b starts its terminals at (WithSize).
@@ -55640,9 +55651,9 @@ The agent's status is the pane's, its program's own report.
 The agent calls are the driver (driver.go): AgentStart types the kind and
 its quoted args into a proven idle shell and waits for the agent to be ready;
 AgentPrompt sends a prompt only to an agent that reports no dialog and is at
-rest (idle or done), or at work where the backend's Send looks at the status
-again before its Enter (Rex), never into a bare shell the backend shows (a
-shell that takes the foreground after the backend's last look still gets it:
+rest (idle, done or error), or at work where the backend's Send looks at the
+status again before its Enter (Rex), never into a bare shell the backend shows
+(a shell that takes the foreground after the backend's last look still gets it:
 on herdr-core, a program that ends in the few milliseconds between its
 adapter's look and the paste), and acks it by a status newer than the send;
 AgentStopPrompt sends a note an agent must read now, at work or not, pressing
@@ -55759,11 +55770,11 @@ func (s *Shim) AgentPrompt(ctx context.Context, target, text string, wait *herdr
         foreground is not known yet is agent_not_ready, and one that runs no
         agent (agentIn) agent_not_found.
       - The agent's own status decides: blocked (a dialog) is agent_blocked;
-        one it may not take (takes: neither at rest, idle or done, nor at work
-        where the backend's Send looks at the status again before its Enter),
-        or none, is agent_not_ready, since a dialog it opens between the paste
-        and an Enter with no second look would get the Enter. Nothing is typed
-        for any of them.
+        one it may not take (takes: neither waiting for a prompt, idle, done or
+        error, nor at work where the backend's Send looks at the status again
+        before its Enter), or none, is agent_not_ready, since a dialog it opens
+        between the paste and an Enter with no second look would get the Enter.
+        Nothing is typed for any of them.
       - Then one Send: an error that proves nothing was typed keeps its
         class (ErrNotReady, the shell found in the same step as the paste,
         is agent_not_ready; ErrBlocked agent_blocked; ErrGone agent_not_found);
@@ -55846,8 +55857,8 @@ func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stoppe
 
       - Whatever AgentPrompt refuses before its Send, this refuses with nothing
         pressed: a blocked agent (agent_blocked), a shell alone or no agent
-        (agent_not_found), an unknown foreground, or an agent that reports an
-        error or nothing (agent_not_ready).
+        (agent_not_found), an unknown foreground, or an agent that reports
+        nothing (agent_not_ready).
       - After esc: a dialog the agent reports (agent_blocked) or the shell back
         alone (agent_not_found) ends the wait at once; an agent still at work
         after stopWait, an esc that failed and the caller's context ending are
@@ -56559,12 +56570,12 @@ func (f *Fake) Run(ctx context.Context, pane, line string) error
 
 func (f *Fake) Send(ctx context.Context, pane, text string) error
     Send pastes text and presses Enter: Typed shows "paste:<text>", then
-    "key:enter". A text Send may not paste (terminal.CheckText) is refused with
-    ErrInvalidInput, also while the server is stopped; a program that reports
-    itself blocked refuses it with ErrBlocked; a pane whose shell alone runs
-    (SetForeground of none), and, with Traits.SendsOnlyAtRest, a program that
-    does not report itself idle or done, with ErrNotReady. Either way nothing is
-    typed.
+    "key:enter". A text Send may not paste (terminal.CheckText) is refused
+    with ErrInvalidInput, also while the server is stopped; a program that
+    reports itself blocked refuses it with ErrBlocked; a pane whose shell
+    alone runs (SetForeground of none), and, with Traits.SendsOnlyAtRest,
+    a program that does not report itself idle, done or error, with ErrNotReady.
+    Either way nothing is typed.
 
 func (f *Fake) SetBinding(scope, instance string)
     SetBinding has Bind answer with the fake's endpoint bound to scope (the

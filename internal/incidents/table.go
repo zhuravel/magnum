@@ -102,6 +102,7 @@ var NotCounted = []Skip{
 	{Kind: "agents.prompt_retried", Why: "a repair's start: no event says whether the second prompt worked"},
 	{Kind: "round.judge_restarted", Why: "a repair's start: a round that still fails is raised as failed"},
 	{Kind: "round.model_fallback", Why: "a configured switch at a model's limit"},
+	{Kind: "round.go_on", Why: "a repair's start: a reviewer whose report still misses is raised by its own event"},
 	{Kind: "login.incident", Why: "a wait for the login; what became of the agent has an event of its own"},
 	{Kind: "login.repair_begin", Why: "a repair's start: its result has an event of its own"},
 	{Kind: "login.repair_none", Why: "the agent changed right before the try, so none was made and nobody is asked: magnum looks again, and login.needs_person follows if that lasts"},

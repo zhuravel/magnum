@@ -67,7 +67,8 @@ type postedReview struct {
 // runJudge prompts the judge, waits for its turn, verifies the result and
 // nudges once when it stopped without one. A turn that ended on its model's
 // own limit continues on the kind's fallback models first (modelFallback;
-// a kind that cannot switch pauses as on a usage limit).
+// a kind that cannot switch pauses as on a usage limit), and one the network
+// cut off is asked to go on, which is no nudge (judgeNext).
 func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, error) {
 	in := rd.in
 	marker := rd.marker(run)
@@ -167,11 +168,12 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 	if cur, err := rd.r.Store.RunByID(context.WithoutCancel(ctx), run.ID); err == nil && cur.SubmittedAt != nil {
 		since = *cur.SubmittedAt
 	}
+	asks := judgeAsks{began: since} // go_on.go
 	since = since.Add(-clockSkew)
 
 	anchor := marker // locates the last prompt in the pane text
 	var tried []string
-	for nudged := false; ; nudged = true {
+	for {
 		v := rd.judgeVerdict(ctx, t, jd.ResultFile, markers, ids, since, anchor)
 		for v.modelLimit != nil && t.kind == waitEnded {
 			next, nanchor, nrun, ok := rd.modelFallback(ctx, rd.judge, t, *v.modelLimit, &tried, jd.ResultFile, jd.ResultFile, ids, false)
@@ -189,9 +191,14 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 		if v.final {
 			return rd.finalizeJudge(ctx, runIDs, v)
 		}
-		if nudged {
-			return rd.finalizeJudge(ctx, runIDs, verdict{final: true, outcome: OutcomeNeedsAttention, result: v.result,
-				err: errors.New(agents.JudgeNoResult + ", also after a nudge")})
+		te, step := rd.judgeNext(ctx, t, &asks) // go_on.go: a judge the network cut off keeps its one nudge
+		switch step {
+		case judgeLook:
+			continue
+		case judgeStopped:
+			return rd.finalizeJudge(ctx, runIDs, verdict{final: true, outcome: OutcomeStopped, result: v.result, err: ctx.Err()})
+		case judgeGivesUp:
+			return rd.finalizeJudge(ctx, runIDs, verdict{final: true, outcome: OutcomeNeedsAttention, result: v.result, err: asks.noResult(te)})
 		}
 		nrun, err := rd.newRun(ctx, rd.judge, store.RunNudge)
 		if err != nil {
@@ -201,14 +208,20 @@ func (rd *round) runJudge(ctx context.Context, run store.Run) (RoundResult, erro
 		if err != nil {
 			return rd.finalizeJudge(ctx, append(runIDs, nrun.ID), verdict{final: true, outcome: OutcomeError, err: err})
 		}
-		rd.mu.Lock()
-		rd.res.Nudged = true
-		rd.mu.Unlock()
-		rd.event(ctx, "warn", "round.nudge", fmt.Sprintf("the judge stopped without a result; nudging (run %s)", nrun.ID),
-			map[string]any{"run": nrun.ID, "marker": marker})
+		limit := rd.timeout(rd.judge)
+		if step == judgeGoOn {
+			ntext, limit = cutOffText+" "+ntext, asks.left(limit, rd.r.now())
+			rd.wentOn(ctx, rd.judge, t.run, *nrun, te)
+		} else {
+			rd.mu.Lock()
+			rd.res.Nudged = true
+			rd.mu.Unlock()
+			rd.event(ctx, "warn", "round.nudge", fmt.Sprintf("the judge stopped without a result; nudging (run %s)", nrun.ID),
+				map[string]any{"run": nrun.ID, "marker": marker})
+		}
 		runIDs = append(runIDs, nrun.ID)
 		ids[nrun.ID] = true
-		t = rd.submitAndWait(ctx, *nrun, ntext, rd.timeout(rd.judge), jd.ResultFile, ids)
+		t = rd.submitAndWait(ctx, *nrun, ntext, limit, jd.ResultFile, ids)
 		anchor = marker
 	}
 }

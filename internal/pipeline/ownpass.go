@@ -96,7 +96,7 @@ func (rd *round) startOwnPass(ctx context.Context, cancel context.CancelCauseFun
 		defer close(op.done)
 		defer func() { // a panic is a failed own pass (rolePanicked), never the daemon's end
 			if r := recover(); r != nil {
-				op.rep = rd.rolePanicked(ctx, rd.judge, run, r, debug.Stack())
+				op.rep = rd.rolePanicked(ctx, rd.judge, rd.ownRun(run), r, debug.Stack())
 				rd.ownPassEnded(ctx, op.rep)
 			}
 		}()
@@ -175,6 +175,7 @@ func (rd *round) ownPassTurn(ctx context.Context, run store.Run, marker string) 
 	if strings.Contains(text, path) {
 		anchor = path
 	}
+	began := rd.r.now()
 	t := rd.submitAndWait(ctx, run, text, rd.timeout(judge), "", nil)
 	if judgeGone(t) && rd.in.RestartJudge != nil && ctx.Err() == nil {
 		gone := func(err error) (RoleReport, *judgeGoneError) {
@@ -198,6 +199,7 @@ func (rd *round) ownPassTurn(ctx context.Context, run store.Run, marker string) 
 		rd.mu.Unlock()
 	}
 	t, anchor = rd.reviewerFallbacks(ctx, judge, t, path, anchor) // continuations of kind own_pass (modelFallback)
+	t, anchor = rd.goOn(ctx, judge, t, path, anchor, began)       // go_on.go, of kind own_pass too
 	if t.run.ID != "" {
 		run = t.run
 	}

@@ -90,7 +90,8 @@ func scanRolloutTail(path string, fn func(line []byte) (stop bool)) error {
 	return nil
 }
 
-// TurnError is the error a Codex turn ended with, as its rollout records it.
+// TurnError is the error a turn ended with, as the session's own record
+// names it: a Codex rollout, or (TurnEnd) a Claude transcript.
 type TurnError struct {
 	Message string // the error's message, redacted, at most 300 bytes
 	Info    string // codex_error_info: cyber_policy, usage_limit_exceeded, server_overloaded, unauthorized, other
@@ -98,6 +99,10 @@ type TurnError struct {
 	// session spawned) whose turn ended with the error; "" for the
 	// session's own turn.
 	Helper string
+	// CutOff: the API call failed on its way (a lost connection, an answer
+	// that stopped arriving; Claude alone, tEntry.cutOff), so the work up to
+	// there stands and the next prompt goes on from it.
+	CutOff bool
 }
 
 // TurnError reads the error the turn of run ended with from its Codex

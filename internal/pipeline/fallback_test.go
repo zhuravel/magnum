@@ -182,6 +182,31 @@ func TestReviewerModelLimitContinuesOnFallbackModel(t *testing.T) {
 	mustContain(t, "judge prompt", e.ag.submitsFor(agents.RoleJudge)[0].Text, "claude-review")
 }
 
+// A switch whose run cannot be made leaves the turn to be settled once, by
+// what it left: with a report that arrived at that moment its run is
+// verified, not failed with the outcome of a good report.
+func TestAModelSwitchWithoutARunLeavesTheTurnToItsReport(t *testing.T) {
+	e := newEnv(t)
+	e.claudeOnItsOwnModel()
+	e.ag.noRun = func(kind string) error {
+		if kind != store.RunContinue {
+			return nil
+		}
+		_ = writeReport("## P2 just in time\n")(e.ag, e.runOf(agents.RoleClaude, store.RunInitial), "") // its run ended before: a conflict
+		return errors.New("the registry is busy")
+	}
+	e.ag.behaviors[agents.RoleClaude] = []behavior{hitsLimit(fableLimitPane)}
+	e.ag.behaviors[agents.RoleJudge] = []behavior{e.judgePosts(713, "COMMENTED", "COMMENT").behavior(t)}
+	res, err := e.r.RunRound(e.ctx, e.input(KindInitial))
+	if err != nil {
+		t.Fatalf("RunRound: %v", err)
+	}
+	if rep := res.Reports[agents.RoleClaude]; rep.Status != ReportOK {
+		t.Errorf("claude report = %+v, want ok", rep)
+	}
+	wantRun(t, e.runOf(agents.RoleClaude, store.RunInitial), store.RunVerified, ReportOK)
+}
+
 // The fallback model can hit its own cap too: the session moves on to the next
 // fallback, one switch per model, and only the limit text after the newest
 // prompt counts.
