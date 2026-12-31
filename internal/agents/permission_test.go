@@ -915,6 +915,8 @@ func TestComposerEmpty(t *testing.T) {
 		"> Try \"refactor app/models/user.rb\"\n":                               true,
 		"╭──────╮\n│ > fix the│\n╰──────╯\n":                                    false,
 		"› run the migrations\n\n  100% context left\n":                         false,
+		"──────\n❯\u00a0Send a message to try again\n──────\n":                  true,
+		"──────\n❯ Send a message to try again, please\n──────\n":               false,
 		"⏺ Done.\n":    false,
 		claudeRmPrompt: false,
 		"":             false,

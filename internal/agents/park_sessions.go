@@ -354,13 +354,13 @@ func (m *Manager) restLook(ctx context.Context, s store.Session, pane string, a 
 // runes long, the label included (a 53-column pane's top rule starts with
 // 16 rule characters, a 37-column pane's with its label), so a short typed
 // rule is content; barePrompt is its prompt line with nothing typed, a
-// prompt mark alone (composerLine's marks), maybe between spaces, and
-// promptStart a line that starts with one; composerStatusMax bounds the
+// prompt mark alone (composerLine's marks), maybe between spaces, or before
+// Claude Code's hint after an API error (claudeErrorHint), and promptStart a line that starts with one; composerStatusMax bounds the
 // status lines under the bottom rule.
 var (
 	composerRuleLine = regexp.MustCompile(`^(?:[─━═]{3,}|[─━═]+ .* [─━═]+| [^\s─━═].* [─━═]+)$`)
 	plainRuleLine    = regexp.MustCompile(`^[─━═]+$`)
-	barePrompt       = regexp.MustCompile(`^[ \t]*[>❯›]$`)
+	barePrompt       = regexp.MustCompile(`^[ \t]*[>❯›](?: +` + claudeErrorHint + `)?$`)
 	promptStart      = regexp.MustCompile(`^\s*[>❯›]`)
 )
 
@@ -392,8 +392,9 @@ func isBottomRule(l string) bool { return isComposerRule(l) && plainRuleLine.Mat
 // lines are skipped, none of them starting with a prompt mark; the top rule
 // is the composer rule (isComposerRule) next above it; and the region
 // between them must hold exactly one line, a prompt mark alone
-// (barePrompt), as a session magnum prompted shows after its turn. A
-// placeholder (which a screen read cannot tell from typed text), a draft, a
+// (barePrompt), as a session magnum prompted shows after its turn, or that
+// mark before claudeErrorHint, whole and alone, as after a turn an API error
+// ended. Any other placeholder (which a screen read cannot tell from typed text), a draft, a
 // pasted block, a continuation line of any kind, a typed box or rule
 // character, an empty region or no two rules is not bare.
 func bareComposer(text string) bool {

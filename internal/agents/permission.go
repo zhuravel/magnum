@@ -487,8 +487,13 @@ var (
 	// cannot tell from typed text.
 	composerPlaceholder = regexp.MustCompile(`(?i)^(?:try ".*"|ask codex to do anything|explain this codebase|summarize recent commits|` +
 		`implement \{feature\}|find and fix a bug in @filename|write tests for @filename|improve documentation in @filename|` +
-		`run /review on my current changes|use /skills to list available skills)$`)
+		`run /review on my current changes|use /skills to list available skills|` + claudeErrorHint + `)$`)
 )
+
+// claudeErrorHint is the hint Claude Code shows in its empty composer after
+// a turn an API error ended, until the next message (2.1.358). A ctrl+c
+// leaves it there, and typed text replaces it.
+const claudeErrorHint = "Send a message to try again"
 
 // composerEmpty reports whether the agent's input line on the visible
 // screen (composerLineOf) holds nothing but a placeholder. No such line, or

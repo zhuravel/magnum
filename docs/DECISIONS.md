@@ -9952,6 +9952,10 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Accepted: hc checks a program's status in the same step as the paste only for `idle`. For `error`, as for `done`
     before, a second read right before the send stands in. A turn that starts between that read and the paste (one a person sends
     while hc holds the paste for their draft too) gets the text as its next message.
+  - Such a pane could not be parked either. Claude Code writes "Send a message to try again" into its empty composer
+    until the next message, and Magnum took that for a person's draft. This one sentence, whole and alone, now counts
+    as an empty composer. A ctrl+c leaves it there and `/exit` replaces it (tried on 2.1.358, with an address that
+    refuses the connection). Every other hint stays a possible draft.
   - Rejected: an ask after any end without a report. It would send a prompt into a usage limit or a logout, and past a
     refusal.
   - Open: the factory's own agents. Their runtime knows the error but does not ask again yet.

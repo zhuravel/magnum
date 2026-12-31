@@ -664,7 +664,9 @@ func TestAnEarlyParkSendsTheExitKeysOnlyToItsAgentsIdlePrompt(t *testing.T) {
 // column 0, maybe labelled with the session's name, or a narrow pane's
 // label from column 1; the status lines under the bottom one skipped)
 // holds exactly one line, and that raw line is a prompt mark alone. Claude
-// Code's idle layout is the only screen here that gets the keys: two real
+// Code's idle layout is the only screen here that gets the keys, also with
+// the hint it shows there after an API error (testdata, claude 2.1.358, a
+// connection refused), which its ctrl+c leaves and /exit replaces: two real
 // idle panes of Claude 2.1.303 (testdata, read from a 113-column pane and
 // from a 53-column one, whose labelled top rule starts with 16 rule
 // characters, under three status lines), two in 37- and 38-column panes,
@@ -698,6 +700,9 @@ func TestAnEarlyParkSendsTheExitKeysOnlyAtABareComposer(t *testing.T) {
 		{"claude 2.1.346's idle pane, 37 columns", idle("claude_idle_37.txt"), true},
 		{"claude's idle pane, 38 columns, under a line of notices", idle("claude_idle_38.txt"), true},
 		{"claude 2.1.346's idle pane, 200 columns, a background agent in its status line under two notices", idle("claude_idle_200.txt"), true},
+		{"claude 2.1.358's pane after an API error, its hint in the empty composer", idle("claude_error_120.txt"), true},
+		{"a draft that begins like the hint", screen("❯ Send a message to try again, please"), false},
+		{"the hint and a line under it", screen("❯ Send a message to try again", "  now"), false},
 		{"claude's idle layout", claudeAtPrompt, true},
 		{"a bare prompt with no top rule", "⏺ Review written.\n\n❯\n" + composerRule + "\n  ? for shortcuts\n", false},
 		{"a bare prompt between plain rules", "⏺ Review written.\n\n" + composerRule + "\n  ❯\n" + composerRule + "\n  ? for shortcuts\n", true},
