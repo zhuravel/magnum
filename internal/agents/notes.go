@@ -155,11 +155,10 @@ func awkString(s string) string {
 // at the same time. Three judges once rewrote the same file within four
 // minutes, each from the text it had read half an hour earlier, and the
 // result named one of six harness scripts. So the judge takes a lock for
-// its read-merge-write: a directory created with mkdir (atomic, and it
-// outlives the shell command that made it, which an flock would not: the
-// judge reads, merges and writes in separate tool calls), waited for at
-// most three minutes and taken over when older than ten (its judge died
-// holding it).
+// its read-merge-write: a directory (it outlives the shell command that made
+// it, which an flock would not: the judge reads, merges and writes in
+// separate tool calls), waited for at most three minutes and taken over when
+// older than ten (its judge died holding it).
 const (
 	notesLockTries = 90 // × notesLockPoll: the wait is 3 minutes
 	notesLockPoll  = 2  // seconds
@@ -187,9 +186,13 @@ func NotesLockLine(lock string) string {
 	return notesLockLine(lock, notesLockTries, notesLockPoll, notesLockStale)
 }
 
+// The system call makes the directory, through perl: of two calls at once it
+// lets one through. The mkdir command need not (Ubuntu 26.04's, of uutils
+// 0.10.0, let both), so it is only for a machine without perl.
 func notesLockLine(lock string, tries, pollSeconds, staleMinutes int) string {
 	q := shellQuote(lock)
-	return fmt.Sprintf(`n=0; until mkdir %[1]s 2>/dev/null; do n=$((n+1)); if [ "$n" -ge %[2]d ]; then echo 'notes busy'; break; fi; `+
+	return fmt.Sprintf(`mg_mkdir() { if command -v perl >/dev/null; then perl -e 'exit !mkdir shift' "$1"; else mkdir "$1"; fi; }; `+
+		`n=0; until mg_mkdir %[1]s 2>/dev/null; do n=$((n+1)); if [ "$n" -ge %[2]d ]; then echo 'notes busy'; break; fi; `+
 		`find %[1]s -maxdepth 0 -mmin +%[4]d -exec rmdir {} + 2>/dev/null; sleep %[3]d; done; [ "$n" -lt %[2]d ] && echo 'notes locked'`,
 		q, tries, pollSeconds, staleMinutes)
 }

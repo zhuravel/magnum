@@ -1990,6 +1990,9 @@ run "$scripts/eval-at.sh" --run-dir "$tmp/2026-10-07T08:30" --fresh HEAD colon c
 [[ $rc == 0 && -s $tmp/2026-10-07T08:30/tmp/eval-colon.log ]] || fail "a run directory named by its time works (rc $rc)"
 echo "a proof at work" >"$sdata/improve/run33/tmp/eval-early.log"
 mkdir "$sdata/improve/run33/tmp/eval-early"
+# The mkdir command does not refuse it: Ubuntu's (uutils 0.10.0) lets two at once both make one folder.
+printf '#!/bin/bash\nexec /bin/mkdir -p "$@"\n' >"$tmp/bin/mkdir"
+chmod +x "$tmp/bin/mkdir"
 run "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD early case-a
 [[ $rc == 2 && ! -e $tmp/run33/tmp/eval-early.log && $(cat "$sdata/improve/run33/tmp/eval-early.log") == "a proof at work" ]] && has "pick another label" ||
     fail "a second proof with the label of one at work is refused and leaves its log alone (rc $rc)"
@@ -2001,6 +2004,7 @@ for i in 1 2; do
 done
 wait
 [[ $(cat "$tmp/twice.1.rc" "$tmp/twice.2.rc" | sort | paste -sd ' ' -) =~ ^0\ [02]$ ]] || fail "two proofs that start at once: $(cat "$tmp"/twice.*)"
+rm "$tmp/bin/mkdir"
 mv "$srv_repo/.git/worktrees" "$tmp/worktrees" 2>/dev/null || true
 : >"$srv_repo/.git/worktrees" # no worktree can be made, so the proof ends before its build
 run "$scripts/eval-at.sh" --run-dir "$tmp/run33" --fresh HEAD early case-a

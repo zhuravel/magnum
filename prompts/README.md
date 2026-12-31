@@ -800,7 +800,7 @@ probes: a probe for one pull request (its script and its output) stays in the ro
 build in the scratch folder (below). The judge's result names the
 harness files it ran or read (`harness_used`). Judges of different PRs
 of one repository run at the same time, so the judge takes the notes lock (`.NotesLockCommand`: a
-directory created with `mkdir`, which outlives the shell command, waited for at most three minutes and
+directory made by the system call `mkdir`, which outlives the shell command, waited for at most three minutes and
 taken over after ten), reads the current file again, merges its lessons into it, writes it through a
 temp file and `mv`, and releases the lock. A custom prompt opts in with
 `{{if .NotesParts.Parts}}...{{.NotesParts.Path}}...{{range .NotesParts.Parts}}{{.Command}}{{end}}...{{end}}`

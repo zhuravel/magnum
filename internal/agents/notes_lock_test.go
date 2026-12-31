@@ -29,6 +29,64 @@ func runLock(t *testing.T, lock string, tries int) string {
 	return strings.TrimSpace(string(out))
 }
 
+// Ubuntu's mkdir command lets two judges that try at once both make the lock
+// (2026-12-31: 252 of 600 tries), so the line never trusts it: with one that
+// refuses nothing, a held lock still makes the next judge wait. A machine
+// without perl has the command alone.
+func TestNotesLockLineNeedsNoAtomicMkdirCommand(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	perl, err := exec.LookPath("perl")
+	if err != nil {
+		t.Skip("no perl")
+	}
+	run := func(lock, script string, tools map[string]string) string {
+		t.Helper()
+		bin := t.TempDir()
+		for name, target := range tools {
+			if err := os.Symlink(target, filepath.Join(bin, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if script != "" {
+			if err := os.WriteFile(filepath.Join(bin, "mkdir"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command(sh, "-c", notesLockLine(lock, 2, 0, 10))
+		cmd.Env = []string{"PATH=" + bin}
+		out, _ := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out))
+	}
+	tools := map[string]string{}
+	for _, name := range []string{"find", "sleep", "rmdir"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			t.Skip("no " + name)
+		}
+		tools[name] = path
+	}
+	lock := filepath.Join(t.TempDir(), "talkable.lock")
+	mkdir, err := exec.LookPath("mkdir")
+	if err != nil {
+		t.Skip("no mkdir")
+	}
+	tools["mkdir"] = mkdir
+	if got := run(lock, "", tools); got != "notes locked" {
+		t.Fatalf("a free lock without perl: %q", got)
+	}
+	if got := run(lock, "", tools); got != "notes busy" {
+		t.Fatalf("a held lock without perl: %q, want notes busy", got)
+	}
+	delete(tools, "mkdir")
+	tools["perl"] = perl
+	if got := run(lock, "#!"+sh+"\nexit 0\n", tools); got != "notes busy" {
+		t.Fatalf("a held lock beside a mkdir that refuses nothing: %q, want notes busy", got)
+	}
+}
+
 // The judge's lock is a directory: mkdir takes it, a held one makes the
 // next judge wait and then give up ("notes busy"), one older than ten
 // minutes (its judge died) is taken over, rmdir releases it.
@@ -65,7 +123,7 @@ func TestNotesLockLineTakesWaitsAndBreaksStaleLocks(t *testing.T) {
 	if _, err := os.Stat(lock); !os.IsNotExist(err) {
 		t.Fatalf("lock still there after unlock: %v", err)
 	}
-	if line := NotesLockLine("/s/notes/talkable/talkable.lock"); !strings.Contains(line, "mkdir /s/notes/talkable/talkable.lock") ||
+	if line := NotesLockLine("/s/notes/talkable/talkable.lock"); !strings.Contains(line, "until mg_mkdir /s/notes/talkable/talkable.lock 2>/dev/null") ||
 		!strings.Contains(line, "-ge 90") || !strings.Contains(line, "sleep 2") || !strings.Contains(line, "-mmin +10") {
 		t.Fatalf("NotesLockLine = %s", line)
 	}

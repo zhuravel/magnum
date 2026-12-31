@@ -30974,6 +30974,20 @@ skill versions); people add theirs to the sections before it, at the end of the 
     `mise_tools` is there to prevent). An eval replay stays on the pool's versions: it measures the skill, and its worktree
     has no way back when a version does not set up.
 
+- **A folder that is a lock is made by the system call, not by the mkdir command** (2026-12-31). Two places took a new
+  folder as a lock with the command: the line a judge runs for the repository notes, and `eval-at.sh`'s label. Ubuntu
+  26.04's `mkdir` (uutils 0.10.0) lets two calls at once both succeed: 252 of 600 tries on the server, GNU's in none. Two
+  proofs then went into one git worktree and both failed, which showed as a red CI job on a commit that touched no
+  script. Two judges of one repository could both have read `notes locked` and lost each other's lessons; whether that
+  ever happened is not known. The judge's line now calls `mkdir(2)` through perl, the script through `python3 -I`, as
+  its neighbours do: 0 of 600 and 0 of 400 tries. The lock stays a folder, so `notes.Lock` (Go, which always used the system call) and
+  a judge that began before the change still see it.
+  - The judge's line falls back to the command on a machine without perl: no worse than before.
+  - Rejected: a symbolic link as the lock (`ln -s` onto a folder that an older judge holds makes the link inside it),
+    `gnumkdir` (macOS lacks it, and a later Ubuntu may drop it), and a magnum command for one system call.
+  - Tests: `TestNotesLockLineNeedsNoAtomicMkdirCommand`, and the self-test's proofs run beside a `mkdir` that never
+    refuses.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

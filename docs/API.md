@@ -525,10 +525,10 @@ const (
     the same time. Three judges once rewrote the same file within four minutes,
     each from the text it had read half an hour earlier, and the result
     named one of six harness scripts. So the judge takes a lock for its
-    read-merge-write: a directory created with mkdir (atomic, and it outlives
-    the shell command that made it, which an flock would not: the judge reads,
-    merges and writes in separate tool calls), waited for at most three minutes
-    and taken over when older than ten (its judge died holding it).
+    read-merge-write: a directory (it outlives the shell command that made it,
+    which an flock would not: the judge reads, merges and writes in separate
+    tool calls), waited for at most three minutes and taken over when older than
+    ten (its judge died holding it).
 
 const (
 	EventSessionParkBegin  = "pr.session_park_begin"

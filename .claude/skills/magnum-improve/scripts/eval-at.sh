@@ -145,9 +145,14 @@ if ! daemon_here; then
     on_server
 fi
 
-# The folder is the label's claim: of two proofs that start at once, mkdir gives it to one. Only then does the log of an
-# earlier proof go, which would pass for this one's when it ends before its build.
-if ! mkdir "$wt"; then
+# The folder is the label's claim: of two proofs that start at once, the system call gives it to one. The mkdir command
+# does not: Ubuntu's (uutils 0.10.0) lets both succeed. Only then does the log of an earlier proof go, which would pass
+# for this one's when it ends before its build.
+if ! python3 -I -c 'import os, sys
+try:
+    os.mkdir(sys.argv[1])
+except OSError as e:
+    sys.exit(f"eval-at: {e}")' "$wt"; then
     echo "eval-at: an eval with this label runs${MAGNUM_EVAL_HANDED:+ on the server} or was cut short; pick another label, or remove $wt${MAGNUM_EVAL_HANDED:+ there} with git worktree remove --force" >&2
     [[ -z ${MAGNUM_EVAL_HANDED:-} ]] || exit 75
     exit 2
