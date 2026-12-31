@@ -1619,23 +1619,28 @@ func ShellLine(role config.Role, d ShellData) (string, error)
     RunShell). With role.Command set (the role's command template overridable by
     d.Command) the line is
 
-        [printf '\033]0;%s\007' <Title>; DISABLE_AUTO_TITLE=true; ]set -o pipefail; [{ printf '<ReportMarker(RunID)>\n'; ]<command> <args...>[; } | tee <ReportPath>]; printf '\n<Marker> %d\n' "$?"
+        [printf '\033]0;%s\007' <Title>; DISABLE_AUTO_TITLE=true; ]set -o pipefail; [{ printf '<ReportMarker(RunID)>\n'; [exec ]]<command> <args...>[; } | tee <ReportPath>]; printf '\n<Marker> %d\n' "$?"
 
     where <command> is the command template executed with d (every value
     shell-quoted, e.g. `{{.DBLockCommand}} codex review --base {{.BaseSHA}}`),
     the args (role.Args, or d.Args) are shell-quoted and appended, and the
-    braces and the tee are there only for capture "stdout" (ReportPath is then
-    required): the report starts with the run's ReportMarker, then the command's
-    output. The optional prefix sets the pane's terminal title (OSC 0),
-    which herdr's sidebar shows, and stops oh-my-zsh from resetting it after the
-    command (its title hooks honour DISABLE_AUTO_TITLE at run time). pipefail
-    makes the status the command's, not tee's; the final printf puts the marker
-    on a line of its own (also after output without a trailing newline) followed
-    by that status, which RunShell returns (config.Role.StatusOK judges it).
-    With role.Prompt set instead, that full-line .sh template (d.Template,
-    else the embedded default of that name) is rendered with d and must contain
-    the marker (prompts/codex-review.sh shows the same ending). Marker must
-    match [A-Za-z0-9._-]+; trailing newlines are trimmed.
+    braces and the tee are there only for capture "stdout" (ReportPath is
+    then required): the report starts with the run's ReportMarker, then the
+    command's output. A command that begins with the db-lock line takes the
+    place of the braces' subshell (exec), so its db-lock leads the pane's job,
+    which a stop looks for (ownShell) and herdr-core names alone: zsh does so
+    by itself, bash keeps the subshell in front. Any other command may be a
+    function or a builtin, which exec cannot start. The optional prefix sets
+    the pane's terminal title (OSC 0), which herdr's sidebar shows, and stops
+    oh-my-zsh from resetting it after the command (its title hooks honour
+    DISABLE_AUTO_TITLE at run time). pipefail makes the status the command's,
+    not tee's; the final printf puts the marker on a line of its own (also after
+    output without a trailing newline) followed by that status, which RunShell
+    returns (config.Role.StatusOK judges it). With role.Prompt set instead, that
+    full-line .sh template (d.Template, else the embedded default of that name)
+    is rendered with d and must contain the marker (prompts/codex-review.sh
+    shows the same ending). Marker must match [A-Za-z0-9._-]+; trailing newlines
+    are trimmed.
 
 func SlashCommand(text string) (name string, ok bool)
     SlashCommand is the slash command a user turn of a Claude Code transcript

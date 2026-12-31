@@ -30,7 +30,7 @@ func TestCodexReviewRunsUnderTheDBLock(t *testing.T) {
 	}
 	// The lock is the first word of the command, inside the braces that tee
 	// the report, after the report's run marker.
-	want := "{ printf '" + ReportMarker("r-1") + `\n'; ` + lock + " codex review -c model_reasoning_effort=high "
+	want := "{ printf '" + ReportMarker("r-1") + `\n'; exec ` + lock + " codex review -c model_reasoning_effort=high "
 	for name, r := range map[string]config.Role{"command": role, "codex-review.sh": sh} {
 		got, err := e.m.ShellLine(e.ctx, e.pr.ID, r, d)
 		if err != nil {
@@ -54,20 +54,20 @@ func TestShellDataDBLockCommandIsKeptOrDerived(t *testing.T) {
 
 	own := base
 	own.DBLockCommand = "/opt/magnum/bin/magnum db-lock --checkout /slots/x --role mine --timeout 5m --"
-	if got, err := ShellLine(role, own); err != nil || !strings.Contains(got, "; "+own.DBLockCommand+" codex review -c model_reasoning_effort=high --base origin/master; } |") {
+	if got, err := ShellLine(role, own); err != nil || !strings.Contains(got, "; exec "+own.DBLockCommand+" codex review -c model_reasoning_effort=high --base origin/master; } |") {
 		t.Errorf("a DBLockCommand set by the caller: line = %q, %v", got, err)
 	}
 
 	derived := base
 	derived.Magnum, derived.Checkout = "/opt/magnum dir/bin/magnum", "/slots/talkable.review3"
 	if got, err := ShellLine(role, derived); err != nil || !strings.Contains(got,
-		`; '/opt/magnum dir/bin/magnum' db-lock --checkout /slots/talkable.review3 --role codex-review --run r-1 -- codex review -c`) {
+		`; exec '/opt/magnum dir/bin/magnum' db-lock --checkout /slots/talkable.review3 --role codex-review --run r-1 -- codex review -c`) {
 		t.Errorf("a derived DBLockCommand: line = %q, %v", got, err)
 	}
 
 	// Without a checkout db-lock takes the git work tree it runs in; the
 	// check of the configuration (engine skew) renders the line this way.
-	if got, err := ShellLine(role, base); err != nil || !strings.Contains(got, "; magnum db-lock --role codex-review --run r-1 -- codex review -c") {
+	if got, err := ShellLine(role, base); err != nil || !strings.Contains(got, "; exec magnum db-lock --role codex-review --run r-1 -- codex review -c") {
 		t.Errorf("a derived DBLockCommand without a checkout: line = %q, %v", got, err)
 	}
 }

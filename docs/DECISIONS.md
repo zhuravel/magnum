@@ -9961,6 +9961,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Open: the factory's own agents. Their runtime knows the error but does not ask again yet.
   - Tests: `go_on_test.go` (pipeline), `turn_end_test.go` (agents), the adapters' suites.
 
+- **A shell role's db-lock leads its pane's job, in bash too** (2026-12-31). Since the daemons run on a server whose
+  panes run bash, Magnum could not stop its own `codex review`: 4 of 4 pushes during one ended the round with
+  "codex-review still runs in the checkout", and a new full round began.
+  - The line is `{ printf …; magnum db-lock …; } | tee <report>`. zsh, the shell before the move, puts the last command
+    in the subshell's place by itself. bash keeps the subshell in front. herdr-core names only the leader of a pane's
+    job, so the stop saw `bash`, found no run token and refused a job that it could not prove its own.
+  - The line now says `exec` before the db-lock, so both shells do the same. Only a command that begins with the db-lock
+    line gets it, and only inside the braces: another command may be a function or a builtin, and without the braces an
+    exec would end the pane's own shell.
+  - Rejected: to read the whole job's processes on this machine. It is more code in the proof that decides what may be
+    killed, for custom commands alone.
+  - Test: `shell_leader_test.go` runs the real line in a real bash. A fake that hands over the db-lock's argv hid this.
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

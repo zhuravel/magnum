@@ -1472,14 +1472,18 @@ func quoteNonEmpty(s string) string {
 // (see RunShell). With role.Command set (the role's command template
 // overridable by d.Command) the line is
 //
-//	[printf '\033]0;%s\007' <Title>; DISABLE_AUTO_TITLE=true; ]set -o pipefail; [{ printf '<ReportMarker(RunID)>\n'; ]<command> <args...>[; } | tee <ReportPath>]; printf '\n<Marker> %d\n' "$?"
+//	[printf '\033]0;%s\007' <Title>; DISABLE_AUTO_TITLE=true; ]set -o pipefail; [{ printf '<ReportMarker(RunID)>\n'; [exec ]]<command> <args...>[; } | tee <ReportPath>]; printf '\n<Marker> %d\n' "$?"
 //
 // where <command> is the command template executed with d (every value
 // shell-quoted, e.g. `{{.DBLockCommand}} codex review --base {{.BaseSHA}}`), the args
 // (role.Args, or d.Args) are shell-quoted and appended, and the braces and
 // the tee are there only for capture "stdout" (ReportPath is then
 // required): the report starts with the run's ReportMarker, then the
-// command's output. The optional
+// command's output. A command that begins with the db-lock line takes the
+// place of the braces' subshell (exec), so its db-lock leads the pane's job,
+// which a stop looks for (ownShell) and herdr-core names alone: zsh does so
+// by itself, bash keeps the subshell in front. Any other command may be a
+// function or a builtin, which exec cannot start. The optional
 // prefix sets the pane's terminal title (OSC 0), which herdr's sidebar
 // shows, and stops oh-my-zsh from resetting it after the command (its title
 // hooks honour DISABLE_AUTO_TITLE at run time). pipefail makes the status
@@ -1525,6 +1529,9 @@ func ShellLine(role config.Role, d ShellData) (string, error) {
 		// The report starts with the run's marker (RunID is [A-Za-z0-9._-]+,
 		// so it needs no quoting inside the format).
 		fmt.Fprintf(&b, `{ printf '%s\n'; `, ReportMarker(q.RunID))
+		if strings.HasPrefix(cmd, q.DBLockCommand+" ") {
+			b.WriteString("exec ")
+		}
 	}
 	b.WriteString(cmd)
 	for _, a := range q.Args {

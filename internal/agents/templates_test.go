@@ -1388,7 +1388,7 @@ func TestCodexReviewScriptQuoting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `set -o pipefail; { printf '<!-- magnum:run=r-1 -->\n'; magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=high --base 'origin/it'\''s' '$(whoami)'; } | tee '/tmp/a b/codex.md'; printf '\nMAGNUM_DONE_r-1 %d\n' "$?"`
+	want := `set -o pipefail; { printf '<!-- magnum:run=r-1 -->\n'; exec magnum db-lock --role codex-review --run r-1 -- codex review -c model_reasoning_effort=high --base 'origin/it'\''s' '$(whoami)'; } | tee '/tmp/a b/codex.md'; printf '\nMAGNUM_DONE_r-1 %d\n' "$?"`
 	if got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
