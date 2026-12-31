@@ -4367,7 +4367,9 @@ time for what is left of the role's `timeout` (at least 1 minute, for the judge 
 keeps its one nudge. A usage limit, a logout, an overload and
 a refusal are never asked. A reviewer whose turn ended without a report is interrupted too, and so is one whose turn a push
 or the end of the round cuts short. An interrupt does not stop a claude agent's background work, so an
-agent whose transcript still shows some is told once more to stop it with TaskStop and do nothing else
+agent whose transcript still shows some is told once more to stop it with TaskStop and do nothing else. On
+herdr-core, which types only into an agent at rest, Magnum first stops the background agents that keep a Claude
+agent at work, with Claude Code's own keys for it (`stop_agents_keys`: ctrl+x ctrl+k, twice)
 (after a push, that the head moved and the next message restarts the review on it), and the warning says
 whether it did within 2 minutes (for a turn a push or the round's end cut short, a stop that worked is
 said in a `round.cut_settled` info event instead). If the agent could not be told (herdr refused the note,

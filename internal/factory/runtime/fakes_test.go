@@ -27,6 +27,7 @@ import (
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/store/storetest"
 	"github.com/zhuravel/magnum/internal/terminal"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 	"github.com/zhuravel/magnum/internal/usage"
 )
 
@@ -582,6 +583,8 @@ type rig struct {
 	h      *fakeHerdr
 	hint   bool // the runtime reads h as a hint backend's (onHint), named hintAs ("" = rex)
 	hintAs string
+	// stops, set before restart, has the agents reached as over herdr-core.
+	stops  *stopHerdr
 	st     *store.Store
 	reg    *registry.Registry
 	cfg    *config.Config
@@ -697,6 +700,10 @@ func (g *rig) restart() {
 	var panes agents.Herdr = g.h
 	if g.hint {
 		panes = hintHerdr{g.h, g.hintAs}
+	}
+	if g.stops != nil {
+		g.stops.fakeHerdr = g.h
+		panes = g.stops
 	}
 	r, err := newWith(Deps{Config: g.cfg, Layout: g.layout, Herdr: panes, Store: g.st, Registry: g.reg, Runner: g.run,
 		Memory: g.memory, Clock: g.clock.Now, Log: slog.New(slog.NewTextHandler(&g.logs, nil)), MayStart: g.mayStart,
@@ -1121,4 +1128,27 @@ func only(evs []Event, k EventKind) []Event {
 		}
 	}
 	return out
+}
+
+// stopHerdr is the fake as a bridge to herdr-core: its agent at work stops
+// its turn before a note, and it keeps how each note stops it.
+type stopHerdr struct {
+	*fakeHerdr
+	notes []herdrshim.StopNote
+}
+
+func (h *stopHerdr) StopsToTell() bool { return true }
+
+func (h *stopHerdr) AgentStopPrompt(ctx context.Context, target, text string) (bool, error) {
+	return h.AgentStopPromptPhased(ctx, target, text, herdrshim.StopNote{})
+}
+
+func (h *stopHerdr) AgentStopPromptPhased(ctx context.Context, target, text string, n herdrshim.StopNote) (bool, error) {
+	h.notes = append(h.notes, n)
+	_, err := h.AgentPrompt(ctx, target, text, nil)
+	return true, err
+}
+
+func (h *stopHerdr) AgentPromptPhased(ctx context.Context, target, text string, wait *herdr.PromptWait, _ func()) (herdr.AgentInfo, error) {
+	return h.AgentPrompt(ctx, target, text, wait)
 }

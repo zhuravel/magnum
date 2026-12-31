@@ -1050,6 +1050,12 @@ status_comment_note = ""          # a line of yours under the status comment whi
 #                                     # that pane, its process still the foreground, which leads it again right
 #                                     # before each key) and the screen a bare prompt and no dialog, never
 #                                     # closing a pane they leave running; [] = two ctrl+c there
+# stop_agents_keys = ["ctrl+x", "ctrl+k", "ctrl+x", "ctrl+k"]   # Claude Code's own shortcut that stops its
+#                                     # background agents, twice since it asks for a second press: pressed when
+#                                     # it still works 3s after the esc that interrupts it for a note (on
+#                                     # herdr-core, which types only into an agent at rest; Claude reports
+#                                     # working as long as those agents run). Background commands go on. Only esc
+#                                     # and ctrl+<letter> (not ctrl+m or ctrl+j), which answer no dialog; [] = none
 # context_pattern = '(?:\((?P<used>\d{1,3})%\)|Context left until auto-compact: (?P<left>\d{1,3})%)'
 #                                     # how full a session's context is, read from the newest match in the last
 #                                     # status lines of its pane: a Go regexp with a group named used (percent

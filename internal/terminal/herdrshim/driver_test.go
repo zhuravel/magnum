@@ -961,14 +961,14 @@ func TestAgentStopPromptPhasedSaysSentOnceTheSendReturned(t *testing.T) {
 	var r *rig
 	r, pane := stopping(t, hcTraits, terminal.StatusWorking, func(p string) { r.fake.SetStatus(p, "claude", terminal.StatusIdle) })
 	var typed []string
-	stopped, err := r.shim.AgentStopPromptPhased(r.ctx, "mg-5-review", "Time is up.", func() { typed = r.fake.Typed(pane) })
+	stopped, err := r.shim.AgentStopPromptPhased(r.ctx, "mg-5-review", "Time is up.", herdrshim.StopNote{Sent: func() { typed = r.fake.Typed(pane) }})
 	if err != nil || !stopped || !slices.Equal(typed, []string{"key:esc", "paste:Time is up.", "key:enter"}) {
 		t.Fatalf("AgentStopPromptPhased = %t, %v; sent saw %q, want it after the esc, the paste and the Enter", stopped, err, typed)
 	}
 	r2, pane2 := stopping(t, hcTraits, "", nil)
 	r2.fake.SetBlocked(pane2, "claude", "permission")
 	called := false
-	if _, err := r2.shim.AgentStopPromptPhased(r2.ctx, "mg-5-review", "Time is up.", func() { called = true }); err == nil || called {
+	if _, err := r2.shim.AgentStopPromptPhased(r2.ctx, "mg-5-review", "Time is up.", herdrshim.StopNote{Sent: func() { called = true }}); err == nil || called {
 		t.Fatalf("AgentStopPromptPhased into a dialog = %v, sent called %t; want the refusal and no sent", err, called)
 	}
 }

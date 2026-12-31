@@ -581,7 +581,7 @@ func (r *Router) AgentSendKeys(ctx context.Context, target string, keys ...strin
 // phased is a stack whose prompts say when the text is sent (the bridge).
 type phased interface {
 	AgentPromptPhased(ctx context.Context, target, text string, wait *herdr.PromptWait, sent func()) (herdr.AgentInfo, error)
-	AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (stopped bool, err error)
+	AgentStopPromptPhased(ctx context.Context, target, text string, n herdrshim.StopNote) (stopped bool, err error)
 }
 
 // stopper is a stack whose agent at work stops its turn before a note.
@@ -636,15 +636,15 @@ func (r *Router) AgentStopPrompt(ctx context.Context, target, text string) (bool
 	return false, err
 }
 
-// AgentStopPromptPhased is AgentStopPrompt that says when the note is sent,
-// on a stack that does.
-func (r *Router) AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (bool, error) {
+// AgentStopPromptPhased is AgentStopPrompt as n says (which background work
+// it stops, when the note is sent), on a stack that does.
+func (r *Router) AgentStopPromptPhased(ctx context.Context, target, text string, n herdrshim.StopNote) (bool, error) {
 	h, _, t, err := r.forTarget(ctx, target)
 	if err != nil {
 		return false, err
 	}
 	if p, ok := h.(phased); ok {
-		return p.AgentStopPromptPhased(ctx, t, text, sent)
+		return p.AgentStopPromptPhased(ctx, t, text, n)
 	}
 	if s, ok := h.(stopper); ok {
 		return s.AgentStopPrompt(ctx, t, text)

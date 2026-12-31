@@ -9974,6 +9974,46 @@ skill versions); people add theirs to the sections before it, at the end of the 
     killed, for custom commands alone.
   - Test: `shell_leader_test.go` runs the real line in a real bash. A fake that hands over the db-lock's argv hid this.
 
+- **A Claude agent's background agents are stopped by key before a note** (2026-12-31, amends "D9, stop then tell"). A
+  push cut a reviewer's turn short. Magnum pressed esc twice, waited a minute, and Claude Code still reported working.
+  herdr-core types only into an agent at rest, so the note "stop every background task" was refused, the restart's
+  prompt after it too, and the round went on without that report. In three days in December there were 24 such
+  warnings, 9 of 14 restarts lost a reviewer's prompt, and 8 rounds could not approve for a missing report.
+  - The cause is no slow stop. The first esc ended the turn at once ("Interrupted"). Claude Code reports working as
+    long as its background agents run, here four minutes, and only the refused note would have stopped them.
+  - Tried on Claude Code 2.1.358 in herdr-core 0.1.23: esc, and esc again 6 s later, leave the agents and the status
+    as they are. Its own shortcut ctrl+x ctrl+k, pressed twice, stops the agents and their commands, and Claude is at
+    rest 3 to 4 s later. The transcript has `<status>killed</status>` for each, which the count of background work
+    reads as ended. A background command does not keep Claude at work, and the shortcut leaves it running; the note
+    then stops it.
+  - So `Tell`'s stop presses the kind's `stop_agents_keys` when the agent still works 3 s after esc
+    (`AgentStopPromptPhased` with a `StopNote`). The agents they stopped wake Claude, which may begin a long turn about
+    them: 5 s later an agent still at work gets one more esc. A press that failed is made again. A stopped agent can
+    also wake Claude right before the paste: that note, refused with nothing typed, waits for the next rest. The whole
+    wait stays 30 s, and its calls to the pane server end 5 s later at the latest, also when that stalls. Both
+    count from the first esc, which herdr-core holds back while a person types.
+  - Both later presses and the note go only to the process that led the pane before the first esc, so neither a shell
+    that came back nor another agent gets them. The presses go only while the session is in the same conversation and
+    its transcript shows no prompt that a person typed since Magnum's last one: a person's turn is not Magnum's to
+    end. The question is asked again before a refused note goes a second time. Only the kind `claude` takes the keys:
+    Magnum reads no other transcript so.
+  - `Tell` is for a text that asks for the end of that work: the last call of a reviewer or a fixer whose time ran
+    out, the stop at a round's end or before a restart. The factory's nudge of a quiet turn lets the agent wait for
+    the work it needs, and one agent can be quiet for ten minutes inside a command, so it goes through `Nudge`, which
+    ends the turn and leaves the background agents.
+  - The keys are data of the kind, and only esc and control keys are taken. They are pressed with no look at the
+    screen between them, so none may be one that a dialog reads as Yes.
+  - Rejected: a longer wait or more esc, which change nothing. To type into the agent at work (hc has `if:
+    "working"`): a permission prompt of a background agent that opens before the Enter would get a Yes. To quit and
+    resume the reviewer (planned before the cause was known): it is much more code, and costs the session's start.
+  - Left as it was: a workflow or another kind of work that holds Claude at work and that the shortcut does not stop
+    ends as before, with a warning after 30 s; so does a nudge of an agent that its background agents keep at work.
+    herdr-core presses a key about 3 s after a person's last one, also when the call for it was given up meanwhile
+    (tried), so a prompt sent in those seconds can lose its turn to the second esc, as it always could to the first.
+  - Tests: herdrshim's `stop_test.go`, `TestTellStopsTheBackgroundAgentsThatKeepAnInterruptedClaudeAtWork` (agents),
+    `TestANudgeNeverStopsTheAgentsBackgroundAgents` (the factory's runtime),
+    `TestStopAgentsKeysDefaultToClaudesOwnShortcutAlone` (config).
+
 ## Screens and commands
 
 - **Action keys ask y/N and only `y` confirms**; Enter cancels like any other key (a stray `R` followed

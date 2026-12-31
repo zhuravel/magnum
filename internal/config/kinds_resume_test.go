@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -115,4 +116,37 @@ func TestArgvPassesNoDaemonOnceWhereTheCLITakesIt(t *testing.T) {
 	}
 	_, err := loadFiles(t, t.TempDir(), map[string]string{"config.toml": minimalConfig + "[kinds.codex]\nno_daemon = [\"no-daemon\"]\n"})
 	wantError(t, err, "no_daemon")
+}
+
+// Claude Code reports working while its background agents run, also once
+// esc ended its turn: its stop_agents_keys are its own shortcut that stops
+// them, pressed twice to confirm. The other kinds have none and take none
+// (magnum reads whose turn it is in Claude Code's transcript alone); a user
+// block sets them or turns them off, and a key a dialog could take as an
+// answer (a letter, enter, and ctrl+m and ctrl+j, which are
+// enter to a terminal), a word and an empty key are refused.
+func TestStopAgentsKeysDefaultToClaudesOwnShortcutAlone(t *testing.T) {
+	kinds := DefaultKinds()
+	if got, want := kinds[KindClaude].StopAgentsKeys, []string{"ctrl+x", "ctrl+k", "ctrl+x", "ctrl+k"}; !slices.Equal(got, want) {
+		t.Errorf("claude stop_agents_keys = %q, want %q", got, want)
+	}
+	for _, name := range []string{KindCodex, KindDroid, KindOMP} {
+		if got := kinds[name].StopAgentsKeys; len(got) != 0 {
+			t.Errorf("%s stop_agents_keys = %q, want none", name, got)
+		}
+	}
+	cfg := mustLoad(t, map[string]string{"config.toml": minimalConfig + "[kinds.claude]\nstop_agents_keys = []\n"})
+	if claude, _ := cfg.KindSpec(KindClaude); len(claude.StopAgentsKeys) != 0 || len(claude.ExitKeys) != 6 {
+		t.Errorf("claude stop_agents_keys = %q, exit_keys %q; want none, and the default kept", claude.StopAgentsKeys, claude.ExitKeys)
+	}
+	cfg = mustLoad(t, map[string]string{"config.toml": minimalConfig + "[kinds.claude]\nstop_agents_keys = [\"ctrl+g\"]\n"})
+	if claude, _ := cfg.KindSpec(KindClaude); !slices.Equal(claude.StopAgentsKeys, []string{"ctrl+g"}) {
+		t.Errorf("claude stop_agents_keys = %q, want [ctrl+g]", claude.StopAgentsKeys)
+	}
+	_, err := loadFiles(t, t.TempDir(), map[string]string{"config.toml": minimalConfig + "[kinds.codex]\nstop_agents_keys = [\"ctrl+g\"]\n"})
+	wantError(t, err, "stop_agents_keys: only the kind")
+	for _, bad := range []string{"", " ", "/tasks", "enter", "y", "1", "ctrl+m", "ctrl+j", "ctrl+xk"} {
+		_, err := loadFiles(t, t.TempDir(), map[string]string{"config.toml": minimalConfig + fmt.Sprintf("[kinds.claude]\nstop_agents_keys = [%q]\n", bad)})
+		wantError(t, err, "stop_agents_keys")
+	}
 }

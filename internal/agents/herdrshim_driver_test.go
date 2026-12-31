@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -282,8 +283,7 @@ func tellingAtWork(t *testing.T, tr terminal.Traits, onKey func(pane, key string
 // keyed is what was pressed or pasted into pane since its n-th input.
 func keyed(b *shellBackend, pane string, n int) []string { return b.Typed(pane)[n:] }
 
-// Tell's text (a reviewer's time-up call, the factory's nudge of a hung
-// turn) reaches an agent at work over the shim. Where the backend's Send
+// Tell's text (a reviewer's time-up call) reaches an agent at work over the shim. Where the backend's Send
 // looks at the status again right before its Enter (Rex), it goes as over
 // herdr, with no key pressed. Where Send types only at rest
 // (Traits.SendsOnlyAtRest, herdr-core), Tell presses esc first and types
@@ -358,14 +358,82 @@ func TestTellTypesNothingIntoAnAgentTheInterruptDidNotStop(t *testing.T) {
 	if !herdr.IsCode(err, herdr.CodeAgentNotReady) || sends(b) != n {
 		t.Fatalf("Tell to an agent that stays at work = %v after %d more sends, want agent_not_ready and no Send", err, sends(b)-n)
 	}
-	if got := keyed(b, pane, before); !slices.Equal(got, []string{"key:esc"}) {
-		t.Fatalf("typed %q, want esc alone", got)
+	if got := keyed(b, pane, before); !slices.Equal(got, slices.Concat([]string{"key:esc"}, claudeStopAgents, []string{"key:esc"})) {
+		t.Fatalf("typed %q, want esc, the keys that stop claude's background agents and esc again, no text", got)
 	}
 	if rs := e.logs.records("pressed the interrupt (esc)"); len(rs) != 1 || !strings.Contains(rs[0].line, "typed nothing") {
 		t.Fatalf("log %q, want one line that says the interrupt was pressed and nothing typed", e.logs.lines)
 	}
 	if r := e.run1(run.ID); r.State != store.RunWorking || e.m.isTelling(*run.SessionID) {
 		t.Fatalf("after Tell the run is %s, telling %v; want it at work, the hold let go", r.State, e.m.isTelling(*run.SessionID))
+	}
+}
+
+// claudeStopAgents are the claude kind's stop_agents_keys as they are typed.
+var claudeStopAgents = []string{"key:ctrl+x", "key:ctrl+k", "key:ctrl+x", "key:ctrl+k"}
+
+// The live case (2026-12-31): a push cut a reviewer's turn short, its three
+// background agents worked on, and Claude Code reported working for their
+// four minutes, so the note that asks to stop them was refused and the
+// restart's prompt after it. Tell stops them with the kind's
+// stop_agents_keys and types the note. It leaves them alone, and the note
+// untyped, when the kind has no such keys and when a person's prompt began
+// the turn they hold; a Nudge, whose text lets the agent keep them, always
+// does.
+func TestTellStopsTheBackgroundAgentsThatKeepAnInterruptedClaudeAtWork(t *testing.T) {
+	const note = "Stop every background task you started with TaskStop and do nothing else."
+	esc := []string{"key:esc"}
+	for _, c := range []struct {
+		name  string
+		setup func(e *env)
+		atEsc func(e *env)
+		tell  func(e *env, run store.Run) error
+		want  []string
+		told  bool
+	}{
+		{"told", nil, nil, nil, slices.Concat(esc, claudeStopAgents, []string{"paste:" + note, "key:enter"}), true},
+		{"a kind without the keys", func(e *env) {
+			k := e.cfg.Kinds[KindClaude]
+			k.StopAgentsKeys = nil
+			e.cfg.Kinds[KindClaude] = k
+		}, nil, nil, esc, false},
+		{"a person's turn", func(e *env) {
+			tr := &transcript{t: e.t, path: filepath.Join(e.m.d.ClaudeDir, "projects", claudeProject, claudeSID+".jsonl")}
+			tr.add(humanPrompt(e.clock.Now().Add(time.Minute), "wait, what did you find so far?"))
+		}, nil, nil, esc, false},
+		{"another conversation, which a person resumed", nil, func(e *env) {
+			if err := e.st.UpdateSession(e.ctx, e.session(RoleClaude).ID, func(u *store.SessionUpdate) { u.Set("session_id", codexSID) }); err != nil {
+				e.t.Error(err)
+			}
+		}, nil, esc, false},
+		{"a nudge", nil, nil, func(e *env, run store.Run) error { return e.m.Nudge(e.ctx, run, note) }, esc, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var e *env
+			var b *shellBackend
+			e, b, pane, run := tellingAtWork(t, hcEnvTraits, func(pane, key string) {
+				switch {
+				case key == "ctrl+k":
+					b.SetStatus(pane, KindClaude, terminal.StatusDone)
+				case key == "esc" && c.atEsc != nil:
+					c.atEsc(e)
+				}
+			})
+			if c.setup != nil {
+				c.setup(e)
+			}
+			tell := c.tell
+			if tell == nil {
+				tell = func(e *env, run store.Run) error { return e.m.Tell(e.ctx, run, note) }
+			}
+			before := len(b.Typed(pane))
+			if err := tell(e, run); c.told && err != nil || !c.told && !herdr.IsCode(err, herdr.CodeAgentNotReady) {
+				t.Fatalf("the note = %v, want told %v, else agent_not_ready", err, c.told)
+			}
+			if got := keyed(b, pane, before); !slices.Equal(got, c.want) {
+				t.Fatalf("typed %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 

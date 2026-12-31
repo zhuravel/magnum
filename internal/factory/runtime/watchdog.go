@@ -45,7 +45,7 @@ const (
 	// work holds open (backgroundNudge), where nudgeText says the turn seems
 	// stuck: the agent ended its turn and sits idle at its prompt, and the
 	// agents manager counts work it started in the background as running.
-	// Telling the agent lets that work go (agents.Manager.Tell), so the
+	// Telling the agent lets that work go (agents.Manager.Nudge), so the
 	// text says that ending the turn ends magnum's wait for it.
 	backgroundNudgeLead = "Your turn is past its time and nothing on your screen or in your transcript changed for 10 minutes, " +
 		"but magnum still counts "
@@ -406,7 +406,8 @@ func (r *Runtime) climb(ctx context.Context, t registry.Task, a registry.Attempt
 // when the agents manager counts background work of the agent as running
 // (the work may hold the run open after the agent ended its turn), what it
 // counts and what ending the turn means: a ledger entry of the text, then
-// agents.Manager.Tell.
+// agents.Manager.Nudge, which leaves that work running: the text lets the
+// agent wait for what it still needs.
 func (r *Runtime) nudge(ctx context.Context, t registry.Task, a registry.Attempt, st *roleState, run store.Run) {
 	text := nudgeText
 	if n, ok := r.mgr.BackgroundTasks(ctx, run); ok && n > 0 {
@@ -418,7 +419,7 @@ func (r *Runtime) nudge(ctx context.Context, t registry.Task, a registry.Attempt
 		r.log.Warn("the ledger did not take a nudge", "role", st.role.Name, "err", err)
 		return
 	}
-	err = r.mgr.Tell(ctx, run, text)
+	err = r.mgr.Nudge(ctx, run, text)
 	verdict := registry.DeliveredYes
 	if r.refusedSend(ctx, run.ID, err) { // a session Codex refused content in: nothing typed, its refused end (refused.go)
 		r.settle(ctx, e, registry.DeliveredNo)

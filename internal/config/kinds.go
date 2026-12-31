@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/zhuravel/magnum/internal/terminal"
 )
 
 // Kind is a [kinds.<name>] block: how magnum drives one agent CLI that herdr
@@ -259,6 +261,18 @@ type Kind struct {
 	// each (send-keys takes no word). Empty = the hard quit goes straight to
 	// the close, and the early park and Quit send two ctrl+c.
 	ExitKeys []string `toml:"exit_keys"`
+	// StopAgentsKeys: the keys that stop the background agents of an agent
+	// whose turn was interrupted, pressed in one call while it still reports
+	// working 3 s after esc (agents' Tell through herdrshim's StopNote, on a
+	// backend that types only at rest, herdr-core): Claude Code reports
+	// working as long as its background agents run, so the note that asks to
+	// stop them could never be typed. claude: its own shortcut "ctrl+x ctrl+k", twice, since
+	// it asks for a second press within 3 s; it leaves background commands
+	// alone, which do not keep it at work. Control keys and esc alone, never
+	// one a dialog reads as an answer (StopKey), and of the kind claude
+	// alone, whose transcript shows magnum whose turn it is. Empty = none is
+	// pressed.
+	StopAgentsKeys []string `toml:"stop_agents_keys"`
 	// ContextPattern reads how full a session's context is from its pane's
 	// status lines (agents.Manager.ContextUsed): a Go regexp with a capture
 	// group named "used" (the percent of the context used) or "left" (the
@@ -268,6 +282,17 @@ type Kind struct {
 	// until auto-compact: 8%". "" = the kind's panes show no figure, so
 	// [pipeline] fix_compact_at never compacts its fixer.
 	ContextPattern string `toml:"context_pattern"`
+}
+
+// StopKey reports whether key may stand in Kind.StopAgentsKeys: esc, or
+// ctrl+<a-z> but for ctrl+m and ctrl+j, which are enter to a terminal. They
+// are pressed with no look at the screen between them, so a key that a
+// dialog reads as an answer (enter, a letter, a number) is none.
+func StopKey(key string) bool {
+	if key == "esc" {
+		return true
+	}
+	return strings.HasPrefix(key, "ctrl+") && terminal.ValidKey(terminal.Key(key)) && key != "ctrl+m" && key != "ctrl+j"
 }
 
 // DefaultClaudeContextPattern is the claude kind's context_pattern: a
@@ -537,7 +562,8 @@ func DefaultHealthPatterns() HealthPatterns {
 //     "/model {model}", fallback_models ["opus","sonnet"], reset_model
 //     "default", project_untrust ["--setting-sources","user"], mcp_off true
 //     with mcp_strict ["--strict-mcp-config"], exit_keys ["/","e","x","i",
-//     "t","enter"], context_pattern DefaultClaudeContextPattern.
+//     "t","enter"], stop_agents_keys ["ctrl+x","ctrl+k","ctrl+x","ctrl+k"],
+//     context_pattern DefaultClaudeContextPattern.
 //   - droid (0.232): resume ["--resume","{session}"]; no model, effort or
 //     name flag in interactive mode, no login check.
 //   - omp (18.4): resume ["--resume={session}"], model ["--model={model}"],
@@ -672,7 +698,12 @@ func DefaultKinds() map[string]Kind {
 			// Claude Code 2.1 exits on /exit; herdr's send-keys validates
 			// every key before it writes any and takes no word, so the
 			// command goes one key at a time.
-			ExitKeys:       []string{"/", "e", "x", "i", "t", "enter"},
+			ExitKeys: []string{"/", "e", "x", "i", "t", "enter"},
+			// chat:killAgents (code.claude.com/docs keybindings), probed on
+			// Claude Code 2.1.358: esc ends the turn and leaves the background
+			// agents running and the status at working; these keys stop them,
+			// and Claude is at rest a few seconds later.
+			StopAgentsKeys: []string{"ctrl+x", "ctrl+k", "ctrl+x", "ctrl+k"},
 			ContextPattern: DefaultClaudeContextPattern,
 			// Claude Code shows a dim next-prompt suggestion in the empty
 			// composer after a turn (docs "Prompt suggestions"), which a
@@ -1080,7 +1111,7 @@ func normalizeKinds(kinds map[string]Kind) {
 		k.FullAccess = cloneOrNil(k.FullAccess)
 		k.MCPStrict = cloneOrNil(k.MCPStrict)
 		k.PluginDisable, k.PluginAllow = cloneOrNil(k.PluginDisable), cloneOrNil(k.PluginAllow)
-		k.ExitKeys = cloneOrNil(k.ExitKeys)
+		k.ExitKeys, k.StopAgentsKeys = cloneOrNil(k.ExitKeys), cloneOrNil(k.StopAgentsKeys)
 		k.SwitchModel, k.DefaultModel = strings.TrimSpace(k.SwitchModel), strings.TrimSpace(k.DefaultModel)
 		k.ResetModel = strings.TrimSpace(k.ResetModel)
 		h := &k.HealthPatterns

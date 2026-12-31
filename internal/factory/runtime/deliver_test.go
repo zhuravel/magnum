@@ -513,6 +513,32 @@ func TestANudgeThatStoppedTheAgentButTypedNothingWasNotDelivered(t *testing.T) {
 	}
 }
 
+// A nudge lets the agent wait for the background work it still needs, and a
+// background agent can be quiet for ten minutes inside one command: where an
+// agent at work stops its turn before a note (herdr-core), the nudge never
+// stops its background agents, though its kind has the keys for it.
+func TestANudgeNeverStopsTheAgentsBackgroundAgents(t *testing.T) {
+	g := newRig(t)
+	g.stops = &stopHerdr{}
+	g.restart()
+	if k, _ := g.cfg.KindSpec(g.role("fx-repro").Kind); len(k.StopAgentsKeys) == 0 {
+		t.Fatalf("kind %q has no stop_agents_keys: the test proves nothing", g.role("fx-repro").Kind)
+	}
+	g.launch("fx-repro")
+	id := g.send("fx-repro", "reproduce the bug")
+	g.observe()
+	g.clock.Add(g.role("fx-repro").Timeout.Duration - NoProgressAfter)
+	g.watchdog()
+	g.clock.Add(NoProgressAfter)
+	g.watchdog() // step 1: the nudge
+	if es := g.ledger(); len(es) != 2 || es[1].RunID != id || es[1].Text != nudgeText {
+		t.Fatalf("ledger %+v, want the nudge on run %s", es, id)
+	}
+	if len(g.stops.notes) != 1 || len(g.stops.notes[0].StopAgents) != 0 {
+		t.Fatalf("notes %+v, want the nudge alone, with no keys that stop background agents", g.stops.notes)
+	}
+}
+
 // A run Submit left submitted (herdr timed out once the prompt was in) may
 // be the agent's live turn: letting its unknown prompt go keeps it watched.
 func TestLetGoKeepsARunHerdrMayHaveStarted(t *testing.T) {

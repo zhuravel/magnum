@@ -3086,6 +3086,11 @@ func (m *Manager) NoteModelLimit(ctx context.Context, s store.Session, h Health)
     before anything is written: the index rewritten from a partial view would
     drop limits still active.
 
+func (m *Manager) Nudge(ctx context.Context, run store.Run, text string) error
+    Nudge is Tell for a text that lets the agent keep its background work: it
+    stops the agent's turn where Tell does, and never its background agents. On
+    herdr-core an agent they keep at work gets nothing typed (agent_not_ready).
+
 func (m *Manager) Observe(ctx context.Context) ([]Observation, error)
     Observe takes one herdr snapshot and runs ObserveSnapshotAt with the time
     it was taken. The daemon calls ObserveSnapshotAt itself, once per tick, with
@@ -3696,11 +3701,14 @@ func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error
     only into a program at rest), Tell presses the agent's interrupt first and
     sends the text once the agent is at rest (AgentStopPrompt): a blocked agent,
     or a dialog on screen, gets nothing pressed (ErrBlocked), and one that
-    does not come to rest in time gets nothing typed (agent_not_ready), the log
-    saying the interrupt was pressed. While it tells, the observe pass holds the
-    run's turn going (telling), so the rest the interrupt brings never ends the
-    run before the text is typed. Elsewhere an agent at work gets the text as
-    before, with no key pressed.
+    does not come to rest in time gets nothing typed (agent_not_ready),
+    the log saying the interrupt was pressed. While it tells, the observe pass
+    holds the run's turn going (telling), so the rest the interrupt brings never
+    ends the run before the text is typed. Elsewhere an agent at work gets the
+    text as before, with no key pressed. A claude agent works on after the
+    interrupt as long as its background agents run, so Tell, whose text asks
+    for the end of that work, stops them too, with its kind's stop_agents_keys,
+    unless a person's prompt began a turn meanwhile (stopNote).
 
     A note and a quit of one session take turns (turnAt): Tell waits for a
     quit under way (Quit, QuitHard, a park's), and then finds the session quit
@@ -5948,9 +5956,9 @@ func (r *Router) AgentStopPrompt(ctx context.Context, target, text string) (bool
     AgentStopPrompt is the stack's stop and note where its agent stops before
     one, else its plain prompt (nothing stopped).
 
-func (r *Router) AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (bool, error)
-    AgentStopPromptPhased is AgentStopPrompt that says when the note is sent,
-    on a stack that does.
+func (r *Router) AgentStopPromptPhased(ctx context.Context, target, text string, n herdrshim.StopNote) (bool, error)
+    AgentStopPromptPhased is AgentStopPrompt as n says (which background work it
+    stops, when the note is sent), on a stack that does.
 
 func (r *Router) DestinationRestarts() []DestRestart
     DestinationRestarts is the last restart each destination's bridge counted,
@@ -8469,7 +8477,8 @@ func DefaultKinds() map[string]Kind
         {model}", fallback_models ["opus","sonnet"], reset_model "default",
         project_untrust ["--setting-sources","user"], mcp_off true with
         mcp_strict ["--strict-mcp-config"], exit_keys ["/","e","x","i",
-        "t","enter"], context_pattern DefaultClaudeContextPattern.
+        "t","enter"], stop_agents_keys ["ctrl+x","ctrl+k","ctrl+x","ctrl+k"],
+        context_pattern DefaultClaudeContextPattern.
       - droid (0.232): resume ["--resume","{session}"]; no model, effort or name
         flag in interactive mode, no login check.
       - omp (18.4): resume ["--resume={session}"], model ["--model={model}"],
@@ -8602,6 +8611,12 @@ func SkillPath(skill string, layout paths.Layout) string
     replaced by layout's checkout, or layout.Skill() when skill is ""; the
     embedded skill (EmbeddedSkill) when either needs a checkout the layout lacks
     (Load expands {{repo}} and ~ already; Defaults keeps them).
+
+func StopKey(key string) bool
+    StopKey reports whether key may stand in Kind.StopAgentsKeys: esc,
+    or ctrl+<a-z> but for ctrl+m and ctrl+j, which are enter to a terminal.
+    They are pressed with no look at the screen between them, so a key that a
+    dialog reads as an answer (enter, a letter, a number) is none.
 
 func TOMLString(s string) string
     TOMLString renders s as a TOML basic string.
@@ -10830,6 +10845,18 @@ type Kind struct {
 	// each (send-keys takes no word). Empty = the hard quit goes straight to
 	// the close, and the early park and Quit send two ctrl+c.
 	ExitKeys []string `toml:"exit_keys"`
+	// StopAgentsKeys: the keys that stop the background agents of an agent
+	// whose turn was interrupted, pressed in one call while it still reports
+	// working 3 s after esc (agents' Tell through herdrshim's StopNote, on a
+	// backend that types only at rest, herdr-core): Claude Code reports
+	// working as long as its background agents run, so the note that asks to
+	// stop them could never be typed. claude: its own shortcut "ctrl+x ctrl+k", twice, since
+	// it asks for a second press within 3 s; it leaves background commands
+	// alone, which do not keep it at work. Control keys and esc alone, never
+	// one a dialog reads as an answer (StopKey), and of the kind claude
+	// alone, whose transcript shows magnum whose turn it is. Empty = none is
+	// pressed.
+	StopAgentsKeys []string `toml:"stop_agents_keys"`
 	// ContextPattern reads how full a session's context is from its pane's
 	// status lines (agents.Manager.ContextUsed): a Go regexp with a capture
 	// group named "used" (the percent of the context used) or "left" (the
@@ -55857,8 +55884,10 @@ func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stoppe
     the one herdr-core's terminal.interrupt presses for a program that reports
     a status) and looks at the pane every Options.Poll, for up to stopWait,
     until the agent is at rest; only then is the text sent, by the one Send
-    AgentPrompt makes. stopped says that esc was pressed, or may have been (its
-    error uncertain), also when an error follows:
+    AgentPrompt makes. Background agents that keep it at work are left alone:
+    AgentStopPromptPhased stops them where its note says so (StopNote).
+    stopped says that esc was pressed, or may have been (its error uncertain),
+    also when an error follows:
 
       - Whatever AgentPrompt refuses before its Send, this refuses with nothing
         pressed: a blocked agent (agent_blocked), a shell alone or no agent
@@ -55880,9 +55909,15 @@ func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stoppe
     herdr's own client has no such call) it is AgentPrompt with no wait:
     an agent at work gets the text, and no key is pressed.
 
-func (s *Shim) AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (stopped bool, err error)
-    AgentStopPromptPhased is AgentStopPrompt, calling sent (when not nil) once
-    its Send returned with the text typed, as AgentPromptPhased does.
+func (s *Shim) AgentStopPromptPhased(ctx context.Context, target, text string, n StopNote) (stopped bool, err error)
+    AgentStopPromptPhased is AgentStopPrompt as n says: an agent that works
+    on after esc gets the keys that stop its background agents (StopAgents,
+    and esc once more for the turn they began: turnStop.press), within the
+    same stopWait, and n.Sent is called once the text is typed. A Send refused
+    with nothing typed after those keys goes back to the wait: an agent that a
+    stopped one woke right before the paste comes to rest again. With StopAgents
+    every later press and the text are for the process that led the pane before
+    esc alone.
 
 func (s *Shim) ForNames(n Names) *Shim
     ForNames is a copy of s whose agents' names come from n (one Manager's
@@ -56021,6 +56056,25 @@ func (s *Shim) WorkspaceClose(ctx context.Context, workspaceID string) error
 func (s *Shim) WorkspaceCreate(ctx context.Context, o herdr.WorkspaceCreateOptions) (herdr.WorkspaceCreated, error)
     WorkspaceCreate opens a group, its root pane a fresh shell (Open). The group
     is its own workspace's one tab: magnum never uses a tab.
+
+type StopNote struct {
+	// StopAgents are the keys that stop the background agents of the agent's
+	// kind (config's stop_agents_keys), for a note that asks for the end of
+	// that work: Claude Code reports working as long as its background
+	// agents run, although esc ended its turn, so neither a longer wait nor
+	// another esc alone would bring it to rest. None: the background agents
+	// are left at work, and an agent they keep at work gets no note.
+	StopAgents []string
+	// Mine reports whether the turn in the pane is still the caller's to
+	// end, not one a person began since the first esc; it is asked right
+	// before each later press. nil is yes.
+	Mine func() bool
+	// Sent (when not nil) is called once the Send returned with the text
+	// typed, as AgentPromptPhased does.
+	Sent func()
+}
+    StopNote is how AgentStopPromptPhased stops an agent at work for its note,
+    and what it tells the caller meanwhile.
 
 ```
 

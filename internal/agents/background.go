@@ -23,6 +23,7 @@ import (
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/store"
+	"github.com/zhuravel/magnum/internal/terminal/herdrshim"
 )
 
 // Claude Code ends its turn while work it started in the background still
@@ -520,6 +521,10 @@ func (m *Manager) TypedDuringRun(ctx context.Context, run store.Run) bool {
 // tells, the observe pass holds the run's turn going (telling), so the rest
 // the interrupt brings never ends the run before the text is typed.
 // Elsewhere an agent at work gets the text as before, with no key pressed.
+// A claude agent works on after the interrupt as long as its background
+// agents run, so Tell, whose text asks for the end of that work, stops them
+// too, with its kind's stop_agents_keys, unless a person's prompt began a
+// turn meanwhile (stopNote).
 //
 // A note and a quit of one session take turns (turnAt): Tell waits for a
 // quit under way (Quit, QuitHard, a park's), and then finds the session
@@ -531,8 +536,27 @@ func (m *Manager) TypedDuringRun(ctx context.Context, run store.Run) bool {
 // DeliveryWait and then the stop's 30 s (2 m 30 s), which the time-up's
 // grace counts (the pipeline's TimeUpGrace, 5 minutes).
 func (m *Manager) Tell(ctx context.Context, run store.Run, text string) error {
-	return m.tell(ctx, run, text, true)
+	return m.tell(ctx, run, text, stopAll)
 }
+
+// Nudge is Tell for a text that lets the agent keep its background work: it
+// stops the agent's turn where Tell does, and never its background agents.
+// On herdr-core an agent they keep at work gets nothing typed
+// (agent_not_ready).
+func (m *Manager) Nudge(ctx context.Context, run store.Run, text string) error {
+	return m.tell(ctx, run, text, stopTurn)
+}
+
+// stopping is what a note may stop of an agent at work so that it can be
+// told: nothing (Retell, whose run ended), its turn (Nudge), or its turn and
+// its background agents (Tell).
+type stopping int
+
+const (
+	stopNothing stopping = iota
+	stopTurn
+	stopAll
+)
 
 // stopTeller is a Herdr whose agents at work must stop their turn before
 // they can be told anything (herdrshim.Shim): StopsToTell says whether they
@@ -543,9 +567,8 @@ type stopTeller interface {
 	AgentStopPrompt(ctx context.Context, target, text string) (stopped bool, err error)
 }
 
-// tell is Tell; stop says an agent at work may be stopped to be told (Tell
-// and not Retell, whose run ended).
-func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop bool) error {
+// tell is Tell; stop says what may be stopped of an agent at work to tell it.
+func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop stopping) error {
 	if run.SessionID == nil {
 		return fmt.Errorf("agents: tell %s: %w", run.ID, ErrNoSession)
 	}
@@ -582,11 +605,15 @@ func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop boo
 		}
 	}
 	st, stops := m.d.Herdr.(stopTeller)
-	if stops = stops && stop && m.stopsToTell(s, st); stops {
+	if stops = stops && stop != stopNothing && m.stopsToTell(s, st); stops {
 		m.setTelling(s.ID, true)
 		defer m.setTelling(s.ID, false) // after the session's update below
 	}
-	if err := m.prompt(ctx, s, run, text, st, stops); err != nil {
+	note := herdrshim.StopNote{}
+	if stop == stopAll {
+		note = m.stopNote(ctx, s, run)
+	}
+	if err := m.prompt(ctx, s, run, text, st, stops, note); err != nil {
 		return fmt.Errorf("agents: tell %s: %w", run.ID, mapHerdr(err))
 	}
 	w := m.watch(s.ID, run)
@@ -603,11 +630,29 @@ func (m *Manager) tell(ctx context.Context, run store.Run, text string, stop boo
 	return nil
 }
 
+// stopNote is how Tell stops the background agents of session s's agent in
+// run: with its kind's stop_agents_keys, while the session is still in the
+// conversation it was in and no prompt that a person typed there since
+// magnum's last one holds the turn, as its transcript shows (one that cannot
+// be read leaves them alone).
+func (m *Manager) stopNote(ctx context.Context, s store.Session, run store.Run) herdrshim.StopNote {
+	k, _ := m.kindSpec(m.sessionKind(s))
+	return herdrshim.StopNote{StopAgents: k.StopAgentsKeys, Mine: func() bool {
+		sid := store.Deref(s.SessionID)
+		now, err := m.d.Store.SessionByID(ctx, s.ID) // a person's /resume moved it to another
+		if err != nil || sid == "" || store.Deref(now.SessionID) != sid {
+			return false
+		}
+		typed, ok := m.typedAfterPrompt(s, sid, m.watch(s.ID, run))
+		return ok && !typed
+	}}
+}
+
 // prompt types text to the agent of session s within run (tell), under a
 // delivery record (a tell: typeText): through st, stopping an agent at work
-// first, when stops; else as herdr's agent.prompt with no wait. A pressed
+// first as note says, when stops; else as herdr's agent.prompt with no wait. A pressed
 // interrupt is logged.
-func (m *Manager) prompt(ctx context.Context, s store.Session, run store.Run, text string, st stopTeller, stops bool) error {
+func (m *Manager) prompt(ctx context.Context, s store.Session, run store.Run, text string, st stopTeller, stops bool, note herdrshim.StopNote) error {
 	if !stops {
 		_, err := m.agentPrompt(ctx, s, run.ID, store.DeliverTell, text, nil)
 		return err
@@ -616,7 +661,8 @@ func (m *Manager) prompt(ctx context.Context, s store.Session, run store.Run, te
 	err := m.typeText(ctx, s, run.ID, store.DeliverTell, text, func(sent func()) error {
 		var err error
 		if pp, ok := st.(phasedPrompter); ok {
-			stopped, err = pp.AgentStopPromptPhased(ctx, target(s), text, sent)
+			note.Sent = sent
+			stopped, err = pp.AgentStopPromptPhased(ctx, target(s), text, note)
 		} else {
 			stopped, err = st.AgentStopPrompt(ctx, target(s), text)
 		}
@@ -724,7 +770,7 @@ func (m *Manager) Retell(ctx context.Context, run store.Run, text string) error 
 	if cur.State != store.RunEnded {
 		return fmt.Errorf("agents: retell %s: the run is %s, not ended", run.ID, cur.State)
 	}
-	if err := m.tell(ctx, cur, text, false); err != nil {
+	if err := m.tell(ctx, cur, text, stopNothing); err != nil {
 		return err
 	}
 	if err := m.d.Store.TransitionRun(ctx, run.ID, []string{store.RunEnded}, store.RunWorking, func(u *store.RunUpdate) {

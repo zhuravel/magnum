@@ -35,10 +35,6 @@ const (
 	// startWait bounds a start whose options give no timeout: herdr's own
 	// upper bound for agent.start.
 	startWait = 300 * time.Second
-	// stopWait bounds AgentStopPrompt's wait for an agent it pressed esc
-	// for to come to rest: Claude Code and Codex end a turn at esc within a
-	// second or two.
-	stopWait = 30 * time.Second
 
 	codeAgentPaneBusy         = "agent_pane_busy"
 	codeAgentStartInputFailed = "agent_start_input_failed"
@@ -494,7 +490,9 @@ func (s *Shim) StopsToTell() bool { return s.b.Traits().SendsOnlyAtRest }
 // at, and the one herdr-core's terminal.interrupt presses for a program that
 // reports a status) and looks at the pane every Options.Poll, for up to
 // stopWait, until the agent is at rest; only then is the text sent, by the
-// one Send AgentPrompt makes. stopped says that esc was pressed, or may have
+// one Send AgentPrompt makes. Background agents that keep it at work are
+// left alone: AgentStopPromptPhased stops them where its note says so
+// (StopNote). stopped says that esc was pressed, or may have
 // been (its error uncertain), also when an error follows:
 //
 //   - Whatever AgentPrompt refuses before its Send, this refuses with
@@ -517,12 +515,18 @@ func (s *Shim) StopsToTell() bool { return s.b.Traits().SendsOnlyAtRest }
 // herdr's own client has no such call) it is AgentPrompt with no wait: an
 // agent at work gets the text, and no key is pressed.
 func (s *Shim) AgentStopPrompt(ctx context.Context, target, text string) (stopped bool, err error) {
-	return s.AgentStopPromptPhased(ctx, target, text, nil)
+	return s.AgentStopPromptPhased(ctx, target, text, StopNote{})
 }
 
-// AgentStopPromptPhased is AgentStopPrompt, calling sent (when not nil) once
-// its Send returned with the text typed, as AgentPromptPhased does.
-func (s *Shim) AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (stopped bool, err error) {
+// AgentStopPromptPhased is AgentStopPrompt as n says: an agent that works on
+// after esc gets the keys that stop its background agents (StopAgents, and
+// esc once more for the turn they began: turnStop.press), within the same
+// stopWait, and n.Sent is called once the text is typed. A Send refused with
+// nothing typed after those keys goes back to the wait: an agent that a
+// stopped one woke right before the paste comes to rest again. With
+// StopAgents every later press and the text are for the process that led the
+// pane before esc alone.
+func (s *Shim) AgentStopPromptPhased(ctx context.Context, target, text string, n StopNote) (stopped bool, err error) {
 	if err := terminal.CheckText(text); err != nil {
 		return false, herdrError(onAgent(mAgentPrompt), err)
 	}
@@ -535,51 +539,39 @@ func (s *Shim) AgentStopPromptPhased(ctx context.Context, target, text string, s
 	case err != nil:
 		return false, err
 	case p.Status == terminal.StatusWorking && s.StopsToTell():
-		if stopped, err = s.stopTurn(ctx, target, pane); err != nil {
-			return stopped, err
-		}
+		stopped, err = s.stopAndSend(ctx, s.turnStop(target, pane, n), text)
 	case !s.takes(p.Status):
 		return false, notTaken(target, pane, p.Status)
+	default:
+		err = s.send(ctx, target, pane, text)
 	}
-	if err := s.send(ctx, target, pane, text); err != nil {
-		return stopped, err
+	if err == nil && n.Sent != nil {
+		n.Sent()
 	}
-	if sent != nil {
-		sent()
-	}
-	return stopped, nil
+	return stopped, err
 }
 
-// stopTurn presses esc in pane, where the agent target names reports
-// working, and waits for it to come to rest (AgentStopPrompt). pressed says
-// the key reached the pane, or may have.
-func (s *Shim) stopTurn(ctx context.Context, target, pane string) (pressed bool, err error) {
-	if err := s.b.Keys(ctx, pane, terminal.KeyEsc); err != nil {
-		if errors.Is(err, terminal.ErrGone) {
-			return false, herdrError(onAgent(mAgentPrompt), err)
-		}
-		pressed = errors.Is(err, terminal.ErrUncertain)
-		return pressed, agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
-			"agent %s in pane %s: its interrupt (esc) failed (pressed: %t), so nothing was typed: %v", target, pane, pressed, err)
+// stopAndSend stops the agent's turn (t) and sends text once it is at rest.
+// The first esc has ctx (herdr-core holds it while a person types), and so
+// has the Send; the calls between them end stopSlack after
+// stopWait at the latest, whatever ctx allows. A Send refused after the keys is made again
+// at the next rest, unless a person began a turn meanwhile.
+func (s *Shim) stopAndSend(ctx context.Context, t *turnStop, text string) (stopped bool, err error) {
+	if stopped, err = t.begin(ctx); err != nil {
+		return stopped, err
 	}
-	start := s.o.Clock.Now()
+	bound, cancel := context.WithTimeout(ctx, stopWait+stopSlack)
+	defer cancel()
+	var refused error
 	for {
-		if err := s.o.Clock.Sleep(ctx, s.o.Poll); err != nil {
-			return true, agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
-				"agent %s in pane %s: its interrupt (esc) was pressed, and the wait for it to come to rest ended (%v); nothing was typed",
-				target, pane, err)
-		}
-		p, _, err := s.agentAt(ctx, target, pane)
-		switch {
-		case err == nil && waits(p.Status):
-			return true, nil
-		case herdr.IsCode(err, herdr.CodeAgentBlocked), herdr.IsCode(err, herdr.CodeAgentNotFound):
+		if err := t.rest(bound); err != nil {
 			return true, err
 		}
-		if s.o.Clock.Now().Sub(start) >= stopWait {
-			return true, agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
-				"agent %s in pane %s: its interrupt (esc) was pressed, and it did not come to rest within %s (it reports %q); nothing was typed",
-				target, pane, stopWait, statusOf(err, p))
+		if refused != nil && !t.mine() {
+			return true, refused
+		}
+		if refused = s.send(ctx, t.target, t.pane, text); refused == nil || !t.again(refused) {
+			return true, refused
 		}
 	}
 }

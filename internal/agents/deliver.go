@@ -66,7 +66,7 @@ const deliverySlack = 5 * time.Second
 // such call: its record moves to sent when the prompt returns.
 type phasedPrompter interface {
 	AgentPromptPhased(ctx context.Context, target, text string, wait *herdr.PromptWait, sent func()) (herdr.AgentInfo, error)
-	AgentStopPromptPhased(ctx context.Context, target, text string, sent func()) (stopped bool, err error)
+	AgentStopPromptPhased(ctx context.Context, target, text string, n herdrshim.StopNote) (stopped bool, err error)
 }
 
 var _ phasedPrompter = (*herdrshim.Shim)(nil)

@@ -1081,6 +1081,14 @@ func validateKind(name string, k Kind) []error {
 			bad("exit_keys: %q is no key (one key combo per entry, e.g. \"enter\" or \"ctrl+d\")", key)
 		}
 	}
+	if len(k.StopAgentsKeys) > 0 && name != KindClaude {
+		bad("stop_agents_keys: only the kind %q takes them (magnum presses them in a turn that Claude Code's transcript shows to be its own)", KindClaude)
+	}
+	for _, key := range k.StopAgentsKeys {
+		if !StopKey(key) {
+			bad("stop_agents_keys: %q is neither \"esc\" nor a control key such as \"ctrl+k\" (a dialog may read any other key, and ctrl+m and ctrl+j, as an answer)", key)
+		}
+	}
 	for _, x := range []struct{ key, model string }{{"default_model", k.DefaultModel}, {"reset_model", k.ResetModel}} {
 		if x.model != "" && !oneModelWord(x.model) {
 			bad("%s %q must be one word", x.key, x.model)
