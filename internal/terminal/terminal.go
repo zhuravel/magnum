@@ -188,15 +188,15 @@ type Traits struct {
 	// working. Without it Turn is 0.
 	Turns bool
 	// SendsOnlyAtRest: Send types only into a program that reports itself
-	// at rest, idle or done (a turn it ended), and refuses any other status,
+	// at rest, idle, done or error (a turn it ended), and refuses any other status,
 	// or none, with nothing typed: blocked with ErrBlocked, as on every
 	// backend, and any other with ErrNotReady. herdr-core's: its
 	// terminal.send presses Enter about 200 ms after the paste without a
 	// second look at the status, so its adapter asks it to type only into a
 	// program whose status is still the idle it just read (if), which opens
-	// no dialog in between, and into one that reports done (which hc's if
-	// does not take) only while a second read still shows the same turn
-	// done (see hcterm's Send for what is left). Without it Send types into
+	// no dialog in between, and into one that reports done or error (which
+	// hc's if does not take) only while a second read still shows the same
+	// turn's end (see hcterm's Send for what is left). Without it Send types into
 	// a program of any status but blocked.
 	SendsOnlyAtRest bool
 }
@@ -260,7 +260,7 @@ type Backend interface {
 	// types and, where it can, again before the Enter (herdr-core cannot:
 	// its terminal.send presses Enter about 200 ms after the paste without a
 	// second look, so there Send types only into a program that reports
-	// itself at rest, idle or done, Traits.SendsOnlyAtRest, which opens no
+	// itself at rest, idle, done or error, Traits.SendsOnlyAtRest, which opens no
 	// dialog in between; see hcterm's Send). Where the pane's shell alone
 	// runs (the program ended: the shell would run each line as a command),
 	// Send types nothing and fails with ErrNotReady; a backend checks that

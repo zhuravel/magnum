@@ -336,7 +336,7 @@ func (f *Fake) Run(ctx context.Context, pane, line string) error {
 // with ErrInvalidInput, also while the server is stopped; a program that
 // reports itself blocked refuses it with ErrBlocked; a pane whose shell
 // alone runs (SetForeground of none), and, with Traits.SendsOnlyAtRest, a
-// program that does not report itself idle or done, with ErrNotReady.
+// program that does not report itself idle, done or error, with ErrNotReady.
 // Either way nothing is typed.
 func (f *Fake) Send(ctx context.Context, pane, text string) error {
 	return f.typeIn(ctx, terminal.CheckText(text), "Send", pane, []string{text}, func(p *fakePane) ([]string, error) {
@@ -345,7 +345,7 @@ func (f *Fake) Send(ctx context.Context, pane, text string) error {
 			return nil, fmt.Errorf("terminaltest Send: %w: %s waits on a dialog", terminal.ErrBlocked, p.program)
 		case len(p.fg) == 0:
 			return nil, fmt.Errorf("terminaltest Send: %w: only the shell of %s runs", terminal.ErrNotReady, p.id)
-		case f.tr.SendsOnlyAtRest && p.status != terminal.StatusIdle && p.status != terminal.StatusDone:
+		case f.tr.SendsOnlyAtRest && p.status != terminal.StatusIdle && p.status != terminal.StatusDone && p.status != terminal.StatusError:
 			return nil, fmt.Errorf("terminaltest Send: %w: %s is %q, not at rest", terminal.ErrNotReady, p.id, p.status)
 		}
 		return []string{"paste:" + text, "key:" + string(terminal.KeyEnter)}, nil

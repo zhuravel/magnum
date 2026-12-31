@@ -350,7 +350,7 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 
 // Send is send of text, once it is a text Send may paste (CheckText; nothing
 // is asked of the core, not even a hello, when it is not), to a program that
-// reports itself at rest alone, idle or done (Traits.SendsOnlyAtRest).
+// reports itself at rest alone: idle, done or error (Traits.SendsOnlyAtRest).
 //
 // What hc 0.1.23 promises of terminal.send, and what it does not (probed):
 //   - It looks at the program's status in the same step as it types the
@@ -397,9 +397,10 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 //     person's draft is held): a program at rest at its prompt opens no
 //     dialog between the paste and the Enter, and one that went working
 //     meanwhile (a person sent their draft) is refused.
-//   - A program that reports done (a turn it ended) has no if that hc takes:
+//   - A program that reports done (a turn it ended), or error (a turn that
+//     ended on one, as Claude Code's on an API error), has no if that hc takes:
 //     it is read again right after the look, and gets the text only when the
-//     second read still shows it done, of the same turn, with the same
+//     second read still shows that status, of the same turn, with the same
 //     foreground (anything else is ErrNotReady, nothing typed), and then with
 //     no if: hc's own refusal of a blocked program stays, in the same step as
 //     the paste. What is left: a turn that starts between that read and the
@@ -412,7 +413,7 @@ func (b *Backend) Run(ctx context.Context, id, line string) error {
 //     exists to exclude.
 //   - Any other status, or none, is asked for idle, which hc refuses
 //     (status_mismatch): ErrNotReady with nothing typed. A program that
-//     reports working or error, or reports nothing, is never prompted here.
+//     reports working, or reports nothing, is never prompted here.
 func (b *Backend) Send(ctx context.Context, id, text string) error {
 	if err := terminal.CheckText(text); err != nil {
 		return err
@@ -455,21 +456,22 @@ func (b *Backend) send(ctx context.Context, id, text string, atRest bool) error 
 
 // restIf is the status Send asks hc to type at, for r, the terminal as read
 // before the look at its foreground: idle for a program that reports
-// anything but done (hc refuses any status but idle then), and none for one
-// that reports done, once a second read shows it still done, of the same
-// turn and with the same foreground (hc takes no if of done); a second read
-// that shows anything else is ErrNotReady.
+// anything but a turn it ended (hc refuses any status but idle then), and
+// none for one that reports such an end (done or error), once a second read
+// shows the same status, of the same turn and with the same foreground (hc
+// takes neither as its if); a second read that shows anything else is
+// ErrNotReady.
 func (b *Backend) restIf(ctx context.Context, id string, r record) (string, error) {
-	if r.Status == nil || r.Status.State != string(terminal.StatusDone) {
+	if r.Status == nil || r.Status.State != string(terminal.StatusDone) && r.Status.State != string(terminal.StatusError) {
 		return string(terminal.StatusIdle), nil
 	}
 	again, err := b.live(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	if again.Status == nil || again.Status.State != string(terminal.StatusDone) || again.Turn != r.Turn ||
+	if again.Status == nil || again.Status.State != r.Status.State || again.Turn != r.Turn ||
 		again.Foreground == nil || again.Foreground.PID != r.Foreground.PID {
-		return "", notReady("terminal.send", r.Address, "changed while magnum looked at its foreground (it reported done)")
+		return "", notReady("terminal.send", r.Address, "changed while magnum looked at its foreground (it reported "+r.Status.State+")")
 	}
 	return "", nil
 }

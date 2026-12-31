@@ -40,7 +40,7 @@ var (
 	// started: a shell would run each line of the text as a command), or,
 	// on a backend that types only into a program that reports itself at
 	// rest (Traits.SendsOnlyAtRest), the program reports a status other than
-	// idle or done, or none.
+	// idle, done or error, or none.
 	ErrNotReady = errors.New("terminal program not ready for text")
 	// ErrTimeout: the call ran out of time, the client's or the backend's.
 	ErrTimeout = errors.New("terminal call timed out")

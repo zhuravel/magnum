@@ -477,8 +477,8 @@ func (s suite) sendShellCase(t *testing.T) {
 }
 
 // sendAtRestCase holds Traits.SendsOnlyAtRest: a program that reports
-// itself done (a turn it ended) gets the text on every backend; one that
-// reports itself working or errored, or reports nothing, gets it where the
+// itself done or errored (a turn it ended) gets the text on every backend;
+// one that reports itself working, or reports nothing, gets it where the
 // backend types into any status but blocked, and nothing, ErrNotReady, where
 // it types only into a program at rest.
 func (s suite) sendAtRestCase(t *testing.T) {
@@ -497,7 +497,7 @@ func (s suite) sendAtRestCase(t *testing.T) {
 		}
 		err := h.Backend.Send(ctx, pane, sendText)
 		got := h.Typed(pane)
-		refused := only && st != terminal.StatusDone
+		refused := only && st != terminal.StatusDone && st != terminal.StatusError
 		switch {
 		case refused && (!errors.Is(err, terminal.ErrNotReady) || errors.Is(err, terminal.ErrUncertain) || len(got) > 0):
 			t.Errorf("Send to a program that reports %q, on a backend that types only into one at rest, = %v, typed %q; want ErrNotReady, nothing typed",

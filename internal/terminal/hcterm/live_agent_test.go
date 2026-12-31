@@ -16,7 +16,7 @@ import (
 // fakeAgent is a program in raw mode that reports its status (OSC 7501) as
 // Claude Code and Codex do: bracketed paste on, idle at its start; a text it
 // is sent starts a turn (working) that ends done after 3 s ("work <s>":
-// after s seconds), and esc during a turn ends it at once (idle). It prints
+// after s seconds; "fail": in error after 1 s), and esc during a turn ends it at once (idle). It prints
 // "got: <text>" for each text, "interrupted" at esc, and exits at "quit".
 const fakeAgent = `import os, select, sys, termios, tty
 
@@ -32,7 +32,7 @@ def readbyte(timeout):
     r, _, _ = select.select([fd], [], [], timeout)
     return os.read(fd, 1) if r else None
 
-def work(seconds):
+def work(seconds, end_state="done"):
     import time
     st("working")
     end = time.time() + seconds
@@ -42,7 +42,7 @@ def work(seconds):
             st("idle")
             return
     say("turn ended")
-    st("done")
+    st(end_state)
 
 fd = sys.stdin.fileno()
 old = termios.tcgetattr(fd)
@@ -70,6 +70,9 @@ try:
             say("got: " + t.replace("\n", "|"))
             if t == "quit":
                 break
+            if t == "fail":
+                work(1.0, "error")
+                continue
             work(float(t[5:]) if t.startswith("work ") else 3.0)
             continue
         text += b
@@ -83,7 +86,8 @@ finally:
 //   - A Send to the agent at work is refused (ErrNotReady), and after esc the
 //     agent is idle and takes the next Send: Tell's stop then tell.
 //   - A Send to the agent that reports done (a turn it ended) types the text:
-//     hc's if takes no done, so Send asks for none after a second read.
+//     hc's if takes no done, so Send asks for none after a second read. The
+//     same for one that reports error (a turn that ended on one).
 //   - Once the agent quits, a Send in the half second before the core samples
 //     the shell back (it still names the agent, with its status) is refused
 //     by the look at the agent's process, ErrNotReady with nothing typed: the
@@ -136,6 +140,16 @@ func sendToAnAgent(t *testing.T, c *liveCore, b *hcterm.Backend, anchor string) 
 			s.Text, strings.Count(s.Text, "got: work 1"))
 	}
 	t.Logf("Send to an agent that reports done took %s", time.Since(start).Round(time.Millisecond))
+	waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusDone })
+
+	if err := b.Send(ctx, p.ID, "fail"); err != nil {
+		t.Fatal(err)
+	}
+	waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusError })
+	if err := b.Send(ctx, p.ID, "go on"); err != nil {
+		t.Fatalf("Send to an agent that reports error = %v, want the text typed", err)
+	}
+	waitText(t, b, p.ID, terminal.ReadSpec{Lines: 20}, "got: go on")
 	waitPane(t, b, p.ID, func(q terminal.Pane) bool { return q.Status == terminal.StatusDone })
 
 	pid := process(t, b, p.ID).ForegroundGroup

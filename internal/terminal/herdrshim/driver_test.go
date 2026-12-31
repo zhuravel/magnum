@@ -532,8 +532,9 @@ func TestAgentPromptTypesNothingIntoABlockedProgram(t *testing.T) {
 // before its Enter (Rex). Where it does not (herdr-core,
 // Traits.SendsOnlyAtRest: its Enter follows the paste with no second look,
 // and a dialog the agent opens between them would get it), an agent at work
-// gets nothing. An agent that reports an error, or nothing, gets nothing on
-// any backend. Nothing is typed for a refusal: agent_not_ready, before any
+// gets nothing. An agent whose turn ended on an error (Claude Code's on an
+// API error) is at rest as well: without its next prompt it would stay so
+// for good. One that reports nothing gets nothing on any backend. Nothing is typed for a refusal: agent_not_ready, before any
 // Send.
 func TestAgentPromptTypesIntoAnAgentAtWorkOnlyWhereSendLooksAgain(t *testing.T) {
 	for name, tr := range map[string]terminal.Traits{"rex": rexTraits, "herdr-core": hcTraits, "herdr": herdrTraits} {
@@ -541,7 +542,7 @@ func TestAgentPromptTypesIntoAnAgentAtWorkOnlyWhereSendLooksAgain(t *testing.T) 
 			t.Run(name+"/"+cmp.Or(string(st), "silent"), func(t *testing.T) {
 				r, pane := prompting(t, tr, st, program{})
 				_, err := r.shim.AgentPrompt(r.ctx, "mg-5-review", "Review PR #12.", nil)
-				takes := st == terminal.StatusIdle || st == terminal.StatusDone || st == terminal.StatusWorking && !tr.SendsOnlyAtRest
+				takes := st == terminal.StatusIdle || st == terminal.StatusDone || st == terminal.StatusError || st == terminal.StatusWorking && !tr.SendsOnlyAtRest
 				switch {
 				case takes && (err != nil || r.sends() != 1):
 					t.Fatalf("AgentPrompt to an agent %q = %v after %d sends, want it sent", st, err, r.sends())
@@ -814,7 +815,7 @@ func TestAgentStopPromptStopsAnAgentAtWorkOnlyWhereSendTypesAtRestAlone(t *testi
 }
 
 // An agent at rest gets the note with no key pressed; one that reports a
-// dialog, an error or nothing, or whose shell alone runs, gets nothing and
+// dialog or nothing, or whose shell alone runs, gets nothing and
 // no key: the refusals of AgentPrompt.
 func TestAgentStopPromptPressesNothingButForAnAgentAtWork(t *testing.T) {
 	for _, c := range []struct {
@@ -825,7 +826,7 @@ func TestAgentStopPromptPressesNothingButForAnAgentAtWork(t *testing.T) {
 		{"idle", func(r *rig, pane string) { r.fake.SetStatus(pane, "claude", terminal.StatusIdle) }, ""},
 		{"done", func(r *rig, pane string) { r.fake.SetStatus(pane, "claude", terminal.StatusDone) }, ""},
 		{"blocked", func(r *rig, pane string) { r.fake.SetBlocked(pane, "claude", "permission") }, herdr.CodeAgentBlocked},
-		{"error", func(r *rig, pane string) { r.fake.SetStatus(pane, "claude", terminal.StatusError) }, herdr.CodeAgentNotReady},
+		{"error", func(r *rig, pane string) { r.fake.SetStatus(pane, "claude", terminal.StatusError) }, ""},
 		{"silent", func(*rig, string) {}, herdr.CodeAgentNotReady},
 		{"the shell alone", func(r *rig, pane string) { r.fake.SetForeground(pane) }, herdr.CodeAgentNotFound},
 	} {

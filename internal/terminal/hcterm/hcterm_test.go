@@ -1522,9 +1522,10 @@ func TestASendToATerminalStillStartingTookNothing(t *testing.T) {
 // Send asks hc to type only while the program's status is still the one at
 // rest that the terminal's read showed: idle, which hc checks in the same
 // step as the paste. hc takes no if of done (invalid_params, probed on hc
-// 0.1.23), so a program that reports done is read a second time after the
-// look at its foreground, and the send asks for no status. A program that
-// reports working or error, or reports nothing, gets nothing, ErrNotReady
+// 0.1.23), so a program that reports done, or error (a turn that ended on
+// one), is read a second time after the look at its foreground, and the send
+// asks for no status. A program that reports working, or nothing, gets
+// nothing, ErrNotReady
 // alone in hc's words, and hc is asked for idle, which it refuses for them;
 // Run asks for no status.
 func TestSendTypesOnlyAtTheRestItRead(t *testing.T) {
@@ -1540,7 +1541,7 @@ func TestSendTypesOnlyAtTheRestItRead(t *testing.T) {
 		asked any
 		gets  int
 		typed bool
-	}{{"idle", "idle", 1, true}, {"done", nil, 2, true}, {"working", "idle", 1, false}, {"error", "idle", 1, false}, {"", "idle", 1, false}} {
+	}{{"idle", "idle", 1, true}, {"done", nil, 2, true}, {"error", nil, 2, true}, {"working", "idle", 1, false}, {"", "idle", 1, false}} {
 		if c.state == "" {
 			f.setStatus(root.ID, nil)
 		} else {
@@ -1581,22 +1582,25 @@ func TestSendTypesOnlyAtTheRestItRead(t *testing.T) {
 	}
 }
 
-// A program that reports done gets a Send only while a second read, right
-// after the look at its foreground, still shows it done, of the same turn,
+// A program that reports done, or error, gets a Send only while a second
+// read, right after the look at its foreground, still shows it so, of the same turn,
 // with the same foreground: a turn it starts between the reads (a person's
 // draft, its own notification) or a status it clears gets nothing,
 // ErrNotReady alone, with no terminal.send at all.
-func TestSendToADoneProgramReadsItAgainAfterTheLook(t *testing.T) {
+func TestSendToAProgramWhoseTurnEndedReadsItAgainAfterTheLook(t *testing.T) {
 	for _, c := range []struct {
 		name   string
+		state  string
 		change func(f *fakeCore, addr string)
 	}{
-		{"it went working", func(f *fakeCore, addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "working"}) }},
-		{"a turn went by", func(f *fakeCore, addr string) {
+		{"it went working", "done", func(f *fakeCore, addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "working"}) }},
+		{"it went working after an error", "error", func(f *fakeCore, addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "working"}) }},
+		{"the error was cleared", "error", func(f *fakeCore, addr string) { f.setStatus(addr, map[string]any{"app": "claude", "state": "done"}) }},
+		{"a turn went by", "done", func(f *fakeCore, addr string) {
 			f.setStatus(addr, map[string]any{"app": "claude", "state": "working"})
 			f.setStatus(addr, map[string]any{"app": "claude", "state": "done"})
 		}},
-		{"another program leads the foreground", func(f *fakeCore, addr string) {
+		{"another program leads the foreground", "done", func(f *fakeCore, addr string) {
 			f.setForeground(addr, terminal.Proc{PID: 4344, Name: "claude", Argv: []string{"claude"}})
 		}},
 	} {
@@ -1608,7 +1612,7 @@ func TestSendToADoneProgramReadsItAgainAfterTheLook(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.setForeground(root.ID, agentProc)
-			f.setStatus(root.ID, map[string]any{"app": "claude", "state": "done"})
+			f.setStatus(root.ID, map[string]any{"app": "claude", "state": c.state})
 			f.onLook(func() { c.change(f, root.ID) })
 			f.clearRequests()
 			err = b.Send(t.Context(), root.ID, "Review PR #12.\nThen post.")

@@ -21,7 +21,7 @@
 // The agent calls are the driver (driver.go): AgentStart types the kind and
 // its quoted args into a proven idle shell and waits for the agent to be
 // ready; AgentPrompt sends a prompt only to an agent that reports no dialog
-// and is at rest (idle or done), or at work where the backend's Send looks
+// and is at rest (idle, done or error), or at work where the backend's Send looks
 // at the status again before its Enter (Rex), never into a bare shell the
 // backend shows (a shell that takes the foreground after the backend's last
 // look still gets it: on herdr-core, a program that ends in the few

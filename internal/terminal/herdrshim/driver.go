@@ -157,6 +157,11 @@ func (s *Shim) newer(base, p terminal.Pane) bool {
 // idle, or done (a turn it ended).
 func atRest(st terminal.Status) bool { return st == terminal.StatusIdle || st == terminal.StatusDone }
 
+// waits reports whether an agent that reports st waits for its next prompt:
+// at rest, or its turn ended on an error (Claude Code reports error once an
+// API error cut its answer, and stays so until it is told something).
+func waits(st terminal.Status) bool { return atRest(st) || st == terminal.StatusError }
+
 // AgentStart launches an agent of kind o.Kind, with o.Args, in pane
 // o.PaneID and waits until it is ready, as herdr's agent.start:
 //
@@ -411,8 +416,8 @@ func (s *Shim) resolve(ctx context.Context, target string) (string, error) {
 //     whose foreground is not known yet is agent_not_ready, and one that
 //     runs no agent (agentIn) agent_not_found.
 //   - The agent's own status decides: blocked (a dialog) is agent_blocked;
-//     one it may not take (takes: neither at rest, idle or done, nor at
-//     work where the backend's Send looks at the status again before its
+//     one it may not take (takes: neither waiting for a prompt, idle, done
+//     or error, nor at work where the backend's Send looks at the status again before its
 //     Enter), or none, is agent_not_ready, since a dialog it opens between
 //     the paste and an Enter with no second look would get the Enter.
 //     Nothing is typed for any of them.
@@ -495,7 +500,7 @@ func (s *Shim) StopsToTell() bool { return s.b.Traits().SendsOnlyAtRest }
 //   - Whatever AgentPrompt refuses before its Send, this refuses with
 //     nothing pressed: a blocked agent (agent_blocked), a shell alone or no
 //     agent (agent_not_found), an unknown foreground, or an agent that
-//     reports an error or nothing (agent_not_ready).
+//     reports nothing (agent_not_ready).
 //   - After esc: a dialog the agent reports (agent_blocked) or the shell
 //     back alone (agent_not_found) ends the wait at once; an agent still at
 //     work after stopWait, an esc that failed and the caller's context
@@ -566,7 +571,7 @@ func (s *Shim) stopTurn(ctx context.Context, target, pane string) (pressed bool,
 		}
 		p, _, err := s.agentAt(ctx, target, pane)
 		switch {
-		case err == nil && atRest(p.Status):
+		case err == nil && waits(p.Status):
 			return true, nil
 		case herdr.IsCode(err, herdr.CodeAgentBlocked), herdr.IsCode(err, herdr.CodeAgentNotFound):
 			return true, err
@@ -583,7 +588,7 @@ func (s *Shim) stopTurn(ctx context.Context, target, pane string) (pressed bool,
 // which reports st, a status it may not take (takes).
 func notTaken(target, pane string, st terminal.Status) error {
 	return agentErr(mAgentPrompt, herdr.CodeAgentNotReady,
-		"agent %s in pane %s reports %q: a prompt goes only to an agent at rest, idle or done, or at work where the backend "+
+		"agent %s in pane %s reports %q: a prompt goes only to an agent at rest, idle, done or error, or at work where the backend "+
 			"looks at its status again before the Enter", target, pane, st)
 }
 
@@ -625,13 +630,13 @@ func (s *Shim) agentAt(ctx context.Context, target, pane string) (terminal.Pane,
 	return p, a, nil
 }
 
-// takes reports whether an agent that reports st may get a prompt: at rest
-// (idle or done), or at work where the backend's Send looks at the status
+// takes reports whether an agent that reports st may get a prompt: waiting
+// for one (waits: idle, done or error), or at work where the backend's Send looks at the status
 // again right before its Enter, so a dialog the agent opens meanwhile keeps
 // the Enter (Rex; not herdr-core, Traits.SendsOnlyAtRest, whose Enter
-// follows the paste with no second look). An error, or no status, never.
+// follows the paste with no second look). No status, never.
 func (s *Shim) takes(st terminal.Status) bool {
-	return atRest(st) || st == terminal.StatusWorking && !s.b.Traits().SendsOnlyAtRest
+	return waits(st) || st == terminal.StatusWorking && !s.b.Traits().SendsOnlyAtRest
 }
 
 // ack waits for the agent a in pane base.ID to take a prompt just sent
