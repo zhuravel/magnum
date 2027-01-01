@@ -31,8 +31,7 @@ func buildBreaks(h *harness, in func(step string, sl store.Slot) bool) *machineT
 		if !in(step, sl) {
 			return stepDeps, nil
 		}
-		return stepDeps, fmt.Errorf("slots: deps %s: pnpm exec webpack --mode development: %w", sl.Name, &execx.ExitError{
-			Cmd: execx.Cmd{Name: "mise", Args: []string{"-C", sl.Path, "exec", "--", "env", "A=b", "/bin/sh", "-c", "pnpm exec webpack"}}, Code: 1, Stderr: buildFails})
+		return stepDeps, webpackFails(sl)
 	}
 	return m
 }
@@ -324,8 +323,11 @@ func moved(t *testing.T, err func(step string, sl store.Slot) error) (*harness, 
 	return h, pr, sl
 }
 
-func webpackFails(sl store.Slot) error {
-	return fmt.Errorf("slots: deps %s: pnpm exec webpack: %w", sl.Name, &execx.ExitError{Code: 1, Stderr: buildFails})
+func webpackFails(sl store.Slot) error { return webpackPrints(sl, buildFails) }
+
+func webpackPrints(sl store.Slot, output string) error {
+	return fmt.Errorf("slots: deps %s: pnpm exec webpack --mode development: %w", sl.Name, &execx.ExitError{
+		Cmd: execx.Cmd{Name: "mise", Args: []string{"-C", sl.Path, "exec", "--", "env", "A=b", "/bin/sh", "-c", "pnpm exec webpack"}}, Code: 1, Stderr: output})
 }
 
 // A commit that came since the move was decided did not fail anywhere: its PR

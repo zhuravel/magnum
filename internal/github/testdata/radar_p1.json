@@ -82,6 +82,7 @@
           {
             "id": "R_kgDOTEST0001",
             "nameWithOwner": "zhuravel/zhuravel",
+            "isPrivate": true,
             "pushedAt": "2026-10-02T18:45:54Z",
             "pullRequests": {
               "pageInfo": {

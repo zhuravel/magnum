@@ -106,6 +106,7 @@ type prSpec struct {
 type fakeGH struct {
 	mu         sync.Mutex
 	repos      map[string][]prSpec // full name -> open PRs
+	private    map[string]bool     // the repositories of repos that are private
 	closed     map[int]string      // number -> CLOSED|MERGED for ConfirmStates
 	notFound   []int
 	radarErr   error
@@ -804,7 +805,7 @@ func (g *fakeGH) Radar(ctx context.Context, org string) ([]github.RepoRadar, git
 		if !strings.HasPrefix(full, org+"/") {
 			continue
 		}
-		rr := github.RepoRadar{NodeID: "R_" + full, NameWithOwner: full, DefaultBranch: "main"}
+		rr := github.RepoRadar{NodeID: "R_" + full, NameWithOwner: full, DefaultBranch: "main", Private: g.private[full]}
 		for _, p := range g.repos[full] {
 			rr.PRs = append(rr.PRs, github.PRRadar{NodeID: fmt.Sprintf("PR_%s_%d", full, p.n), Number: p.n,
 				IsDraft: p.draft, UpdatedAt: p.updated, HeadRefOid: p.head, BaseRefName: specBase(p), IsCrossRepository: p.fork})

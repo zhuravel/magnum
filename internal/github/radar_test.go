@@ -63,6 +63,9 @@ func TestRadarPaginatesReposAndPullRequests(t *testing.T) {
 	if dm.NodeID != pagedRepoID || !dm.PushedAt.Equal(time.Date(2026, 10, 2, 18, 45, 54, 0, time.UTC)) {
 		t.Errorf("zhuravel repo = %+v", dm)
 	}
+	if !dm.Private || byName["zhuravel/site"].Private {
+		t.Errorf("private: zhuravel %v, site %v; want the first alone", dm.Private, byName["zhuravel/site"].Private)
+	}
 	var nums []int
 	for _, p := range dm.PRs {
 		nums = append(nums, p.Number)
@@ -126,7 +129,7 @@ func TestRadarQueryIsScalarOnly(t *testing.T) {
 		"isArchived: false",
 		"pullRequests(states: OPEN, first: $prFirst)",
 		"nodes { id number isDraft updatedAt headRefOid baseRefName isCrossRepository }",
-		"id nameWithOwner pushedAt defaultBranchRef { name }",
+		"id nameWithOwner isPrivate pushedAt defaultBranchRef { name }",
 		"pageInfo { hasNextPage endCursor }",
 		"rateLimit { limit cost remaining used resetAt }",
 	} {

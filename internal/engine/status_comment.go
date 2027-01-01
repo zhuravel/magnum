@@ -91,8 +91,8 @@ const (
 	// no turn yet (FixState.Starting): it waits to start, and no fixer works.
 	statusStarting = fixwork.StartingWord
 
-	// statusFailed: magnum's own failure parked the PR (needs_attention
-	// with a cause on its side, attention.OnMagnumsSide), where
+	// statusFailed: a failure parked the PR (needs_attention with a kind
+	// attention.OnMagnumsSide names; whose it is, statusFailure says), where
 	// statusNotReviewing is a PR muted, ignored, Codex-flagged or parked by
 	// a fix job.
 	statusFailed = "failed"
@@ -192,6 +192,10 @@ type statusView struct {
 	// startWait is why statusStarting's loop waits to start
 	// (fixwork.StartWait*).
 	startWait string
+	// failure is why statusFailed's review ended (status_failure.go), and
+	// byHand whether the next push starts no review (statusReads.byHand).
+	failure statusFailure
+	byHand  bool
 	// ends: the comment's last edit, for a PR closed, merged or turned into
 	// a draft (statusRecord.End).
 	ends bool
@@ -273,9 +277,10 @@ func (v statusView) postedLine(now time.Time) string {
 // stage) for a review to come or under way, with the earlier review a
 // re-review follows, the two fixed sentences and the operator's note; one
 // line for a posted review (and the approval line under it) and for a last
-// edit; one line and the note when magnum will not review the head, failed
-// to, or answers a review request it declines (no reason named: a mute's or
-// a filter's would tell a public repository who is reviewed).
+// edit; one line and the note when magnum will not review the head or answers
+// a review request it declines (no reason named: a mute's or a filter's would
+// tell a public repository who is reviewed); and, when it failed to review,
+// statusFailure's words and the note.
 func (v statusView) body(note string, now time.Time) string {
 	sha := "`" + textx.ShortSHA(v.head) + "`"
 	var lines, tail []string
@@ -283,9 +288,7 @@ func (v statusView) body(note string, now time.Time) string {
 	case statusNotReviewing:
 		lines, tail = []string{"Magnum will not review this head. The operator was told."}, []string{note}
 	case statusFailed:
-		lines = []string{"Magnum failed to finish the review of " + sha + ". The fault is on its side, not in your PR. " +
-			"The operator was told. A new push starts a new review."}
-		tail = []string{note}
+		lines, tail = []string{v.failure.words(sha, v.byHand)}, []string{note}
 	case statusRequestDeclined:
 		lines, tail = []string{"Magnum is not reviewing this PR. The operator was told."}, []string{note}
 	case statusMerged:
@@ -521,7 +524,8 @@ func (e *Engine) noteStatusComments(ctx context.Context) {
 			continue
 		}
 		reads := statusReads{flagged: e.flaggedAway(ctx, pr.ID, flagged[pr.ID]), last: sums[pr.ID], declined: declined[pr.ID],
-			draftOn: followedDraft(*w, pr) && pr.State != store.PRIneligible}
+			draftOn: followedDraft(*w, pr) && pr.State != store.PRIneligible,
+			byHand:  pr.State == store.PRNeedsAttention && !e.classify(ctx, *w, pr, now).Eligible}
 		if id := e.cfg.AutoApproveFor(repo.FullName()); id != nil {
 			reads.approval = approvals.of(repo.FullName(), id.Login, pr.ID)
 		}
@@ -551,13 +555,16 @@ func (e *Engine) flaggedAway(ctx context.Context, prID int64, recorded bool) boo
 // time of the review request on it its mute or the filters declined
 // (kvPRRequestDeclined; zero = none), whether it is a draft magnum goes on
 // reviewing for its review alone (followedDraft) and no filter or mute leaves
-// out, whose comment reads as a ready PR's, and what auto-approval recorded of
-// it where its repository is auto-approved (zero = it is not).
+// out, whose comment reads as a ready PR's, whether the watch leaves a PR out
+// that needs attention, so that no push starts its next review, and what
+// auto-approval recorded of it where its repository is auto-approved (zero =
+// it is not).
 type statusReads struct {
 	flagged  bool
 	last     store.ReviewSummary
 	declined time.Time
 	draftOn  bool
+	byHand   bool
 	approval approvalReads
 }
 
@@ -1148,6 +1155,15 @@ func (e *Engine) statusFor(ctx context.Context, pr store.PR, rec statusRecord, r
 		v.stage = statusNotReviewing
 		if !pr.Muted && e.parkedOnOurSide(ctx, pr) {
 			v.stage = statusFailed
+			var err error
+			if v.failure, err = e.statusFailureOf(ctx, pr); err != nil {
+				e.warnUnlessStopped(ctx, err, "status comment: the failure", "pr", pr.ID)
+				return v, false // the next tick reads it
+			}
+			if !e.repoPrivate(pr.RepoID) { // it may have been when the error was kept
+				v.failure.Error = ""
+			}
+			v.byHand = reads.byHand
 		}
 		return v, true
 	case pr.State == store.PRIneligible:

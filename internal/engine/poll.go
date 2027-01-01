@@ -239,6 +239,9 @@ func (e *Engine) pollRepo(ctx context.Context, w config.Watch, gh GitHub, rr git
 	if err != nil {
 		return fmt.Errorf("poll %s: %w", full, err)
 	}
+	e.mu.Lock()
+	e.privateRepos[repo.ID] = rr.Private
+	e.mu.Unlock()
 	if staleClone && repoRow.ClonePath == nil {
 		if err := e.st.SetRepoClonePath(ctx, repo.ID, ""); err != nil {
 			e.warnUnlessStopped(ctx, err, "clear stale clone path", "repo", full)
@@ -1101,7 +1104,11 @@ func (e *Engine) reopen(ctx context.Context, repo store.Repo, w config.Watch, pr
 		u.Set("merged_at", nil)
 		u.Set("closed_at", nil)
 	}
-	if err := e.backTo(ctx, subject, pr.ID, []string{pr.State}, to, "reopened", set); err != nil {
+	data, err := e.st.LastAttentionData(ctx, pr.ID)
+	if err != nil {
+		e.warnUnlessStopped(ctx, err, "reopened: what its attention was about", "pr", pr.ID)
+	}
+	if err := e.backTo(ctx, subject, pr.ID, []string{pr.State}, to, "reopened", data, set); err != nil {
 		return err
 	}
 	e.event(ctx, "info", subject, "pr.reopened", fmt.Sprintf("reopened: %s → %s", pr.State, to), nil)

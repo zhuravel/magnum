@@ -14,6 +14,7 @@ type RepoRadar struct {
 	NameWithOwner string    // "talkable/talkable"
 	PushedAt      time.Time // zero for an empty repository
 	DefaultBranch string    // "" for an empty repository
+	Private       bool      // or internal: not everybody can read it
 	PRs           []PRRadar
 }
 
@@ -55,7 +56,7 @@ const radarQuery = `query($org: String!, $first: Int!, $prFirst: Int!, $after: S
     repositories(first: $first, after: $after, isArchived: false, ownerAffiliations: OWNER, orderBy: {field: NAME, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        id nameWithOwner pushedAt defaultBranchRef { name }
+        id nameWithOwner isPrivate pushedAt defaultBranchRef { name }
         pullRequests(states: OPEN, first: $prFirst) {
           pageInfo { hasNextPage endCursor }
           ` + prRadarFields + `
@@ -145,6 +146,7 @@ type radarJSON struct {
 			Nodes    []struct {
 				ID               string    `json:"id"`
 				NameWithOwner    string    `json:"nameWithOwner"`
+				IsPrivate        bool      `json:"isPrivate"`
 				PushedAt         time.Time `json:"pushedAt"`
 				DefaultBranchRef *struct {
 					Name string `json:"name"`
@@ -206,7 +208,7 @@ func (c *Client) Radar(ctx context.Context, org string) ([]RepoRadar, RateLimit,
 		}
 		conn := data.RepositoryOwner.Repositories
 		for _, n := range conn.Nodes {
-			r := RepoRadar{NodeID: n.ID, NameWithOwner: n.NameWithOwner, PushedAt: n.PushedAt, PRs: n.PullRequests.radar()}
+			r := RepoRadar{NodeID: n.ID, NameWithOwner: n.NameWithOwner, Private: n.IsPrivate, PushedAt: n.PushedAt, PRs: n.PullRequests.radar()}
 			if n.DefaultBranchRef != nil {
 				r.DefaultBranch = n.DefaultBranchRef.Name
 			}

@@ -2657,7 +2657,14 @@ link that turned up, your note) leaves it. The first line says where the review 
   (needs_attention: a setup or round that failed on every attempt, the agent API overloaded, a judge that
   reported a blocker or stopped without a review, an identity problem) reads "Magnum failed to finish the
   review of `54fc258`. The fault is on its side, not in your PR. The operator was told. A new push starts
-  a new review." (a push queues it again); muted, it reads as muted.
+  a new review." (a push queues it again); muted, it reads as muted. Only a checkout that failed can be the PR's
+  own fault, and then the comment does not say that the PR is not at fault. When the same step failed in two slots
+  and one of them works with the base branch, it reads "Magnum could not build the front-end code of `54fc258`, in
+  two separate checkouts. One of them works with the base branch, so a change in this PR is the likely cause." and
+  "Push a fix, and a new review starts." In a private repository it also shows the error, 8 lines at most, with
+  known secrets, addresses and hosts masked. When the cause is not clear, it says what failed and that
+  Magnum cannot tell whether the PR or its own server is the cause, without the error. Where a push starts no
+  review (`manual_repos`, or a PR the watch's filters leave out), it says that you start the next one.
 - A review request that comes while the PR is muted or the watch's filters leave it out (a baseline PR
   included) gets "Magnum is not reviewing this PR. The operator was told.": it opens the comment where none
   stands, or turns the one there, and names no reason (the repositories are public, and a mute's reason or a

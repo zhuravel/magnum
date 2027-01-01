@@ -164,15 +164,17 @@ func (e *Engine) raiseAttention(ctx context.Context, prID int64, from []string, 
 }
 
 // backTo returns the PR to the state it had before (to). When that is
-// needs_attention, its attention, of the kind it had, is a new one from now
-// on: no button of the earlier one is for it.
-func (e *Engine) backTo(ctx context.Context, subject string, prID int64, from []string, to, why string, set func(*store.PRUpdate)) error {
+// needs_attention, its attention, of the kind it had and with data (that of
+// its last raise, where nothing ran since), is a new one from now on: no
+// button of the earlier one is for it.
+func (e *Engine) backTo(ctx context.Context, subject string, prID int64, from []string, to, why string, data []byte, set func(*store.PRUpdate)) error {
 	if to != store.PRNeedsAttention {
 		return e.st.TransitionPR(ctx, prID, from, to, set)
 	}
 	kind, _ := e.getKV(ctx, KVPRAttention(prID))
-	return e.raiseAttention(ctx, prID, from, kind,
-		eventOf("warn", subject, store.EventPRNeedsAttention, why+": the PR needs your attention again", nil), set)
+	ev := eventOf("warn", subject, store.EventPRNeedsAttention, why+": the PR needs your attention again", nil)
+	ev.Data = data
+	return e.raiseAttention(ctx, prID, from, kind, ev, set)
 }
 
 // prSubject is the audit subject of a PR, shared with the pipeline

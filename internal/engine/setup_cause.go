@@ -149,10 +149,16 @@ func slotSignature(cause string, sl store.Slot) string {
 // the machine (infraCause), or the break of a slot whose rounds' schema
 // resets failed, each recorded by its own round.
 func notSetups(err error) bool {
-	_, hold := slots.AsHold(err)
-	return hold || errors.Is(err, store.ErrConflict) || errors.Is(err, slots.ErrLowDisk) || diskFull(err) || errors.Is(err, agents.ErrHumanActive) ||
-		errors.Is(err, agents.ErrBusy) || errors.Is(err, context.Canceled) || infraCause(err) != "" ||
+	return serversFault(err) || diskFull(err) || errors.Is(err, context.Canceled) || infraCause(err) != "" ||
 		(errors.Is(err, slots.ErrBroken) && strings.Contains(err.Error(), " schema reset failed in "))
+}
+
+// serversFault reports the ones of them that no PR's code can cause. A full
+// disk is none, nor is the network: the build of a PR may fill the one, and
+// name a server that is not there.
+func serversFault(err error) bool {
+	_, hold := slots.AsHold(err)
+	return hold || errors.Is(err, store.ErrConflict) || errors.Is(err, slots.ErrLowDisk) || errors.Is(err, agents.ErrHumanActive) || errors.Is(err, agents.ErrBusy)
 }
 
 // diskFull reports a command that found no room on the disk, in the words of

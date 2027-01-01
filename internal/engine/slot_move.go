@@ -269,9 +269,10 @@ func slotless(cause string, sl store.Slot) string {
 
 // whatFailed names, in a word of a closed set, what r's failure was about:
 // the command of the checkout, or the checkout as such when it failed
-// elsewhere ("" when no checkout failed).
+// elsewhere ("" when no checkout failed, or for a reason that is never the
+// PR's: a failed fetch, serversFault).
 func whatFailed(job *roundJob, r attention.Reason) string {
-	if job.checkoutErr == nil {
+	if job.checkoutErr == nil || strings.Contains(job.checkoutErr.Error(), "gitx: fetch ") || serversFault(job.checkoutErr) {
 		return ""
 	}
 	return cmp.Or(r.What(), attention.WhatCode)

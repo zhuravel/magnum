@@ -20,9 +20,14 @@ func TestWhatAFailedStepWasAbout(t *testing.T) {
 		"[ ! -f x/pnpm-lock.yaml ] || pnpm -C x install": WhatPackages,
 		"npm ci": WhatPackages,
 		"pnpm install --frozen-lockfile && pnpm run build": "", // either may have failed
-		"bin/worktree-setup":             "",
-		"go build ./...":                 "", // no front-end code
-		"npm run lint && go build ./...": "",
+		"npm ci --prefix tools/webpack":                    "", // a folder's name, or a build too
+		"npm ci && ./bin/check-schema":                     "",
+		"./bin/check-schema; npm ci":                       "",
+		"bundle install && pnpm install":                   "",
+		"pnpm install && pnpm -C x install":                WhatPackages,
+		"bin/worktree-setup":                               "",
+		"go build ./...":                                   "", // no front-end code
+		"npm run lint && go build ./...":                   "",
 	} {
 		err := fmt.Errorf("checkout in review1: slots: deps review1: %s: %w", script, &execx.ExitError{
 			Cmd: execx.Cmd{Name: "mise", Args: []string{"-C", "/work/review1", "exec", "--", "env", "/bin/sh", "-c", script}}, Code: 1, Stderr: "webpack: bundle install failed"})

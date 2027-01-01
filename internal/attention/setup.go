@@ -37,23 +37,49 @@ func FailureOf(data []byte) Failure {
 	return f
 }
 
+// SetUp is what magnum could not do with the PR's code, such as "build the
+// front-end code"; "" when it did not fail at the setup, or never by the PR.
+func (f Failure) SetUp() string {
+	what := f.What
+	if what == "" && f.Stage == StageDependencies { // the event of a build that did not say what
+		what = WhatCode
+	}
+	return map[string]string{WhatCode: "set up the code", WhatBuild: "build the front-end code", WhatGems: "install the Ruby gems",
+		WhatPackages: "install the JavaScript packages"}[what]
+}
+
 var (
+	inARowRe   = regexp.MustCompile(`&&|;|\n`)
 	buildRe    = regexp.MustCompile(`\b(?:webpack|vite|esbuild|rollup|assets:precompile|(?:pnpm|yarn|npm|bun)\b[^&|;>]*\bbuild)\b`)
 	gemsRe     = regexp.MustCompile(`\bbundle (?:check|install)\b`)
 	packagesRe = regexp.MustCompile(`\b(?:pnpm|yarn|npm|bun)\b.*\b(?:install|ci|i)\b`)
 )
 
 // What names what the failed step of r was about, "" when r.Step, a command
-// of the pool's config, is none of them, or an install and a build in one.
+// of the pool's config, is none of them, or several commands in a row that are
+// not all about one: any of them may have failed.
 func (r Reason) What() string {
+	what := ""
+	for i, part := range inARowRe.Split(r.Step, -1) {
+		w := whatOf(part)
+		if i > 0 && w != what {
+			return ""
+		}
+		what = w
+	}
+	return what
+}
+
+// whatOf is What of one command, "" when it reads as an install and a build.
+func whatOf(command string) string {
 	switch {
-	case buildRe.MatchString(r.Step) && (packagesRe.MatchString(r.Step) || gemsRe.MatchString(r.Step)):
+	case buildRe.MatchString(command) && (packagesRe.MatchString(command) || gemsRe.MatchString(command)):
 		return ""
-	case buildRe.MatchString(r.Step):
+	case buildRe.MatchString(command):
 		return WhatBuild
-	case gemsRe.MatchString(r.Step):
+	case gemsRe.MatchString(command):
 		return WhatGems
-	case packagesRe.MatchString(r.Step):
+	case packagesRe.MatchString(command):
 		return WhatPackages
 	}
 	return ""

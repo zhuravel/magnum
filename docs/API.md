@@ -6409,6 +6409,10 @@ type Failure struct {
 func FailureOf(data []byte) Failure
     FailureOf reads the event's data.
 
+func (f Failure) SetUp() string
+    SetUp is what magnum could not do with the PR's code, such as "build the
+    front-end code"; "" when it did not fail at the setup, or never by the PR.
+
 type FixCall struct {
 	Thread string `json:"thread,omitempty"`
 	URL    string `json:"url"`
@@ -6511,8 +6515,9 @@ func Explain(kind, msg, ref string) Reason
     ref is how the user names the PR (talkable#9992), used in Fix.
 
 func (r Reason) What() string
-    What names what the failed step of r was about, "" when r.Step, a command of
-    the pool's config, is none of them, or an install and a build in one.
+    What names what the failed step of r was about, "" when r.Step, a command
+    of the pool's config, is none of them, or several commands in a row that are
+    not all about one: any of them may have failed.
 
 ```
 
@@ -34968,6 +34973,7 @@ type RepoRadar struct {
 	NameWithOwner string    // "talkable/talkable"
 	PushedAt      time.Time // zero for an empty repository
 	DefaultBranch string    // "" for an empty repository
+	Private       bool      // or internal: not everybody can read it
 	PRs           []PRRadar
 }
     RepoRadar is one non-archived repository of an organization or user with its
@@ -46645,6 +46651,11 @@ to the patterns below by a test and a fuzz in this package.
 
 FUNCTIONS
 
+func Output(text string) string
+    Output is Secrets for what a command printed, which may hold the settings
+    of its tools and the headers of a request too. Those go first: Secrets takes
+    the next line's key for the value of an empty setting.
+
 func Secrets(text string) string
     Secrets masks the secrets in text and leaves emails and host names:
     execx.Redact (GitHub tokens, JWTs, Authorization values, private keys),
@@ -53794,6 +53805,10 @@ func (s *Store) LandLearnProposal(ctx context.Context, id int64, from []string, 
     SkillSHA and PromptsSHA are required, as for CreateLearnVersion). Nothing
     of it is written when any of it fails, so a landed proposal always has its
     commit and its version.
+
+func (s *Store) LastAttentionData(ctx context.Context, prID int64) ([]byte, error)
+    LastAttentionData is the data of the last event that raised the attention of
+    the PR prID, whatever its state is now, nil for none.
 
 func (s *Store) LastEndedRun(ctx context.Context, prID, sessionID int64) (Run, error)
     LastEndedRun is the run of session sessionID (of PR prID) that ended last

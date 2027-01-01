@@ -58,6 +58,18 @@ FROM prs p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?`,
 	return data, nil
 }
 
+// LastAttentionData is the data of the last event that raised the attention
+// of the PR prID, whatever its state is now, nil for none.
+func (s *Store) LastAttentionData(ctx context.Context, prID int64) ([]byte, error) {
+	var data []byte
+	err := s.db.QueryRowContext(ctx, `SELECT `+attentionRaise("data_json")+` FROM prs p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?`,
+		EventPRNeedsAttention, EventFactoryAttention, prID).Scan(&data)
+	if err != nil {
+		return nil, fmt.Errorf("the last attention of %d: its data: %w", prID, err)
+	}
+	return data, nil
+}
+
 // BoardFilter selects the rows of Board. The zero value lists every open PR.
 type BoardFilter struct {
 	Repo string // "owner/name" or "name", case-insensitive; "" = every repository

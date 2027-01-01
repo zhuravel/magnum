@@ -261,11 +261,16 @@ func TestAReviewAgainSaysWhatFailedAndWhoseItIs(t *testing.T) {
 	}{
 		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies, What: attention.WhatBuild, Blame: attention.BlameChange},
 			"Magnum could not build the front-end code of this PR, in two different folders on the server. The code without this PR works there, so a change in the PR is the likely cause. " +
-				"The author of the PR must fix it. Magnum reviews the next push by itself."},
+				"The author of the PR must fix it. Magnum reviews the next push by itself, unless it reviews this PR only when you ask."},
 		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies, What: attention.WhatBuild}, "Magnum could not build the front-end code of this PR" + unsure},
 		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies, What: attention.WhatGems}, "Magnum could not install the Ruby gems of this PR" + unsure},
 		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies, What: attention.WhatPackages}, "Magnum could not install the JavaScript packages of this PR" + unsure},
 		{attention.KindFailed, attention.Failure{Stage: attention.StageCheckout, What: attention.WhatCode}, "Magnum could not set up the code of this PR" + unsure},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageFetch, What: attention.WhatCode}, // a hook that runs git fetch too
+			"Magnum could not set up the code of this PR" + unsure},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageAgents, What: attention.WhatCode}, // the folder's name reads like an agent's
+			"Magnum could not set up the code of this PR" + unsure},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies}, "Magnum could not set up the code of this PR" + unsure}, // an older build's
 		{attention.KindFailed, attention.Failure{Stage: attention.StageCheckout}, // a judge that timed out, say: no other stage fits it
 			"Magnum started the review of this PR, and it failed each time. This is most likely a fault of Magnum, not of the PR. " + again},
 		{attention.KindFailed, attention.Failure{Stage: attention.StageFetch}, "Magnum could not get the code of this PR from GitHub. " + again},

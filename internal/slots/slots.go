@@ -444,13 +444,8 @@ func (m *Manager) RunLogged(ctx context.Context, c execx.Cmd, logName string) er
 	return nil
 }
 
-var (
-	// errorClassRe finds the class of an error, such as Node's or Ruby's TypeError.
-	errorClassRe = regexp.MustCompile(`\b[A-Z]\w*(?:Error|Exception)\b`)
-	// npmAuthRe finds a registry's credential in npm's settings, which has no
-	// shape scrub.Secrets knows.
-	npmAuthRe = regexp.MustCompile(`(?i)(_auth(?:token)?["']?[ \t]*[=:][ \t]*)\S+`)
-)
+// errorClassRe finds the class of an error, such as Node's or Ruby's TypeError.
+var errorClassRe = regexp.MustCompile(`\b[A-Z]\w*(?:Error|Exception)\b`)
 
 // withStdout is the error of a failed command with the output that says why:
 // a build tool such as webpack prints its errors on stdout, and on stderr
@@ -462,9 +457,7 @@ func withStdout(err error, stdout []byte) error {
 	if !ok || attention.NamesFailure(exit.Stderr) || errorClassRe.MatchString(exit.Stderr) || !attention.NamesFailure(string(stdout)) {
 		return err
 	}
-	// Before scrub, which takes the next line's key for the value of an empty setting.
-	out := npmAuthRe.ReplaceAllString(attention.FromFailure(string(stdout)), "$1<redacted>")
-	return exit.WithOutput([]byte(scrub.Secrets(out)))
+	return exit.WithOutput([]byte(scrub.Output(attention.FromFailure(string(stdout)))))
 }
 
 // writeTail writes out to b whole when it fits in logStreamTail bytes, else

@@ -1338,6 +1338,25 @@ skill versions); people add theirs to the sections before it, at the end of the 
   Rejected: "Nothing for you to do yet" on the card: with the repairs before the alert, no alert is left for which that
   is true. Tests: TestAReviewAgainSaysWhatFailedAndWhoseItIs (waitact), TestWhoIsToBlameForAFailedSetup (engine),
   TestAnAttentionsDataIsItsNewestRaises (store). No new dependencies.
+- **The status comment does not clear a PR of a failed checkout** (2027-01-01; amends the status comment's "The fault is on
+  its side, not in your PR."). The comment said so for every failure, also to an author whose change broke the
+  front-end build in two slots, so nobody looked for the fault where it was.
+  - The comment reads the same closed words as the card above, from the same event. Blamed on the change, it says what
+    failed and asks for a fix. Blamed on nobody, it says that Magnum cannot tell. The old sentence stays for what is never
+    the PR's: the fetch, the agents, a judge that stopped. A full disk and a failure of the network are not among them:
+    the PR's build may fill the one and name a server that is not there.
+  - Only the comment in a private repository shows the error's lines (the poll reads `isPrivate`; not known reads as
+    public), and only when the change is blamed: in the unclear case they may be about Magnum's own server. They are
+    masked as the factory's texts are. A repository made public later publishes its comments by itself; Magnum takes the
+    lines out at the next edit after a poll, and no sooner.
+  - The lines stay out of `attention.Failure`, so the Slack cards still show no output of a command.
+  - A PR that is closed and opened again keeps the data of its attention. Before, the card and the comment lost the
+    diagnosis and cleared the PR.
+  - The comment promises a review after a push only where a push starts one.
+  Tests: TestTheStatusCommentSaysWhoseAFailedCheckoutIs, TestTheStatusCommentOfAFailedCheckoutKeepsItsWord,
+  TestTheErrorInAStatusComment, TestWhatFailedIsOfTheCheckout (engine), TestOutputMasksWhatToolsPrint (scrub).
+  Rejected: a stricter mask for public repositories. Four reviews of it each found another form of a secret it let
+  through (a cookie in a list, a login in a header's array, the arguments of a command). No new dependencies.
 
 ## Scheduling
 

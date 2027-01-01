@@ -144,8 +144,11 @@ func (e *Engine) needsAttentionKeyed(ctx context.Context, job *roundJob, pr stor
 	}
 	label := fmt.Sprintf("%s#%d", job.repo.Name, pr.Number)
 	reason := attention.Explain(why, msg, label)
-	ev := eventOf("warn", prSubject(job.repo, pr.Number), store.EventPRNeedsAttention, attentionEventMsg(why, msg),
-		map[string]any{"stage": reason.Stage, "cause": reason.Cause, "fix": reason.Fix, "what": whatFailed(job, reason), "blame": e.blameOf(ctx, job, pr)})
+	data := map[string]any{"stage": reason.Stage, "cause": reason.Cause, "fix": reason.Fix, "what": whatFailed(job, reason), "blame": e.blameOf(ctx, job, pr)}
+	if data["blame"] == attention.BlameChange {
+		data["error"] = e.failedLines(job) // status_failure.go
+	}
+	ev := eventOf("warn", prSubject(job.repo, pr.Number), store.EventPRNeedsAttention, attentionEventMsg(why, msg), data)
 	err := e.raiseAttention(ctx, pr.ID, from, why, ev, func(u *store.PRUpdate) {
 		u.Set("last_error", msg)
 		u.Set("forced", false)
@@ -786,7 +789,7 @@ func (e *Engine) onDryRun(ctx context.Context, job *roundJob, pr store.PR, in pi
 			to = store.PRReviewed
 		}
 	}
-	err := e.backTo(ctx, prSubject(job.repo, pr.Number), pr.ID, from, to, "dry run done", func(u *store.PRUpdate) {
+	err := e.backTo(ctx, prSubject(job.repo, pr.Number), pr.ID, from, to, "dry run done", nil, func(u *store.PRUpdate) {
 		u.Set("forced", false)
 		u.Set("attempts", 0)
 		u.Set("next_attempt_at", nil)

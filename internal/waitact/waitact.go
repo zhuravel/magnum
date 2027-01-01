@@ -171,23 +171,21 @@ func failureWords(kind string, f attention.Failure) string {
 		words, _ := needyou.AttentionWords(kind)
 		return strings.ToUpper(words[:1]) + words[1:] + "."
 	}
-	setUp := map[string]string{attention.WhatCode: "set up the code of this PR", attention.WhatBuild: "build the front-end code of this PR", attention.WhatGems: "install the Ruby gems of this PR",
-		attention.WhatPackages: "install the JavaScript packages of this PR"}[f.What]
-	switch f.Stage {
-	case attention.StageFetch:
+	setUp := f.SetUp()
+	switch {
+	case setUp != "" && f.Blame == attention.BlameChange:
+		return "Magnum could not " + setUp + " of this PR, in two different folders on the server. The code without this PR works there, so a change in the PR is the likely cause. " +
+			"The author of the PR must fix it. Magnum reviews the next push by itself, unless it reviews this PR only when you ask."
+	case setUp != "":
+		return "Magnum could not " + setUp + " of this PR in its own folder on the server. It tried again by itself, and that did not help. " +
+			"Magnum cannot tell if the PR or the server is at fault. " + again
+	case f.Stage == attention.StageFetch:
 		return "Magnum could not get the code of this PR from GitHub. " + again
-	case attention.StageAgents:
+	case f.Stage == attention.StageAgents:
 		return "Magnum could not start the agents that review this PR. " + notThePR + again
 	}
-	if setUp == "" { // the stage of a failure that no other one fits is the checkout too
-		return "Magnum started the review of this PR, and it failed each time. This is most likely a fault of Magnum, not of the PR. " + again
-	}
-	if f.Blame == attention.BlameChange {
-		return "Magnum could not " + setUp + ", in two different folders on the server. The code without this PR works there, so a change in the PR is the likely cause. " +
-			"The author of the PR must fix it. Magnum reviews the next push by itself."
-	}
-	return "Magnum could not " + setUp + " in its own folder on the server. It tried again by itself, and that did not help. " +
-		"Magnum cannot tell if the PR or the server is at fault. " + again
+	// The stage of a failure that no other one fits is the checkout too.
+	return "Magnum started the review of this PR, and it failed each time. This is most likely a fault of Magnum, not of the PR. " + again
 }
 
 // maxAccounts is how many accounts get a button.
