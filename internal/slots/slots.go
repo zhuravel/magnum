@@ -25,17 +25,20 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/config"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/gitx"
 	"github.com/zhuravel/magnum/internal/herdr"
 	"github.com/zhuravel/magnum/internal/mysqlx"
 	"github.com/zhuravel/magnum/internal/paths"
+	"github.com/zhuravel/magnum/internal/scrub"
 	"github.com/zhuravel/magnum/internal/steps"
 	"github.com/zhuravel/magnum/internal/store"
 	"github.com/zhuravel/magnum/internal/textx"
@@ -436,9 +439,32 @@ func (m *Manager) RunLogged(ctx context.Context, c execx.Cmd, logName string) er
 	fmt.Fprintf(&b, "== %s end %s: %s\n", store.FormatTime(m.now()), label, status)
 	m.appendLog(logName, b.String(), 0)
 	if err != nil {
-		return fmt.Errorf("slots: %s: %w", label, err)
+		return fmt.Errorf("slots: %s: %w", label, withStdout(err, res.Stdout))
 	}
 	return nil
+}
+
+var (
+	// errorClassRe finds the class of an error, such as Node's or Ruby's TypeError.
+	errorClassRe = regexp.MustCompile(`\b[A-Z]\w*(?:Error|Exception)\b`)
+	// npmAuthRe finds a registry's credential in npm's settings, which has no
+	// shape scrub.Secrets knows.
+	npmAuthRe = regexp.MustCompile(`(?i)(_auth(?:token)?["']?[ \t]*[=:][ \t]*)\S+`)
+)
+
+// withStdout is the error of a failed command with the output that says why:
+// a build tool such as webpack prints its errors on stdout, and on stderr
+// nothing or a notice that is no failure, which then read as the cause. It is
+// stdout from that line on, with its secrets masked: what a command prints
+// before it fails, such as its settings, is nobody's to keep.
+func withStdout(err error, stdout []byte) error {
+	exit, ok := errors.AsType[*execx.ExitError](err)
+	if !ok || attention.NamesFailure(exit.Stderr) || errorClassRe.MatchString(exit.Stderr) || !attention.NamesFailure(string(stdout)) {
+		return err
+	}
+	// Before scrub, which takes the next line's key for the value of an empty setting.
+	out := npmAuthRe.ReplaceAllString(attention.FromFailure(string(stdout)), "$1<redacted>")
+	return exit.WithOutput([]byte(scrub.Secrets(out)))
 }
 
 // writeTail writes out to b whole when it fits in logStreamTail bytes, else
@@ -523,16 +549,22 @@ func (m *Manager) runScripts(ctx context.Context, sl store.Slot, env map[string]
 // runScriptsOn is runScripts with mise, the environment of mise itself: env
 // reaches only what mise runs (MiseExecArgs). It notes the run (WatchScripts).
 func (m *Manager) runScriptsOn(ctx context.Context, sl store.Slot, mise, env map[string]string, scripts []string, what, logName string, timeout time.Duration) error {
-	for _, s := range scripts {
+	_, err := m.runScriptsAt(ctx, sl, mise, env, scripts, what, logName, timeout)
+	return err
+}
+
+// runScriptsAt is runScriptsOn, with the index of the script that failed.
+func (m *Manager) runScriptsAt(ctx context.Context, sl store.Slot, mise, env map[string]string, scripts []string, what, logName string, timeout time.Duration) (int, error) {
+	for i, s := range scripts {
 		if err := m.runHeavyOn(ctx, sl.Path, mise, env, s, fmt.Sprintf("%s %s: %s", what, sl.Name, s), logName, timeout); err != nil {
 			NoteScripts(ctx, what, err)
-			return err
+			return i, err
 		}
 	}
 	if len(scripts) > 0 {
 		NoteScripts(ctx, what, nil)
 	}
-	return nil
+	return 0, nil
 }
 
 // slotPR is the PR the slot holds (by pr_id, else its open assignment); ok

@@ -2462,6 +2462,27 @@ func TestTheFixSkillAndThePromptsSendScratchWorkToTheScratchFolder(t *testing.T)
 	}
 }
 
+// A copy whose node_modules is a link to the checkout's makes a package
+// command in it write into the checkout (packagesEnv): every prompt that
+// sends copies to the scratch folder says to install there instead.
+func TestThePromptsKeepTheCheckoutsPackagesOutOfACopy(t *testing.T) {
+	texts := map[string]string{"the fix skill": string(magnum.FixSkill)}
+	for _, name := range []string{"claude-review.md", "claude-rereview.md", "claude-restart.md", "claude-review-local.md", "claude-simplify.md",
+		"factory-shared.md", "judge-shared.md"} {
+		text, ok := prompts.Read(name)
+		if !ok {
+			t.Fatalf("no embedded %s", name)
+		}
+		texts[name] = text
+	}
+	for name, text := range texts {
+		_, rule, ok := strings.Cut(text, "Never link the ")
+		if !ok || !strings.Contains(rule, "`node_modules` into ") || !strings.Contains(rule, "`pnpm install --frozen-lockfile --prefer-offline`") {
+			t.Errorf("%s does not keep the checkout's packages out of a copy", name)
+		}
+	}
+}
+
 // A review pane ran `pkill -f` on its own test driver in the same second its
 // next suite started, while another full suite ran beside it: the workers
 // lost their parent and kept their memory until the machine ran short. The

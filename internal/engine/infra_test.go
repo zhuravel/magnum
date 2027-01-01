@@ -66,6 +66,40 @@ func TestSameDepsFailureOnTwoPRsIsInfra(t *testing.T) {
 	}
 }
 
+// Two builds that fail for one cause are one failure, whatever each took; two
+// that fail for different causes are not, although both print the same notice.
+func TestADepsFailureIsComparedByItsCause(t *testing.T) {
+	const notice = "Browserslist: browsers data (caniuse-lite) is 14 months old. Please run:\n  npx update-browserslist-db@latest\n"
+	sig := func(slot, output string) string {
+		return depsSignature(fmt.Errorf("slots: deps %s: build: %w", slot, &execx.ExitError{Code: 1, Stderr: output + notice}), slot, "/x/"+slot)
+	}
+	a := sig("review1", "Error: Cannot find module '/x/review1/left'\nbuilt with 110 errors in 4756 ms\n")
+	if b := sig("review2", "Error: Cannot find module '/x/review2/left'\nbuilt with 110 errors in 5153 ms\n"); a != b {
+		t.Errorf("one cause in two slots: %q and %q", a, b)
+	}
+	if b := sig("review2", "Error: Cannot find module '/x/review2/right'\nbuilt with 1 error in 99 ms\n"); a == b {
+		t.Errorf("two causes read as one: %q", a)
+	}
+	if a, b := sig("review1", "Error: unsupported Node version\nrequired 18, found 20\n"), sig("review2", "Error: unsupported Node version\nrequired 22, found 20\n"); a == b {
+		t.Errorf("two versions read as one: %q", a)
+	}
+	if a, b := sig("web1", "Error: no plugin\n at /x/web1/build.js\n"), sig("api2", "Error: no plugin\n at /x/api2/build.js\n"); a != b {
+		t.Errorf("one failure in two pools: %q and %q", a, b)
+	}
+	conflict := "npm error ERESOLVE unable to resolve dependency tree\nnpm error\nnpm error While resolving: $APP@1.0\nnpm error A complete log: /logs/0.log\n"
+	if a, b := sig("review1", strings.ReplaceAll(conflict, "$APP", "shop")), sig("review2", strings.ReplaceAll(conflict, "$APP", "site")); a == b {
+		t.Errorf("two conflicts under one line read as one: %q", a)
+	}
+	for _, heading := range []string{"Error: build failed", "Error: compilation failed", "Error: Transform failed with 1 error:"} {
+		bare := func(slot, next string) string {
+			return depsSignature(fmt.Errorf("slots: deps %s: build: %w", slot, &execx.ExitError{Code: 1, Stderr: heading + "\n" + next + "\n    at build.js:1\n"}), slot, "/x/"+slot)
+		}
+		if a, b := bare("review1", "left is not exported"), bare("review2", "right has no default"); a == b {
+			t.Errorf("a heading read as the cause of both: %q", a)
+		}
+	}
+}
+
 // TestInfraFailurePausesDispatchOnceAndProbesUntilRecovery: a checkout
 // failing with "Permission denied (publickey)" does not charge the PR or
 // move it to needs_attention; dispatch pauses with one urgent toast; the

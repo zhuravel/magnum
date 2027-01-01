@@ -68,3 +68,41 @@ func TestTheTestWorkerCapReachesThePaneEnvOnlyWhenSet(t *testing.T) {
 		t.Fatalf("a pane env that sets the cap itself = %v, want its 4 kept and the rest added", vitest(own))
 	}
 }
+
+// On 2026-12-31 an agent linked its scratch copy's node_modules to the
+// slot's and ran `pnpm exec` there: pnpm installed first, by itself, and
+// wrote links to the copy into the slot's packages, which pointed nowhere
+// once the copy was gone. No pane lets pnpm do that, unless the pane's own
+// env says so.
+func TestNoPaneLetsPnpmInstallBeforeACommand(t *testing.T) {
+	e := newEnv(t)
+	const key = "pnpm_config_verify_deps_before_run"
+	ws, err := e.m.EnsureWorkspace(e.ctx, e.pr, "/Users/x/Projects/talkable.review1", nil, "talkable#11920", e.coreRoles())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.m.EnsurePane(e.ctx, e.pr, ws, "/Users/x/Projects/talkable.review1", nil, e.spec(RoleSimplify)); err != nil {
+		t.Fatal(err)
+	}
+	e.h.mu.Lock()
+	envs := []map[string]string{e.h.creates[0].Env}
+	for _, s := range e.h.splits {
+		envs = append(envs, s.Opts.Env)
+	}
+	e.h.mu.Unlock()
+	if len(envs) < 2 {
+		t.Fatalf("%d panes made, want the workspace's and a split", len(envs))
+	}
+	for i, env := range envs {
+		if env[key] != "false" {
+			t.Errorf("pane %d's env has %s = %q, want false", i, key, env[key])
+		}
+	}
+	own, err := e.m.PaneEnv(map[string]string{key: "warn"}, e.spec(RoleSimplify))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own[key] != "warn" {
+		t.Errorf("a pane env that sets it itself has %q, want its own value", own[key])
+	}
+}

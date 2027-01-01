@@ -127,6 +127,11 @@ func exitError(c Cmd, code int, stderr []byte) *ExitError {
 	return e
 }
 
+// WithOutput is e with output, what the command printed somewhere else than
+// on stderr, in the place of its stderr: for a command that says there why it
+// failed. Redacted and cut as stderr is.
+func (e *ExitError) WithOutput(output []byte) *ExitError { return exitError(e.Cmd, e.Code, output) }
+
 func (e *ExitError) Error() string {
 	if e.msg != "" {
 		return e.msg

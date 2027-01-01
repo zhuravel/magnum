@@ -452,3 +452,21 @@ func TestFolderOfFindsThePaneFolderOfEveryRoot(t *testing.T) {
 		t.Error("a nil space found a folder")
 	}
 }
+
+// Inside reads a path's text alone, so it knows a folder that is gone and one
+// of another machine's volume.
+func TestInsideKnowsAPanesFolderByItsPath(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/home/example/work/.ms/r/7rj6drhq/simplify4/copy": true,
+		"/Volumes/Work/.ms/f/7rj6drhq":                     true,
+		"/home/example/work/.ms/r":                         false,
+		"/home/example/work/.ms/r/notanid/copy":            false,
+		"/home/example/work/.ms/x/7rj6drhq":                false,
+		"/home/example/r/7rj6drhq":                         false,
+		"":                                                 false,
+	} {
+		if got := Inside(path); got != want {
+			t.Errorf("Inside(%q) = %v", path, got)
+		}
+	}
+}

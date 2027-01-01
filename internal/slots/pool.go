@@ -298,7 +298,7 @@ func (m *Manager) setUpSlot(ctx context.Context, sl store.Slot, pool config.Pool
 		if err != nil {
 			return err
 		}
-		if err := m.runScriptsOn(ctx, sl, mise, pool.SlotEnv(sl.Name), pool.PostCheckout, "post_checkout", ProvisionLog(sl.Name), DepsTimeout); err != nil {
+		if err := m.postCheckout(ctx, sl, pool, mise, "post_checkout", ProvisionLog(sl.Name), DepsTimeout); err != nil {
 			return err
 		}
 		return m.d.Store.UpdateSlotFields(ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("lock_sha", lock) })

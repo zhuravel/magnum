@@ -152,3 +152,39 @@ func TestABacktraceFrameIsNeverTheCause(t *testing.T) {
 		}
 	}
 }
+
+// webpackOutput is how webpack says on stdout why a build failed, and
+// browserslistNotice what it printed on stderr then (2026-12-31).
+const (
+	webpackOutput = "assets by status 1.2 MiB [cached] 40 assets\n\n" +
+		"\x1b[1m\x1b[31mERROR\x1b[39m\x1b[22m in \x1b[1m./app/packs/widget.js\x1b[39m\x1b[22m\n" +
+		"\x1b[1mModule build \x1b[1m\x1b[31mfailed\x1b[39m\x1b[22m\x1b[1m (from ./node_modules/.pnpm/babel-loader@9.2.1/node_modules/babel-loader/lib/index.js):\n" +
+		"\x1b[1m\x1b[31mError\x1b[39m\x1b[22m\x1b[1m: [BABEL]: Cannot find module '@babel/helper-plugin-utils'\n" +
+		"Require stack:\n- /work/example.review1/node_modules/.pnpm/webpack@5.106.2/node_modules/webpack/lib/index.js\n\n" +
+		"webpack 5.106.2 compiled with \x1b[1m\x1b[31m110 errors\x1b[39m\x1b[22m in 4756 ms\n"
+	browserslistNotice = "Browserslist: browsers data (caniuse-lite) is 14 months old. Please run:\n" +
+		"  npx update-browserslist-db@latest\n" +
+		"  Why you should do it regularly: https://github.com/browserslist/update-db#readme\n"
+)
+
+// The notice about old browser data is no failure and never the cause; the
+// build's own error is.
+func TestABuildToolsNoticeIsNoCause(t *testing.T) {
+	const want = "Error: [BABEL]: Cannot find module '@babel/helper-plugin-utils'"
+	for _, c := range []struct {
+		name, output, cause string
+		names               bool
+	}{
+		{"the notice alone", browserslistNotice, "", false},
+		{"a module of that name", browserslistNotice + "Error: Cannot find module 'update-browserslist-db'\n", "Error: Cannot find module 'update-browserslist-db'", true},
+		{"the build's output", webpackOutput, want, true},
+		{"both", webpackOutput + browserslistNotice, want, true},
+		{"a last line that names nothing", "compiling\ndone in 3 s\n", "done in 3 s", false},
+		{"a failed rake task", "rake aborted!\nMysql2::Gone\n", "Mysql2::Gone", true},
+		{"nothing", "", "", false},
+	} {
+		if got := OutputCause(c.output); got != c.cause || NamesFailure(c.output) != c.names {
+			t.Errorf("%s: cause %q, names a failure %v; want %q, %v", c.name, got, NamesFailure(c.output), c.cause, c.names)
+		}
+	}
+}

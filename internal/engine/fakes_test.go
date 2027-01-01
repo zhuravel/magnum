@@ -2471,13 +2471,16 @@ func (f *fakeSlots) all() []string {
 	return append([]string(nil), f.calls...)
 }
 
-func (f *fakeSlots) Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error) {
+func (f *fakeSlots) Claim(ctx context.Context, pr store.PR, pool config.Pool, not ...int64) (store.Slot, error) {
 	f.record(fmt.Sprintf("claim:%d", pr.ID))
 	free, err := f.st.FreeSlots(ctx, pool.Repo, pr.ID)
 	if err != nil {
 		return store.Slot{}, err
 	}
 	for _, s := range free {
+		if slices.Contains(not, s.ID) {
+			continue
+		}
 		if _, err := f.st.ClaimSlot(ctx, pr.ID, s.ID, pool.DBNames(s.Name)...); err != nil {
 			continue
 		}

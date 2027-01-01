@@ -267,7 +267,8 @@ type Rounds interface {
 
 // Slots is the part of *slots.Manager the engine drives.
 type Slots interface {
-	Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error)
+	// Claim hands a free slot of pool to pr, none of those with the ids not.
+	Claim(ctx context.Context, pr store.PR, pool config.Pool, not ...int64) (store.Slot, error)
 	Checkout(ctx context.Context, slot store.Slot, pr store.PR, pool config.Pool, targetSHA string) error
 	// Fetch and CheckoutFetched split Checkout around its fetch, for a
 	// round that reads the head before the checkout moves (parkReloading).

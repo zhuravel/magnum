@@ -110,6 +110,7 @@ func TestCodexReviewRulesKeepBrowsersHeadlessAndTheReviewOffGitHub(t *testing.T)
 		"Run tests only with the repository's own test command",
 		"(--runInBand or --maxWorkers=2)",
 		"write the data to a file in a folder made with mktemp -d and point the test at it.",
+		"Never link the checkout's node_modules into a copy of it", "Install in the copy.",
 		"Never print an environment value",
 		"or list names only (" + envNamesCommand + ", never a cut of env, which prints the later lines of a multi-line value).",
 		"use a headless browser only",

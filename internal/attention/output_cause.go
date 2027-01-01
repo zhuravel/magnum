@@ -40,6 +40,23 @@ var (
 // engine looks for it in the stored errors of other PRs.
 func OutputCause(output string) string { return salient(cleanLines(PlainOutput(output))) }
 
+// NamesFailure reports whether a line of output names a failure, so that
+// OutputCause is that line, and not just the last one printed.
+func NamesFailure(output string) bool { return failure(cleanLines(PlainOutput(output))) != "" }
+
+// FromFailure is output from the line that names its failure on (OutputCause),
+// or that line alone when the rest would read as another failure.
+func FromFailure(output string) string {
+	text := PlainOutput(output)
+	cause := OutputCause(text)
+	if before, _, ok := strings.Cut(text, cause); ok {
+		if rest := text[strings.LastIndexByte(before, '\n')+1:]; OutputCause(rest) == cause {
+			return rest
+		}
+	}
+	return cause
+}
+
 // ShownCause is OutputCause for a person to read, never to look for in an
 // output: the gem of a failed Rust build comes with the message of its panic,
 // which stands elsewhere ("An error occurred while installing X (v): Unable

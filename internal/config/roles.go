@@ -420,7 +420,9 @@ const defaultCodexReviewCommand = "{{.DBLockCommand}} codex review{{if .Model}} 
 // test runners to the repository's own command. The same day a role's
 // filtered listing of its environment printed a key of the operator's shell
 // into its transcript, so they say that no environment value is printed, with
-// the command that lists the names alone, as every role's prompt does. As a
+// the command that lists the names alone, as every role's prompt does. And as
+// every prompt does since 2027-01-01, they keep the checkout's packages out of a
+// copy, where a package command would write into them. As a
 // blind replay's prompt says, they read nothing of the PR on GitHub, now that
 // the network is open. The first sentence holds whether or not the role's
 // args put the sandbox back, and on any machine. A browser's profile folder
@@ -437,6 +439,8 @@ const CodexReviewRules = "Your commands may run without a sandbox, as the operat
 	"Run tests only with the repository's own test command (its package script or bin stub, such as yarn jest with the files), " +
 	"with a worker limit where the runner starts workers (--runInBand or --maxWorkers=2), " +
 	"and to give a test generated data, write the data to a file in a folder made with mktemp -d and point the test at it. " +
+	"Never link the checkout's node_modules into a copy of it: a package command run there writes into the checkout's packages " +
+	"and breaks them for every later round. Install in the copy. " +
 	"Never print an environment value: run no env, printenv, set, export -p, declare -x or ps e, " +
 	"whole or through a filter that keeps values, and echo no variable that may hold a key, a token or a password. " +
 	"The shell holds the operator's keys, and every output stays in your transcript. " +

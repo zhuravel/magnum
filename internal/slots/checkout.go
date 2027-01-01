@@ -22,12 +22,14 @@ import (
 // candidate until one succeeds (PR → claiming, slot → claimed, open
 // assignment with the pool's database names). A lost race moves on to the
 // next slot; a PR that is not claimable is ErrConflict; no slot left is
-// ErrNoFreeSlot. The returned row is the claimed slot.
-func (m *Manager) Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error) {
+// ErrNoFreeSlot. The slots with the ids not are left out. The returned row is
+// the claimed slot.
+func (m *Manager) Claim(ctx context.Context, pr store.PR, pool config.Pool, not ...int64) (store.Slot, error) {
 	free, err := m.d.Store.FreeSlots(ctx, pool.Repo, pr.ID)
 	if err != nil {
 		return store.Slot{}, fmt.Errorf("slots: claim for PR #%d: %w", pr.Number, err)
 	}
+	free = slices.DeleteFunc(free, func(sl store.Slot) bool { return slices.Contains(not, sl.ID) })
 	if m.d.DryRun {
 		if len(free) == 0 {
 			return store.Slot{}, fmt.Errorf("slots: claim for PR #%d: %w", pr.Number, ErrNoFreeSlot)
@@ -461,6 +463,7 @@ func isCommitID(s string) bool {
 // run: commands that fail half way, on the version a pull request pins for
 // one, leave a checkout that the recorded hash no longer describes, and the
 // way back to the pool's versions would find that hash and install nothing.
+// Packages that link out of the checkout rerun them too (postCheckout).
 func (m *Manager) deps(ctx context.Context, slot store.Slot, pool config.Pool, tools map[string]string) error {
 	sl, err := m.reload(ctx, slot)
 	if err != nil {
@@ -471,14 +474,16 @@ func (m *Manager) deps(ctx context.Context, slot store.Slot, pool config.Pool, t
 		return err
 	}
 	if sl.LockSHA != nil && *sl.LockSHA == lock {
-		return nil
+		if stray, _ := strayPackages(sl.Path, pool); len(stray) == 0 {
+			return nil
+		}
 	}
 	if sl.LockSHA != nil {
 		if err := m.d.Store.UpdateSlotFields(ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("lock_sha", nil) }); err != nil {
 			return err
 		}
 	}
-	if err := m.runScripts(ctx, sl, pool.SlotEnv(sl.Name), pool.PostCheckout, "deps", SlotLog(sl.Name), DepsTimeout); err != nil {
+	if err := m.postCheckout(ctx, sl, pool, nil, "deps", SlotLog(sl.Name), DepsTimeout); err != nil {
 		return err
 	}
 	return m.d.Store.UpdateSlotFields(ctx, sl.ID, func(u *store.SlotUpdate) { u.Set("lock_sha", lock) })

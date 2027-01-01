@@ -329,6 +329,19 @@ func (s *Space) FolderOf(path string) (string, bool) {
 	return "", false
 }
 
+// Inside reports whether path reads as one in a pane's folder of either
+// daemon, on any volume. It looks at the text alone: unlike FolderOf it
+// proves nothing, so nothing is removed for it.
+func Inside(path string) bool {
+	parts := strings.Split(filepath.Clean(path), string(filepath.Separator))
+	for i := 0; i+2 < len(parts); i++ {
+		if parts[i] == Top && (parts[i+1] == Review || parts[i+1] == Factory) && idRe.MatchString(parts[i+2]) {
+			return true
+		}
+	}
+	return false
+}
+
 // Owns reports whether dir is a folder of this space's (Split).
 func (s *Space) Owns(dir string) bool {
 	_, _, ok := s.Split(dir)

@@ -146,7 +146,7 @@ var (
 	// failLineRe: lines that name a failure without the error: label.
 	failLineRe = regexp.MustCompile(`(?i)\b(denied|not found|cannot|can't|could not|couldn't|failed|refused|timed out|no such|unable to|missing)\b`)
 	// noiseRe: lines that are never the cause.
-	noiseRe    = regexp.MustCompile(`(?i)(run with --verbose|mise_verbose|^mise error version:|you can inspect the build directory|^please make sure you have the correct access|and the repository exists\.?$|^external command failed|[░█]{3,}|^\s*\d+\s+[\d.]+[kmg]?\s+\d+\s|% total\s+% received)`)
+	noiseRe    = regexp.MustCompile(`(?i)(run with --verbose|mise_verbose|^mise error version:|you can inspect the build directory|^please make sure you have the correct access|and the repository exists\.?$|^external command failed|[░█]{3,}|^browserslist: |^(?:npx|pnpm|yarn|bunx?)\b.*\bupdate-browserslist-db@latest$|^why you should do it regularly: |^\s*\d+\s+[\d.]+[kmg]?\s+\d+\s|% total\s+% received)`)
 	toolRe     = regexp.MustCompile(`Failed to install (?:core:)?([A-Za-z0-9_-]+)@`)
 	toolVerRe  = regexp.MustCompile(`(?m)^mise ([A-Za-z0-9_-]+)@([0-9][0-9A-Za-z.\-]*) `)
 	jemallocRe = regexp.MustCompile(`jemalloc requested but not found`)
@@ -437,29 +437,39 @@ func cause(r Reason, chain, output string, lines []string, ref string) (string, 
 	return lastSegment(chain), generic
 }
 
-// salient is the line of a command's output that names the failure: a failed
-// native build's own cause (NativeBuildCause), else the first
-// "error:"/"fatal:" line, else the first line naming a failure, else a failed
-// rake task's error (AfterAborted), else the last line; noise (progress,
-// hints, version banners), rake's trailer and the frames of a backtrace never
-// count.
+// salient is the line of a command's output that names the failure
+// (failure), else the last line; noise (progress, hints, version banners),
+// rake's trailer and the frames of a backtrace never count.
 func salient(lines []string) string {
+	if c := failure(lines); c != "" {
+		return c
+	}
+	if lines = withoutTrace(lines); len(lines) > 0 {
+		return UncaughtError(lines[len(lines)-1])
+	}
+	return ""
+}
+
+// failure is the line that names one: a failed native build's own cause
+// (NativeBuildCause), else the first "error:"/"fatal:" line, else the first
+// line naming a failure, else a failed rake task's error (AfterAborted); ""
+// when lines hold none.
+func failure(lines []string) string {
 	if c := NativeBuildCause(lines); c != "" {
 		return c
 	}
-	lines = slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return BacktraceFrame(l) || RakeTrailer(l) })
+	lines = withoutTrace(lines)
 	for _, re := range []*regexp.Regexp{errorLineRe, failLineRe} {
 		if i := slices.IndexFunc(lines, re.MatchString); i >= 0 {
 			return UncaughtError(lines[i])
 		}
 	}
-	if c := AfterAborted(lines); c != "" {
-		return c
-	}
-	if len(lines) > 0 {
-		return UncaughtError(lines[len(lines)-1])
-	}
-	return ""
+	return AfterAborted(lines)
+}
+
+// withoutTrace is lines without the frames of a backtrace and rake's trailer.
+func withoutTrace(lines []string) []string {
+	return slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return BacktraceFrame(l) || RakeTrailer(l) })
 }
 
 // cleanLines splits a command's output into trimmed, non-blank lines with

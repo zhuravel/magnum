@@ -113,7 +113,7 @@ func TestAFixRolesPaneIsRefusedWhenItsIdentityDoesNotResolve(t *testing.T) {
 	review := e.spec(RoleJudge)
 	review.Identity = "ghost"
 	base := appBaseEnv(e.pr.URL)
-	want := maps.Clone(base)
+	want := withDefaults(maps.Clone(base), packagesEnv)
 	if _, err := e.m.EnsureWorkspace(e.ctx, e.pr, "/Users/x/Projects/talkable.review1", base, "talkable#11920", []config.Role{review}); err != nil {
 		t.Fatalf("EnsureWorkspace: %v", err)
 	}

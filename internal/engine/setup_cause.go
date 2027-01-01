@@ -40,7 +40,7 @@ var (
 	labelRe = regexp.MustCompile(`(?i)^(?:(?:error|fatal|failed|failure|sh|bash|zsh|mise|rake|make(?:\[\d+\])?|gem::ext::builderror|runtimeerror|standarderror|errno::[a-z]+|\*{3})\b\s*:?\s+|(?:error|fatal)\s*:\s*|\*{3}\s*)`)
 	bareRe  = regexp.MustCompile(`(?i)^(?:|error|fatal|failed|failure|unknown error|killed|terminated|aborted!?|\S+ aborted!|not found|command not found|` +
 		`permission denied|access denied|operation not permitted|no such file or directory|input/output error|broken pipe|` +
-		`(?:the )?(?:command|build|setup|make|task|script|process|step|install|installation|bundle|rake) (?:failed|aborted|terminated)(?:,? (?:with )?(?:exit )?(?:code|status)? ?\d+)?|` +
+		`(?:the )?(?:command|build|compilation|setup|make|task|script|process|step|install|installation|bundle|rake) (?:failed|aborted|terminated)(?:,? (?:with )?(?:exit )?(?:code|status)? ?\d+)?|` +
 		`(?:exit(?:ed)?|returned)(?: with)?(?: code| status)?[: ]*\d+|\[.*\] error \d+|\d+ errors? generated|` +
 		`(?:checkout|deps|setup|reset_db|release|repair) (?:failed|exited -?\d+|timed out|ended by a signal|did not run)|failed to build gem native extension|timed out.*|stopped when .* ran out|could not run: .*)[.!\s]*(?:\((?:exit|errno)[^)]*\))?$`)
 )
@@ -150,7 +150,20 @@ func slotSignature(cause string, sl store.Slot) string {
 // resets failed, each recorded by its own round.
 func notSetups(err error) bool {
 	_, hold := slots.AsHold(err)
-	return hold || errors.Is(err, store.ErrConflict) || errors.Is(err, slots.ErrLowDisk) || errors.Is(err, agents.ErrHumanActive) ||
+	return hold || errors.Is(err, store.ErrConflict) || errors.Is(err, slots.ErrLowDisk) || diskFull(err) || errors.Is(err, agents.ErrHumanActive) ||
 		errors.Is(err, agents.ErrBusy) || errors.Is(err, context.Canceled) || infraCause(err) != "" ||
 		(errors.Is(err, slots.ErrBroken) && strings.Contains(err.Error(), " schema reset failed in "))
+}
+
+// diskFull reports a command that found no room on the disk, in the words of
+// the C library or of Node.
+func diskFull(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "No space left on device") || strings.Contains(msg, "no space left on device") || strings.Contains(msg, "ENOSPC")
+}
+
+// fetchFailed reports a failure to fetch from GitHub, which every slot meets
+// alike.
+func fetchFailed(err error) bool {
+	return strings.Contains(err.Error(), "gitx: fetch ") || attention.Explain(attention.KindFailed, err.Error(), "").Stage == attention.StageFetch
 }

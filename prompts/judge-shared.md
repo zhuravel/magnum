@@ -103,7 +103,7 @@ In a re-review, list under `**Before the code**` only what changed, and never re
 {{- end}}
 
 {{define "test-runner" -}}
-Never run Jest or any other test runner through `node -e`, `node -p` or another inline or one-off wrapper script: its child processes inherit the inline script, run it again and start workers of their own, without end. Run tests only with the repository's own test command (its package script or bin stub, such as `yarn jest <files>`), with a worker limit where the runner starts workers (`--runInBand` or `--maxWorkers=2`), and to give a test generated data, write the data to a file in your scratch folder and point the test at it.
+Never run Jest or any other test runner through `node -e`, `node -p` or another inline or one-off wrapper script: its child processes inherit the inline script, run it again and start workers of their own, without end. Run tests only with the repository's own test command (its package script or bin stub, such as `yarn jest <files>`), with a worker limit where the runner starts workers (`--runInBand` or `--maxWorkers=2`), and to give a test generated data, write the data to a file in your scratch folder and point the test at it. Never link the checkout's `node_modules` into a copy or a worktree of it: a package command run there writes into the checkout's packages and breaks them for every later round. Install there (`pnpm install --frozen-lockfile --prefer-offline` takes the packages from the machine's store).
 {{- end}}
 
 {{define "env-values" -}}

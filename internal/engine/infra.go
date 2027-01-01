@@ -12,10 +12,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/execx"
 	"github.com/zhuravel/magnum/internal/github"
 	"github.com/zhuravel/magnum/internal/gitx"
@@ -64,9 +66,13 @@ type depsFailure struct {
 // "deps <slot>: <script>").
 const depsStepMarker = "slots: deps "
 
+// durationRe finds how long something took.
+var durationRe = regexp.MustCompile(`\b\d+(?:\.\d+)? ?(?:ms|s|seconds?|minutes?)\b`)
+
 // depsSignature is a dependency-step failure with the slot's own name and
-// path taken out (exit status and last stderr line when the command ran), so
-// the same failure in two slots compares equal; "" when err is not one.
+// path taken out (exit status and, when the command ran, its output from the
+// line that names the cause on, without how long anything took), so the same
+// failure in two slots compares equal; "" when err is not one.
 func depsSignature(err error, slotName, slotPath string) string {
 	if err == nil || !strings.Contains(err.Error(), depsStepMarker) {
 		return ""
@@ -76,13 +82,10 @@ func depsSignature(err error, slotName, slotPath string) string {
 		sig = sig[i:]
 	}
 	if xe, ok := errors.AsType[*execx.ExitError](err); ok {
-		last := ""
-		for l := range strings.Lines(execx.Redact(xe.Stderr)) {
-			if t := strings.TrimSpace(l); t != "" {
-				last = t
-			}
-		}
-		sig = fmt.Sprintf("exit %d: %s", xe.Code, last)
+		out := strings.TrimSpace(execx.Redact(xe.Stderr))
+		cause := attention.OutputCause(out)
+		_, rest, _ := strings.Cut(out, cause)
+		sig = fmt.Sprintf("exit %d: %s%s", xe.Code, cause, durationRe.ReplaceAllString(rest, "#"))
 	}
 	for _, s := range []string{slotPath, slotName} {
 		if s != "" {

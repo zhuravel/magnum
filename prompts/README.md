@@ -820,7 +820,9 @@ cache go there, never next to `.ReportPath` or in the checkout; the judge skill 
 sends its scratch packages, scratch worktrees and probes' builds there and keeps the report directory for the
 round's reports, evidence and small artifacts (a probe's script and its output, screenshots); the fix skill
 has the same rule beside its "no dependency" one; and the factory prompts' shared `rules` block says it for
-every factory role, the copy and the task's folder in place of the report. magnum empties the folder after a
+every factory role, the copy and the task's folder in place of the report. Each of them also says never to link
+the checkout's `node_modules` into a copy, and to install there: a package command in such a copy writes into the
+checkout's packages (the judge prompts say it in their `test-runner` block). magnum empties the folder after a
 round or a fix cycle and removes it once its session retires (the README's "The agents' scratch folders").
 
 ### Test runners

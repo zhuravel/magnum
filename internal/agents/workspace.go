@@ -306,19 +306,27 @@ func (m *Manager) EnsurePane(ctx context.Context, pr store.PR, ws Workspace, slo
 // wraps Deps.IdentityEnv's own (ErrIdentityUnavailable for one that cannot
 // be made now): its pane would keep the posting identity's env and push and
 // reply as the App rather than as the operator. Another role's unresolved identity leaves
-// env as it is. The test runners' cap (Deps.TestEnv) fills the variables
-// env still lacks. With Deps.HookSocket set, the env also names the hook
+// env as it is. The test runners' cap (Deps.TestEnv) and packagesEnv fill the
+// variables env still lacks. With Deps.HookSocket set, the env also names the hook
 // socket and binary (hookEnv), and never without it.
 func (m *Manager) paneEnv(env map[string]string, role config.Role) (map[string]string, error) {
 	out, err := m.roleEnv(env, role)
 	if err != nil {
 		return nil, err
 	}
-	return m.hookEnv(withDefaults(out, m.d.TestEnv)), nil
+	return m.hookEnv(withDefaults(withDefaults(out, m.d.TestEnv), packagesEnv)), nil
 }
 
+// packagesEnv keeps pnpm from installing by itself before `pnpm exec` and
+// `pnpm run`, as it does by default. An agent's copy of the checkout whose
+// node_modules is a link to the checkout's would else write its own links
+// into the checkout's packages, which point nowhere once the copy is gone
+// (DECISIONS "A slot whose packages an agent's copy damaged installs them
+// fresh"). `pnpm install` works as ever.
+var packagesEnv = map[string]string{"pnpm_config_verify_deps_before_run": "false"}
+
 // withDefaults is env with each variable of defaults that env does not set
-// (the test runners' cap, Deps.TestEnv); env itself is never changed.
+// (the test runners' cap, packagesEnv); env itself is never changed.
 func withDefaults(env, defaults map[string]string) map[string]string {
 	var out map[string]string
 	for k, v := range defaults {
