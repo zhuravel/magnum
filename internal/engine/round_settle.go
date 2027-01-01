@@ -66,6 +66,12 @@ func (e *Engine) setupFailed(ctx context.Context, job *roundJob, se *setupError)
 		e.needsAttentionKeyed(ctx, job, pr, []string{store.PRClaiming, store.PRReviewing}, attention.KindShellHold, h.reason, nil, h.key, shellHoldToastWindow)
 		return
 	}
+	if se.checkout {
+		job.checkoutErr = se.err
+	}
+	if e.leaveSlot(ctx, job, pr, se) { // slot_move.go: one attempt is left, in another slot
+		pr.Attempts = min(pr.Attempts, maxAttempts-2)
+	}
 	e.retryOrAttention(ctx, job, pr, []string{store.PRClaiming, store.PRReviewing}, to, se.err.Error(), !se.noCharge, se.retryAt)
 	// Not charged is a wait (a person in the panes, a busy agent), not a
 	// failure; an infrastructure pause has its own toast.
@@ -139,7 +145,7 @@ func (e *Engine) needsAttentionKeyed(ctx context.Context, job *roundJob, pr stor
 	label := fmt.Sprintf("%s#%d", job.repo.Name, pr.Number)
 	reason := attention.Explain(why, msg, label)
 	ev := eventOf("warn", prSubject(job.repo, pr.Number), store.EventPRNeedsAttention, attentionEventMsg(why, msg),
-		map[string]any{"stage": reason.Stage, "cause": reason.Cause, "fix": reason.Fix})
+		map[string]any{"stage": reason.Stage, "cause": reason.Cause, "fix": reason.Fix, "what": whatFailed(job, reason), "blame": e.blameOf(ctx, job, pr)})
 	err := e.raiseAttention(ctx, pr.ID, from, why, ev, func(u *store.PRUpdate) {
 		u.Set("last_error", msg)
 		u.Set("forced", false)

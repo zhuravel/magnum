@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/engine"
@@ -123,7 +124,7 @@ func (s *Server) seePR(ctx context.Context, st *store.Store, key string, repo st
 		if err != nil {
 			return x, err
 		}
-		x.ask = waitact.ReviewAgain(string(b), offer.Attention, offer.Head, offer.Since)
+		x.ask = waitact.ReviewAgain(string(b), offer.Attention, facts.Failure, offer.Head, offer.Since)
 		_, taken, err := st.ClickOnOffer(ctx, clickOn(offer)) // one attention takes one click
 		if err != nil {
 			return x, err
@@ -149,12 +150,14 @@ func suppressed(f engine.ReviewAgainFacts) bool {
 	return why == ""
 }
 
+// prTitle names PR pr. Its own title is in quotation marks: the words that follow would else read as part of it.
 func prTitle(key string, pr store.PR) string {
-	s := key
-	if about := needyou.Title(store.Deref(pr.Title)); about != "" {
-		s += ": " + about
+	key = waitact.Text(key, buttonwire.MaxTitle)
+	about := waitact.Text(needyou.Title(store.Deref(pr.Title)), max(0, buttonwire.MaxTitle-utf8.RuneCountInString(key)-4))
+	if about == "" {
+		return key
 	}
-	return waitact.Text(s, buttonwire.MaxTitle)
+	return key + ": “" + about + "”"
 }
 
 // clickOn is the offer x as magnum's registry keeps the click that took it.

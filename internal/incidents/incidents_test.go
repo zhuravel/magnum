@@ -325,3 +325,20 @@ func TestARepairThatDoesNotHoldIsMentioned(t *testing.T) {
 		t.Fatalf("mentions %q, want %q", got, want)
 	}
 }
+
+// A slot whose damaged packages were installed again is one the code
+// repaired, and so is a PR's setup that passed in another slot. An install
+// that did not help and the change of slots itself count nothing: what the
+// round or the slot's repair then says does.
+func TestRenewedPackagesAndAnotherSlotAreRepairsOnceTheyWorked(t *testing.T) {
+	info := func(h int, subject, kind string) Event {
+		e := ev(at(24, h), subject, kind, "x")
+		e.Level = "info"
+		return e
+	}
+	wantClasses(t, day(t, 24, info(9, "slot:review1", "slot.packages_renewed"), ev(at(24, 10), pr12, "round.other_slot", "x"), info(11, pr12, "round.other_slot_ok")),
+		"slot review1 slot repaired", "example/app#12 slot_failed repaired")
+	wantClasses(t, day(t, 24, ev(at(24, 9), "slot:review1", "slot.packages_renewed", "x")))
+	// The automatic repair of a slot installs them too: one repair.
+	wantClasses(t, day(t, 24, info(9, "slot:review1", "slot.packages_renewed"), info(9, "slot:review1", "slot.auto_repaired")), "slot review1 slot repaired")
+}

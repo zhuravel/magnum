@@ -22,9 +22,14 @@ const (
 // ("pr:owner/name#N"), NULL when none: its args are EventPRNeedsAttention
 // and EventFactoryAttention. The events are written in order, so the
 // newest by id is the last raise, read backwards along events_subject_id.
-const attentionRaisedSQL = `(SELECT e.at FROM events e
+var attentionRaisedSQL = attentionRaise("at")
+
+// attentionRaise is the column of that event.
+func attentionRaise(column string) string {
+	return `(SELECT e.` + column + ` FROM events e
     WHERE e.subject = 'pr:' || r.owner || '/' || r.name || '#' || p.number AND e.level = 'warn' AND e.kind IN (?, ?)
     ORDER BY e.id DESC LIMIT 1)`
+}
 
 // AttentionRaisedAt is when the attention of the PR prID went up, as
 // BoardRow.AttentionSince: zero when the PR is in another state or no event
@@ -38,6 +43,19 @@ FROM prs p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?`,
 		return time.Time{}, fmt.Errorf("attention raised at %d: %w", prID, err)
 	}
 	return Deref(at), nil
+}
+
+// AttentionRaiseData is the data of the event that AttentionRaisedAt gives the
+// time of, nil for none.
+func (s *Store) AttentionRaiseData(ctx context.Context, prID int64) ([]byte, error) {
+	var data []byte
+	err := s.db.QueryRowContext(ctx, `SELECT CASE WHEN p.state = ? THEN `+attentionRaise("data_json")+` END
+FROM prs p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?`,
+		PRNeedsAttention, EventPRNeedsAttention, EventFactoryAttention, prID).Scan(&data)
+	if err != nil {
+		return nil, fmt.Errorf("attention raised at %d: its data: %w", prID, err)
+	}
+	return data, nil
 }
 
 // BoardFilter selects the rows of Board. The zero value lists every open PR.

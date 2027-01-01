@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/zhuravel/magnum/internal/alertspool"
+	"github.com/zhuravel/magnum/internal/attention"
 	"github.com/zhuravel/magnum/internal/buttonwire"
 	"github.com/zhuravel/magnum/internal/clauth"
 	"github.com/zhuravel/magnum/internal/factory/registry"
@@ -144,17 +145,49 @@ func GoOn(t registry.Task, w registry.Wait, since time.Time) Ask {
 	return a
 }
 
-// ReviewAgain is the card of a PR that needs your attention of kind (attention.Kinds) since since, at commit head.
-// engine.OfferReviewAgain alone says that it may be reviewed again, and expect is what it gives, in JSON. The reason is
-// in magnum's own words: the error that is kept beside it can hold a command's output.
-func ReviewAgain(expect, kind, head string, since time.Time) Ask {
-	words, _ := needyou.AttentionWords(kind)
+// ReviewAgain is the card of a PR that needs your attention of kind (attention.Kinds) since since, at commit head; f is
+// what its last round failed at. engine.OfferReviewAgain alone says that it may be reviewed again, and expect is what it
+// gives, in JSON. The reason is in magnum's own words: the error that is kept beside it can hold a command's output.
+func ReviewAgain(expect, kind string, f attention.Failure, head string, since time.Time) Ask {
 	a := Ask{Act: ActReviewAgain, Expect: expect, Kind: "needs your attention", Asked: since,
-		Question: Text(strings.ToUpper(words[:1])+words[1:]+".", buttonwire.MaxQuestion),
+		Question: Text(failureWords(kind, f), buttonwire.MaxQuestion),
 		Context:  Text("It is at commit "+textx.ShortSHA(head)+". “Review again” starts an ordinary review of the PR's newest commit, under the usual rules for posting.", buttonwire.MaxContext),
 		Choices:  withReminders(Choice{Group: buttonwire.GroupOption, Label: "Review again", Style: buttonwire.StylePrimary})}
 	a.Sign = sign(a)
 	return a
+}
+
+// failureWords say what failed, whose it is to repair, and what you must do. An alert goes out once magnum's own tries
+// failed, so each ends with a step of a person.
+func failureWords(kind string, f attention.Failure) string {
+	const notThePR, again = "The PR is not at fault. ", "Press “Review again” to try once more. If that fails too, somebody must look at Magnum."
+	switch kind {
+	case attention.KindOverloaded:
+		return "The service behind the review agents stayed overloaded, so the review did not finish. " + notThePR + "Press “Review again” to try once more."
+	case attention.KindNoReview:
+		return "The agents reviewed the PR, but no review was posted. " + notThePR + again
+	case attention.KindFailed:
+	default: // no card is made for it
+		words, _ := needyou.AttentionWords(kind)
+		return strings.ToUpper(words[:1]) + words[1:] + "."
+	}
+	setUp := map[string]string{attention.WhatCode: "set up the code of this PR", attention.WhatBuild: "build the front-end code of this PR", attention.WhatGems: "install the Ruby gems of this PR",
+		attention.WhatPackages: "install the JavaScript packages of this PR"}[f.What]
+	switch f.Stage {
+	case attention.StageFetch:
+		return "Magnum could not get the code of this PR from GitHub. " + again
+	case attention.StageAgents:
+		return "Magnum could not start the agents that review this PR. " + notThePR + again
+	}
+	if setUp == "" { // the stage of a failure that no other one fits is the checkout too
+		return "Magnum started the review of this PR, and it failed each time. This is most likely a fault of Magnum, not of the PR. " + again
+	}
+	if f.Blame == attention.BlameChange {
+		return "Magnum could not " + setUp + ", in two different folders on the server. The code without this PR works there, so a change in the PR is the likely cause. " +
+			"The author of the PR must fix it. Magnum reviews the next push by itself."
+	}
+	return "Magnum could not " + setUp + " in its own folder on the server. It tried again by itself, and that did not help. " +
+		"Magnum cannot tell if the PR or the server is at fault. " + again
 }
 
 // maxAccounts is how many accounts get a button.

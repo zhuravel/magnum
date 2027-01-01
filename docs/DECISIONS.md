@@ -1271,6 +1271,73 @@ skill versions); people add theirs to the sections before it, at the end of the 
   TestReadinessCancelledWhileItWaitsForTheServicesRunsNothingAgain, TestReadinessSecondResetFailureNamesItsOwnCause
   (pipeline), TestARoundThatReloadsTheSchemaAsksWhetherItsServicesAnswer,
   TestARoundThatReloadsTheSchemaSaysWhenItHasNoServiceToAsk (engine). No new dependencies.
+- **A slot whose packages an agent's copy damaged installs them fresh** (2027-01-01). A PR's checkout failed three times
+  in one slot at the front-end build, and the operator got an alert whose reason was a Browserslist notice. The real
+  error was on stdout: `Cannot find module '@babel/helper-plugin-utils'`. 1,327 links in the slot's `node_modules`
+  pointed into an agent's scratch copy of the day before, which was gone. The agent had linked the copy's
+  `node_modules` to the slot's and run `pnpm exec webpack` there. pnpm installs by itself before `pnpm exec` and
+  `pnpm run`, and that install wrote the copy's links into the slot. A later `pnpm install` in the slot found its
+  lockfile unchanged and repaired nothing. So every PR in that slot would have failed, while nothing was wrong with any.
+  - Prevention: every pane's env has `pnpm_config_verify_deps_before_run=false` (a pool's, a kind's or a role's own value
+    wins). In a copy of a slot made the same way, `pnpm exec` then left the slot's links alone. The prompts, the fix
+    skill and codex-review's rules also say never to link the checkout's `node_modules` into a copy, and to install there: the variable does not
+    stop a `pnpm install` typed in such a copy. The review skill is near its byte cap, so the judge's prompts say it.
+  - Repair: the dependency step looks at the packages' links on every checkout, pnpm's inner ones too (5,217 links of a
+    large application took 0.07 s). A link into a scratch folder of either daemon, or into a `node_modules` that is
+    gone, is damage. Then the `node_modules` folder that holds it is removed and the `post_checkout` commands run, also
+    on an unchanged lockfile.
+  - A command after an install that fails (a build) gets one more run on fresh packages, since damage can look like
+    anything. An install that fails itself is not repeated: an empty folder gives it nothing new. The packages of an
+    install behind a condition (`[ ! -f x/pnpm-lock.yaml ] || …`) stay then, since it may not run again.
+  - The removal goes through `os.Root`. It leaves a folder with tracked files, looked up by the path git knows, one
+    beside no `package.json`, one outside the checkout and one that is mounted there. A link to anything else outside
+    the checkout (the package manager's store, a package a repository keeps beside its own) is no damage.
+  - The error that is stored, shown and compared between slots is now the line that names a failure, from stdout when
+    stderr holds none. Stdout is kept from that line on, with its secrets masked: what a command prints before it fails,
+    such as its settings, was never stored before. Browserslist's notice is never a cause.
+  - Known gaps: a pane made before this build keeps its old env until its session ends, and only the repair covers what it
+    damages. The links in the folders of a workspace's members are not looked at, and what somebody mounts inside a slot's
+    `node_modules` goes with it. A virtual store that a repository puts elsewhere (`virtual-store-dir`) is not looked at.
+  Rejected: a read-only `node_modules` in the slots (the agents run tests there, whose caches live in it, and a release
+  must install); a copy of the packages for each agent (disk and time in every round, for the rare one that builds);
+  a fresh install at every checkout (time in every round, for damage seen once). Tests:
+  internal/slots/packages_test.go, TestNoPaneLetsPnpmInstallBeforeACommand, TestThePromptsKeepTheCheckoutsPackagesOutOfACopy
+  (agents), TestADepsFailureIsComparedByItsCause (engine). No new dependencies.
+- **A checkout that keeps failing in one slot is tried in another one before you hear of it** (2027-01-01; the same
+  incident). Three attempts ran in the same broken slot, because a PR keeps its slot, and every other slot worked.
+  - After the second failed setup of a commit, the PR leaves its slot and keeps one attempt. One move for each commit,
+    so a PR that fails everywhere still asks for attention, after as many attempts as before.
+  - Magnum releases the slot, which sets it up on the base. That answers whose fault it is: a slot that fails there too
+    is broken, and the automatic repair takes it. One that works makes the PR's own change the likely cause, if the PR
+    targets that base and then fails in the second slot for the same cause.
+  - Nothing moves for a cause that no other slot changes: a fetch, a service, the disk, a failure several slots share.
+    A release that stops for one of these, or anywhere but at the slot's own setup, says nothing of the slot, so it is
+    tried again. After an hour the slot counts
+    as broken all the same: the PR must not wait for ever, and the repair finds out. Work nobody saved, or whose save fails, never lets it count as broken.
+  - A newer commit failed nowhere, so its PR keeps the slot, unless the release began. That one goes on.
+  - The release runs as the pool's one eviction. A second one queued for the same slot would release it again under the
+    PR that took it in between.
+    A pinned or held slot keeps its PR, and a slot with work nobody saved does too.
+  - The claim leaves the old slot out for an hour from the moment the PR left it, whichever job ended the release.
+    After that any free slot is better than a wait.
+  - The operator agent still looks only at failures that several slots share. One broken slot needs no judgment: the
+    release, the repair and the second slot are plain code.
+  Rejected: to leave the slot after the first failure (a network error would empty a warm slot). Tests:
+  internal/engine/slot_move_test.go, TestRenewedPackagesAndAnotherSlotAreRepairsOnceTheyWorked (incidents). No new
+  dependencies.
+- **The card of a PR that needs you says what failed, whose job it is and what you must do** (2027-01-01; amends "Review
+  again" of the Slack buttons). The text was "<title> needs your attention. Its review kept failing.", which reads as one
+  sentence and answers none of the three.
+  - The title stands in quotation marks. The card names the step in fixed words (the front-end build, the gems, the
+    packages, the fetch, the start of the agents), from closed sets of words in the data of the event that raised the
+    attention. The command's output still goes into no message.
+  - It says "the PR is not at fault" only where the failure cannot be the PR's, and that the author must fix it only
+    when two slots fail for the same cause and the base works. Else it says that Magnum cannot tell. It speaks of the
+    setup only when a checkout failed: `checkout` is also the stage of every failure that no other one fits.
+  - An alert goes out after Magnum's own repairs, so each card ends with a step of a person.
+  Rejected: "Nothing for you to do yet" on the card: with the repairs before the alert, no alert is left for which that
+  is true. Tests: TestAReviewAgainSaysWhatFailedAndWhoseItIs (waitact), TestWhoIsToBlameForAFailedSetup (engine),
+  TestAnAttentionsDataIsItsNewestRaises (store). No new dependencies.
 
 ## Scheduling
 

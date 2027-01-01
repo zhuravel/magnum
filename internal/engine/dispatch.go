@@ -26,7 +26,9 @@ type roundJob struct {
 	pool    *config.Pool
 	slot    store.Slot
 	hasSlot bool
-	kind    string // initial | rereview | continue
+	// checkoutErr is why the slot's checkout failed, once the round settles for it.
+	checkoutErr error
+	kind        string // initial | rereview | continue
 
 	// continue
 	round         int
@@ -684,6 +686,9 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 		}
 	}
 	if has {
+		if g := e.slotMoveGate(ctx, job, slot); g.text != "" { // slot_move.go
+			return false, 0, g
+		}
 		if g := e.slotGate(ctx, job, &slot, subject); g.text != "" {
 			return false, 0, g
 		}
@@ -733,7 +738,7 @@ func (e *Engine) startRound(ctx context.Context, pr store.PR, repo store.Repo, w
 			pr.State = claimableState(pr)
 			job.pr = pr
 		}
-		sl, err := e.d.Slots.Claim(ctx, pr, *job.pool)
+		sl, err := e.d.Slots.Claim(ctx, pr, *job.pool, e.slotsToAvoid(ctx, pr)...) // slot_move.go
 		switch {
 		case errors.Is(err, slots.ErrNoFreeSlot):
 			e.needSlot(ctx, *job.pool, subject)

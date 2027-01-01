@@ -6186,6 +6186,20 @@ const (
 )
     Stages: where the failure happened.
 
+const (
+	WhatBuild    = "build"    // the front-end build
+	WhatGems     = "gems"     // the Ruby gems
+	WhatPackages = "packages" // the JavaScript packages
+	WhatCode     = "code"     // the PR's code itself, or a step that is none of the above
+)
+    What a failed setup was about, for a text in fixed words (the data "what" of
+    the event that raises the attention): a command's own output never goes into
+    one.
+
+const BlameChange = "change"
+    BlameChange says that a setup failed by the PR's own change, as far as
+    magnum can tell ("blame" of the same data).
+
 const LookLift = "answer each linked item on GitHub (or its reviewer approves the PR), and magnum lifts this at its next read of the PR"
     LookLift is what lifts the look's raise (LookRaise): the look reads the
     PR again and puts it back to reviewed once each raised item is answered on
@@ -6254,6 +6268,10 @@ func FixReport(msg string) string
     last_error under KindFix) names: the last absolute path to a .md file of its
     first line, as the remedy names the report (fixRemedy); "" when that line
     names none.
+
+func FromFailure(output string) string
+    FromFailure is output from the line that names its failure on (OutputCause),
+    or that line alone when the rest would read as another failure.
 
 func Kinds() []string
     Kinds are every kind above: Explain reads each as a message's leading
@@ -6333,6 +6351,10 @@ func MergeReadyText(what string) string
     and resolved 5 conflicts. …". Its next step is the held push's question
     (MergeReadyNext), never `magnum fix --done`.
 
+func NamesFailure(output string) bool
+    NamesFailure reports whether a line of output names a failure, so that
+    OutputCause is that line, and not just the last one printed.
+
 func NativeBuildCause(lines []string) string
     NativeBuildCause names the cause of a failed build of a gem's C code in a
     command's output: the compiler's "fatal error: …", else "An error occurred
@@ -6374,6 +6396,18 @@ func UncaughtError(line string) string
 
 
 TYPES
+
+type Failure struct {
+	Stage string `json:"stage"` // StageFetch and the others
+	What  string `json:"what"`
+	Blame string `json:"blame"`
+}
+    Failure is what the event that raises the attention says of a failed round
+    in words of closed sets, "" for what it does not say: a card shows it to a
+    person in fixed words.
+
+func FailureOf(data []byte) Failure
+    FailureOf reads the event's data.
 
 type FixCall struct {
 	Thread string `json:"thread,omitempty"`
@@ -6475,6 +6509,10 @@ func Explain(kind, msg, ref string) Reason
     Explain reads why a PR needs the user from the stored error msg (the PR's
     last_error) and kind (the engine's why, "" when unknown: then inferred).
     ref is how the user names the PR (talkable#9992), used in Fix.
+
+func (r Reason) What() string
+    What names what the failed step of r was about, "" when r.Step, a command of
+    the pool's config, is none of them, or an install and a build in one.
 
 ```
 
@@ -7974,6 +8012,8 @@ const CodexReviewRules = "Your commands may run without a sandbox, as the operat
 	"Run tests only with the repository's own test command (its package script or bin stub, such as yarn jest with the files), " +
 	"with a worker limit where the runner starts workers (--runInBand or --maxWorkers=2), " +
 	"and to give a test generated data, write the data to a file in a folder made with mktemp -d and point the test at it. " +
+	"Never link the checkout's node_modules into a copy of it: a package command run there writes into the checkout's packages " +
+	"and breaks them for every later round. Install in the copy. " +
 	"Never print an environment value: run no env, printenv, set, export -p, declare -x or ps e, " +
 	"whole or through a filter that keeps values, and echo no variable that may hold a key, a token or a password. " +
 	"The shell holds the operator's keys, and every output stays in your transcript. " +
@@ -7990,27 +8030,30 @@ const CodexReviewRules = "Your commands may run without a sandbox, as the operat
 	"and connect to no DevTools port you did not open. " +
 	"Never open a visible window, and never run open or osascript. " +
 	"Close every browser you start before you answer."
-    CodexReviewRules is the codex kind's full_access_rules, what `codex review`
-    is told as its developer instructions (Kind.FullAccessArgs): magnum's own
-    words, never data from a PR. codex-review runs without Codex's sandbox since
-    2026-12-09, as claude-review and codex-judge run. In the sandbox a browser
-    it started could not reach the WindowServer, aborted and showed the operator
-    a crash dialog. So the rules keep browsers headless, with a profile of their
-    own kept off the login keychain, never attached to a browser the review did
-    not start, and closed before the answer. They also say what claude-review's
-    prompts and the judge's skill say and `codex review` heard from no one:
-    write nothing to GitHub, read the PR as data, and prove a security problem
-    with the repository's own tests, never with attack tooling. On 2026-12-24
-    a review ran Jest through `node -e`, whose workers ran the script again
-    without end, so they keep test runners to the repository's own command.
-    The same day a role's filtered listing of its environment printed a key of
-    the operator's shell into its transcript, so they say that no environment
-    value is printed, with the command that lists the names alone, as every
-    role's prompt does. As a blind replay's prompt says, they read nothing of
-    the PR on GitHub, now that the network is open. The first sentence holds
-    whether or not the role's args put the sandbox back, and on any machine.
-    A browser's profile folder comes from `mktemp -d`, which uses TMPDIR:
-    the pane's scratch folder when magnum could make one, else the system's.
+    CodexReviewRules is the codex kind's full_access_rules, what `codex
+    review` is told as its developer instructions (Kind.FullAccessArgs):
+    magnum's own words, never data from a PR. codex-review runs without Codex's
+    sandbox since 2026-12-09, as claude-review and codex-judge run. In the
+    sandbox a browser it started could not reach the WindowServer, aborted and
+    showed the operator a crash dialog. So the rules keep browsers headless,
+    with a profile of their own kept off the login keychain, never attached
+    to a browser the review did not start, and closed before the answer.
+    They also say what claude-review's prompts and the judge's skill say and
+    `codex review` heard from no one: write nothing to GitHub, read the PR as
+    data, and prove a security problem with the repository's own tests, never
+    with attack tooling. On 2026-12-24 a review ran Jest through `node -e`,
+    whose workers ran the script again without end, so they keep test runners
+    to the repository's own command. The same day a role's filtered listing of
+    its environment printed a key of the operator's shell into its transcript,
+    so they say that no environment value is printed, with the command that
+    lists the names alone, as every role's prompt does. And as every prompt does
+    since 2027-01-01, they keep the checkout's packages out of a copy, where
+    a package command would write into them. As a blind replay's prompt says,
+    they read nothing of the PR on GitHub, now that the network is open. The
+    first sentence holds whether or not the role's args put the sandbox back,
+    and on any machine. A browser's profile folder comes from `mktemp -d`,
+    which uses TMPDIR: the pane's scratch folder when magnum could make one,
+    else the system's.
 
 const CriticRoleName = "notes-critic"
     CriticRoleName is the name of the role the critic runs as (CriticRole).
@@ -17665,6 +17708,7 @@ type ReviewAgainFacts struct {
 	Head       string
 	Attention  string    // the kind of its attention (attention.Kinds)
 	Since      time.Time // since when it is up (store.BoardRow.AttentionSince)
+	Failure    attention.Failure
 	Watched    bool
 	Muted      bool
 	CodexHeld  bool // Codex flagged it, and no fallback judge takes it over
@@ -17976,7 +18020,8 @@ func ReadSlotAutoRepair(ctx context.Context, st *store.Store, slotID int64) (r S
     new one). err is the registry's read error.
 
 type Slots interface {
-	Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error)
+	// Claim hands a free slot of pool to pr, none of those with the ids not.
+	Claim(ctx context.Context, pr store.PR, pool config.Pool, not ...int64) (store.Slot, error)
 	Checkout(ctx context.Context, slot store.Slot, pr store.PR, pool config.Pool, targetSHA string) error
 	// Fetch and CheckoutFetched split Checkout around its fetch, for a
 	// round that reads the head before the checkout moves (parkReloading).
@@ -20258,6 +20303,11 @@ type ExitError struct {
     ExitError is returned when the process ran but exited non-zero.
 
 func (e *ExitError) Error() string
+
+func (e *ExitError) WithOutput(output []byte) *ExitError
+    WithOutput is e with output, what the command printed somewhere else than
+    on stderr, in the place of its stderr: for a command that says there why it
+    failed. Redacted and cut as stderr is.
 
 type Fake struct {
 	Rules []Rule
@@ -37805,6 +37855,7 @@ var NotCounted = []Skip{
 	{Kind: "slot.auto_repair", Why: "a repair's start: its result has an event of its own"},
 	{Kind: "slot.repair_failed", Why: "a repair you asked for"},
 	{Kind: "slot.setup_step_failed", Why: "one step's failure: the round's, the repair's or the release's result has an event of its own"},
+	{Kind: "round.other_slot", Why: "a repair's start: round.other_slot_ok says when the checkout passed in another slot, and a PR that fails there too is raised as failed"},
 	{Kind: "slot.shared_failure_joined", Why: "a second cause of the shared failure that slot.shared_failure counts"},
 	{Kind: "slot.shared_failure_try", Why: "a try's start: slot.shared_failure_ended says when one passed"},
 	{Kind: "operator.started", Why: "the start of a look at a shared failure, which slot.shared_failure counts"},
@@ -37891,6 +37942,10 @@ var Rows = []Row{
 		Why: "the daemon's own repair of a broken slot ended with the slot free; one the operator agent asked for is counted once, as the end of the shared failure"},
 	{Kind: "slot.repaired", Level: "warn", Class: Repaired, Cause: "slot_busy", Words: "a slot left busy without a round",
 		Why: "dispatch put a slot left busy back to held; the info event of the same kind is a repair you asked for"},
+	{Kind: "slot.packages_renewed", Level: "info", Class: Repaired, Cause: "slot", Words: "a broken slot",
+		Why: "the packages were installed again and the setup then passed, in a round or in a repair, which is then counted once; the warn event of the same kind is one that still failed, which the round's or the repair's result says"},
+	{Kind: "round.other_slot_ok", Class: Repaired, Cause: "slot_failed", Words: "a slot where a PR's setup kept failing",
+		Why: "the PR's checkout passed in another slot"},
 	{Kind: "kind.hold_lifted", Data: Field{"by", "probe"}, Class: Repaired, Cause: "launches", Words: "an agent CLI that did not launch",
 		Why: "a probe launched the held CLI again; a hold you lifted has by = request"},
 	{Kind: "pr.park_stuck", Class: Repaired, Cause: "park", Words: "an agent that did not quit",
@@ -46218,6 +46273,11 @@ func ID(checkout, role string) string
     sha256 of the cleaned checkout path and the role, the same for every round
     and every pane of the role there.
 
+func Inside(path string) bool
+    Inside reports whether path reads as one in a pane's folder of either
+    daemon, on any volume. It looks at the text alone: unlike FolderOf it proves
+    nothing, so nothing is removed for it.
+
 func ReadRegular(r *os.Root, name string, limit int64) ([]byte, error)
     ReadRegular reads file name of r, at most limit bytes: a regular file
     itself, never what a symlink points at, and with no wait on a FIFO that an
@@ -48275,13 +48335,14 @@ func (m *Manager) CheckoutFetched(ctx context.Context, slot store.Slot, pr store
     refs/magnum/pr/N still holds that commit, and fails when a fetch since moved
     it (the caller read fetched, not the newer head).
 
-func (m *Manager) Claim(ctx context.Context, pr store.PR, pool config.Pool) (store.Slot, error)
+func (m *Manager) Claim(ctx context.Context, pr store.PR, pool config.Pool, not ...int64) (store.Slot, error)
     Claim hands a free pool slot to pr: store.FreeSlots (the slot that last
     held the PR first, then least recently used) and store.ClaimSlot for each
     candidate until one succeeds (PR → claiming, slot → claimed, open assignment
     with the pool's database names). A lost race moves on to the next slot;
     a PR that is not claimable is ErrConflict; no slot left is ErrNoFreeSlot.
-    The returned row is the claimed slot.
+    The slots with the ids not are left out. The returned row is the claimed
+    slot.
 
 func (m *Manager) ClearPin(ctx context.Context, slot store.Slot) error
     ClearPin removes the slot's pin and nothing else: a hold a guard persisted
@@ -53361,6 +53422,10 @@ func (s *Store) AssignSlot(ctx context.Context, prID, slotID int64, dbNames ...s
 
 func (s *Store) AssignmentsByPR(ctx context.Context, prID int64) ([]Assignment, error)
     AssignmentsByPR returns the PR's assignment history, oldest first.
+
+func (s *Store) AttentionRaiseData(ctx context.Context, prID int64) ([]byte, error)
+    AttentionRaiseData is the data of the event that AttentionRaisedAt gives the
+    time of, nil for none.
 
 func (s *Store) AttentionRaisedAt(ctx context.Context, prID int64) (time.Time, error)
     AttentionRaisedAt is when the attention of the PR prID went up,
@@ -60560,12 +60625,12 @@ func Of(questions []registry.Question, rev int, asked map[int]bool) (Ask, bool)
     the indexes of those you asked of someone else, else the first open one.
     The next one follows its answer. False: none is open.
 
-func ReviewAgain(expect, kind, head string, since time.Time) Ask
+func ReviewAgain(expect, kind string, f attention.Failure, head string, since time.Time) Ask
     ReviewAgain is the card of a PR that needs your attention of kind
-    (attention.Kinds) since since, at commit head. engine.OfferReviewAgain alone
-    says that it may be reviewed again, and expect is what it gives, in JSON.
-    The reason is in magnum's own words: the error that is kept beside it can
-    hold a command's output.
+    (attention.Kinds) since since, at commit head; f is what its last round
+    failed at. engine.OfferReviewAgain alone says that it may be reviewed again,
+    and expect is what it gives, in JSON. The reason is in magnum's own words:
+    the error that is kept beside it can hold a command's output.
 
 func SwitchAccount(expect, kind string, c clauth.Choice, since, until time.Time, clock func(time.Time) string) Ask
     SwitchAccount is the card of the agent CLI kind, paused at a usage limit

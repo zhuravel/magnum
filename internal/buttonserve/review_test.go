@@ -54,7 +54,8 @@ func (r *rig) parkAgain(id int64, kind string) {
 	}
 	if err == nil {
 		time.Sleep(2 * time.Millisecond) // the registry keeps milliseconds
-		_, err = r.st.AppendEvent(ctx, store.Event{Level: "warn", Subject: new("pr:example/shop#" + strconv.Itoa(pr.Number)), Kind: store.EventPRNeedsAttention, Message: kind})
+		_, err = r.st.AppendEvent(ctx, store.Event{Level: "warn", Subject: new("pr:example/shop#" + strconv.Itoa(pr.Number)), Kind: store.EventPRNeedsAttention, Message: kind,
+			Data: []byte(`{"stage":"dependencies","cause":"fatal: ghp_0123456789abcdef0123456789abcdef0123 in /srv/magnum/log","what":"build","blame":""}`)})
 	}
 	if err != nil {
 		r.t.Fatal(err)
@@ -125,8 +126,8 @@ func TestAParkedPRGetsAButtonAndTheClickPutsItsReviewInLine(t *testing.T) {
 	r.needs = []needyou.Item{{Key: parkedKey, Since: stale}}
 	r.serve()
 	w := r.post(r.waitOf(parkedKey))
-	if w.Title != "example/shop#7: Coupon expiry" || w.Link != "https://github.com/example/shop/pull/7" || w.Since.IsZero() || w.Since.Equal(stale) || w.AskedRevision != 0 ||
-		w.Kind != "needs your attention" || w.Question != "Its judge posted no review." || len(w.Options) != 0 || !strings.Contains(w.Context, "commit 0123456.") ||
+	if w.Title != "example/shop#7: “Coupon expiry”" || w.Link != "https://github.com/example/shop/pull/7" || w.Since.IsZero() || w.Since.Equal(stale) || w.AskedRevision != 0 ||
+		w.Kind != "needs your attention" || !strings.HasPrefix(w.Question, "The agents reviewed the PR, but no review was posted. ") || len(w.Options) != 0 || !strings.Contains(w.Context, "commit 0123456.") ||
 		!strings.Contains(w.Context, "an ordinary review of the PR's newest commit, under the usual rules for posting") {
 		t.Fatalf("the wait is %+v", w)
 	}
@@ -638,7 +639,7 @@ func TestNoErrorAndNoSecretOfAPRIsInItsMessage(t *testing.T) {
 	r.serve()
 	w := r.waitOf(parkedKey)
 	b, err := json.Marshal(w)
-	if err != nil || strings.Contains(string(b), "ghp_") || strings.Contains(string(b), "/srv/") || strings.Contains(w.Title, "\x1b") || w.Question != "Its review kept failing." {
+	if err != nil || strings.Contains(string(b), "ghp_") || strings.Contains(string(b), "/srv/") || strings.Contains(w.Title, "\x1b") || !strings.HasPrefix(w.Question, "Magnum could not build the front-end code of this PR in its own folder on the server. ") {
 		t.Errorf("the message is %s, %v", b, err)
 	}
 }
@@ -661,7 +662,7 @@ func TestTheFirstMagnumSlackReadsAReviewCardToo(t *testing.T) {
 func TestJointAParkedPRIsReviewedAgainAndTheMessageSaysSo(t *testing.T) {
 	j, id := newJointOf(t, func(r *rig) int64 { return r.parks(7, attention.KindNoReview) })
 	ts := j.shown(0)
-	for _, words := range []string{"example/shop#7: Coupon expiry", "needs your attention", "Its judge posted no review.", "commit 0123456"} {
+	for _, words := range []string{"example/shop#7: “Coupon expiry”", "needs your attention", "The agents reviewed the PR, but no review was posted.", "commit 0123456"} {
 		j.slack.Shows(ts, words)
 	}
 	first, second := j.slack.Click(ts, "Review again"), j.slack.Click(ts, "Review again")

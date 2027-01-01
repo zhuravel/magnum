@@ -31,6 +31,7 @@ type ReviewAgainFacts struct {
 	Head       string
 	Attention  string    // the kind of its attention (attention.Kinds)
 	Since      time.Time // since when it is up (store.BoardRow.AttentionSince)
+	Failure    attention.Failure
 	Watched    bool
 	Muted      bool
 	CodexHeld  bool // Codex flagged it, and no fallback judge takes it over
@@ -111,6 +112,11 @@ func ReviewAgainFactsOf(ctx context.Context, st *store.Store, cfg *config.Config
 	if f.Since, err = st.AttentionRaisedAt(ctx, prID); err != nil {
 		return ReviewAgainFacts{}, err
 	}
+	data, err := st.AttentionRaiseData(ctx, prID)
+	if err != nil {
+		return ReviewAgainFacts{}, err
+	}
+	f.Failure = attention.FailureOf(data)
 	if f.Attention, _, err = st.GetKV(ctx, KVPRAttention(prID)); err != nil {
 		return ReviewAgainFacts{}, err
 	}

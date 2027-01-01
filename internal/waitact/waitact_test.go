@@ -228,22 +228,57 @@ func TestAnAnswersSignHoldsNothingOfTheActs(t *testing.T) {
 func TestAReviewAgainSaysTheReasonInMagnumsWordsAndIsBoundToItsAttention(t *testing.T) {
 	since := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
 	head := "0123456789abcdef0123456789abcdef01234567"
-	a := ReviewAgain(`{"pr_id":7}`, attention.KindFailed, head, since)
-	if a.Act != ActReviewAgain || a.Expect != `{"pr_id":7}` || a.Question != "Its review kept failing." || a.Kind != "needs your attention" || !a.Asked.Equal(since) ||
+	none := attention.Failure{}
+	a := ReviewAgain(`{"pr_id":7}`, attention.KindFailed, none, head, since)
+	if a.Act != ActReviewAgain || a.Expect != `{"pr_id":7}` || !strings.HasPrefix(a.Question, "Magnum started the review of this PR, and it failed each time. ") || a.Kind != "needs your attention" || !a.Asked.Equal(since) ||
 		!strings.Contains(a.Context, "commit 0123456.") || !strings.HasSuffix(a.Context, "“Review again” starts an ordinary review of the PR's newest commit, under the usual rules for posting.") || strings.Contains(a.Context, head) || len(a.Options) != 0 {
 		t.Errorf("the card is %+v", a)
 	}
 	if len(a.Choices) != 4 || a.Choices[0].Label != "Review again" || a.Choices[0].Group != buttonwire.GroupOption || a.Choices[0].Number != 0 {
 		t.Errorf("the choices are %+v", a.Choices)
 	}
-	for name, b := range map[string]Ask{"another attention": ReviewAgain(`{"pr_id":8}`, attention.KindFailed, head, since),
-		"another reason": ReviewAgain(`{"pr_id":7}`, attention.KindNoReview, head, since)} {
+	for name, b := range map[string]Ask{"another attention": ReviewAgain(`{"pr_id":8}`, attention.KindFailed, none, head, since),
+		"another reason": ReviewAgain(`{"pr_id":7}`, attention.KindNoReview, none, head, since),
+		"another step":   ReviewAgain(`{"pr_id":7}`, attention.KindFailed, attention.Failure{Stage: attention.StageAgents}, head, since)} {
 		if b.Sign == a.Sign {
 			t.Errorf("%s has the same sign", name)
 		}
 	}
-	if u := ReviewAgain("{}", "of_a_later_build", head, since); u.Question != "Its review stopped." {
+	if u := ReviewAgain("{}", "of_a_later_build", none, head, since); u.Question != "Its review stopped." {
 		t.Errorf("a kind without words says %q", u.Question)
+	}
+}
+
+// The card says what failed, who repairs it and what you must do, in words that hold no output. On 2027-01-01 it said
+// only "Its review kept failing.", and its reader asked what that was.
+func TestAReviewAgainSaysWhatFailedAndWhoseItIs(t *testing.T) {
+	const again = "Press “Review again” to try once more. If that fails too, somebody must look at Magnum."
+	const unsure = " in its own folder on the server. It tried again by itself, and that did not help. Magnum cannot tell if the PR or the server is at fault. " + again
+	for _, c := range []struct {
+		kind string
+		f    attention.Failure
+		want string
+	}{
+		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies, What: attention.WhatBuild, Blame: attention.BlameChange},
+			"Magnum could not build the front-end code of this PR, in two different folders on the server. The code without this PR works there, so a change in the PR is the likely cause. " +
+				"The author of the PR must fix it. Magnum reviews the next push by itself."},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies, What: attention.WhatBuild}, "Magnum could not build the front-end code of this PR" + unsure},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies, What: attention.WhatGems}, "Magnum could not install the Ruby gems of this PR" + unsure},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageDependencies, What: attention.WhatPackages}, "Magnum could not install the JavaScript packages of this PR" + unsure},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageCheckout, What: attention.WhatCode}, "Magnum could not set up the code of this PR" + unsure},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageCheckout}, // a judge that timed out, say: no other stage fits it
+			"Magnum started the review of this PR, and it failed each time. This is most likely a fault of Magnum, not of the PR. " + again},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageFetch}, "Magnum could not get the code of this PR from GitHub. " + again},
+		{attention.KindFailed, attention.Failure{Stage: attention.StageAgents}, "Magnum could not start the agents that review this PR. The PR is not at fault. " + again},
+		{attention.KindFailed, attention.Failure{}, "Magnum started the review of this PR, and it failed each time. This is most likely a fault of Magnum, not of the PR. " + again},
+		{attention.KindFailed, attention.Failure{Stage: "of a later build", What: "x", Blame: "y"}, "Magnum started the review of this PR, and it failed each time. This is most likely a fault of Magnum, not of the PR. " + again},
+		{attention.KindOverloaded, attention.Failure{Stage: attention.StageReview},
+			"The service behind the review agents stayed overloaded, so the review did not finish. The PR is not at fault. Press “Review again” to try once more."},
+		{attention.KindNoReview, attention.Failure{Stage: attention.StageReview}, "The agents reviewed the PR, but no review was posted. The PR is not at fault. " + again},
+	} {
+		if got := ReviewAgain("{}", c.kind, c.f, "0123456789abcdef", time.Unix(1, 0)).Question; got != c.want {
+			t.Errorf("%s %+v says\n%s\nwant\n%s", c.kind, c.f, got, c.want)
+		}
 	}
 }
 

@@ -218,6 +218,7 @@ func (e *Engine) prepare(ctx context.Context, job *roundJob) (pipeline.RoundInpu
 	if rs.target, err = e.checkout(ctx, job, fetched); err != nil {
 		return pipeline.RoundInput{}, ws, e.checkoutFailed(err, job)
 	}
+	e.otherSlotPassed(ctx, job) // slot_move.go
 	if job.postMerge {
 		job.mergeBase = e.postMergeBase(ctx, job, rs.target)
 	}

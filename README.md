@@ -294,7 +294,11 @@ in the same checkout finds it again. At most 49 characters, macOS's own `TMPDIR`
 sockets under `TMPDIR` (Rails' Spring, DRb), and macOS caps a socket's path at 104 bytes. A root is never
 inside a checkout git sees. The judge skill, the fix skill and the reviewer and factory prompts send copies,
 worktrees, builds, installs and caches there (`${MAGNUM_SCRATCH:-$TMPDIR}`); the round's report folder keeps
-its reports, evidence and small artifacts (a probe's script and output, screenshots). `magnum eval` replays
+its reports, evidence and small artifacts (a probe's script and output, screenshots). A copy never gets a link to
+the checkout's `node_modules`, and every pane has `pnpm_config_verify_deps_before_run=false` in its env (a pool's, a
+kind's or a role's own value wins), so `pnpm exec` and `pnpm run` never install by themselves: in a copy with such a
+link, that install writes links to the copy into the checkout's packages, and they point nowhere once the copy is
+gone. `magnum eval` replays
 and the learn loop's and staging resolver's pane agents get no folder: their panes keep the `TMPDIR` they
 inherit.
 
@@ -3319,7 +3323,17 @@ nothing. A new slot (and a repaired one) runs them once after its `setup` and th
 checks of what the setup made, before it is free, logged to `logs/provision-<slot>.log` with the setup: a
 `setup` that installs less than they do (gems but no `node_modules`) leaves no slot without the rest. One that
 fails or runs past its 30 minutes leaves the slot provisioning, and the next try starts at them, not at the
-setup. When the files under a pool's `schema_paths` (such as `["db/"]`) differ
+setup. The commands also repair damaged JavaScript packages, which an installer does not do: it finds its lockfile
+unchanged and looks at none of them. When packages in the slot are links into an agent's scratch folder, or into
+another `node_modules` that is gone, Magnum removes the `node_modules` folder that holds them and runs the commands,
+also when no lockfile changed. When a command after an install (a build) fails, it removes the folders
+that the commands up to it filled and runs the commands once more; an install that fails itself is left at that, and
+the packages of an install behind a `||` stay, since it may not run again. A
+folder with files that the repository tracks stays, and so does one beside no `package.json`, one outside the checkout
+and one that is mounted there.
+The event `slot.packages_renewed` says why and whether the setup then passed. Only installs of pnpm, yarn, npm and bun
+are read, in the checkout or in the folder that `-C`, `--dir`, `--cwd` or `--prefix` names; a folder after a `cd` is
+not. When the files under a pool's `schema_paths` (such as `["db/"]`) differ
 from those the slot's databases were last loaded from, or the development database's
 `schema_migrations` no longer match them, the pool's `reset_db` commands run first, as a release runs
 them (through `mise exec` in the slot, not `zsh -lc`, so the checkout's local mise file does not
@@ -3476,6 +3490,21 @@ such a PR ineligible ("base branch name has characters magnum does not pass to a
 forced on it fails at its prompts, which refuse such a base. See the comments in `config.defaults.toml` for
 every key.
 
+#### A checkout that keeps failing in one slot
+
+A PR gets three attempts on a commit. When two of them failed at the setup of its slot, the last one runs in another
+slot, before you hear of it. The failure must be the checkout's own: a fetch that fails, a service that is down, a full
+disk or a failure that several slots share moves no PR, and neither does a pinned or held slot or a pool of one.
+
+Magnum releases the slot, which sets it up on the pool's base. When that fails too, the slot is what is broken, and it
+goes to the automatic repair above. The PR takes any other slot, and after an hour the one it left too. A commit moves
+once. The events `round.other_slot` and `round.other_slot_ok` say that it moved and that its checkout then passed. You
+get the alert only when the other slot fails as well. If that failure names the same cause, the slot the PR left sets
+the base up and the PR targets that base, the PR's own change is the likely cause, and the alert's card says so. A release that stops for a reason
+outside the slot, such as a base branch that GitHub does not give, is tried again for an hour before the slot counts as
+broken. Work that nobody saved, or that could not be saved, keeps the PR in its slot until that ends. While several slots share a failure, no PR moves. A push during
+the wait keeps the slot, unless its release already began.
+
 #### One setup failure in several slots
 
 When the machine's tools, the pool's config or its base branch break the setup, every slot of the pool fails the same
@@ -3484,7 +3513,8 @@ way. Magnum then tells you once, and names the cause, instead of an alert for ea
 Each failed setup step of a pool slot (a checkout, its dependency step, the schema reset, a release, a repair) writes a
 `slot.setup_step_failed` event with the slot, the PR, the step and the one line that names the cause. A compiler's
 `fatal error: …` is that line before Bundler's `An error occurred while installing …`, and a line of a backtrace never
-is. A command with no error output gives its step and its exit code, or that it timed out. Two slots of a pool that fail with the same line
+is. The line comes from the error output, and from the standard output when only that names a failure (webpack
+prints its errors there). A command with no output gives its step and its exit code, or that it timed out. Two slots of a pool that fail with the same line
 within 6 hours, not all of them for one PR, are one *shared setup failure*. Slot names, the folders of paths, temporary
 names, hashes, times and process numbers do not count in the comparison. A pool has one at a time: another cause that
 reaches two slots joins it. A service that does not answer, the network, a full disk and a guard's refusal are never
@@ -12993,7 +13023,10 @@ the click counts.
   always a new message, also when Slack did not see the end of the first.
 - **Review again.** A PR that needs your attention gets a card only where the review daemon would take the click: its
   review kept failing, the agents' service stayed overloaded, or its judge posted no review. The card says which of these
-  in magnum's own words, the commit and since when. The error itself stays in magnum. The click starts an ordinary review
+  in magnum's own words, with what failed, whose job it is and what you must do, then the commit and since when: "Magnum
+  could not build the front-end code of this PR in its own folder on the server. It tried again by itself, and that did
+  not help." A PR that failed in two slots with the same error, while the first one sets the base up, is most likely at
+  fault itself, and the card says that its author must fix it. The error itself stays in magnum. The click starts an ordinary review
   of the PR's newest commit, under the usual rules for posting. The message then says that the review is in line, and no
   more. A newer commit before the click gives the same message a new button, if the same attention still stands.
   When the PR needs you again after another review, that is a new message.

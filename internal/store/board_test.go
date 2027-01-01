@@ -404,6 +404,36 @@ func TestAnAttentionWaitsSinceItWasRaised(t *testing.T) {
 	}
 }
 
+// The data of the newest raise goes with its time, and a PR that needs no
+// attention has none.
+func TestAnAttentionsDataIsItsNewestRaises(t *testing.T) {
+	st, _ := newStore(t)
+	ctx := context.Background()
+	repo := mustRepo(t, st)
+	res, err := st.UpsertPRFromGitHub(ctx, GitHubPR{RepoID: repo.ID, NodeID: "PR_1", Number: 1, URL: "u1", HeadSHA: "h", GHState: GHOpen,
+		GHUpdatedAt: new(t0), InitialState: PRNeedsAttention, Identity: "talkable-app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := st.AttentionRaiseData(ctx, res.PR.ID); err != nil || data != nil {
+		t.Errorf("without a raise: %q, %v", data, err)
+	}
+	for _, d := range []string{`{"stage":"fetch"}`, `{"stage":"agents"}`} {
+		if _, err := st.AppendEvent(ctx, Event{At: t0, Level: "warn", Subject: new("pr:talkable/talkable#1"), Kind: EventPRNeedsAttention, Message: "m", Data: []byte(d)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data, err := st.AttentionRaiseData(ctx, res.PR.ID); err != nil || string(data) != `{"stage":"agents"}` {
+		t.Errorf("data = %q, %v", data, err)
+	}
+	if err := st.TransitionPR(ctx, res.PR.ID, []string{PRNeedsAttention}, PRQueued, nil); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := st.AttentionRaiseData(ctx, res.PR.ID); err != nil || data != nil {
+		t.Errorf("in line again: %q, %v", data, err)
+	}
+}
+
 // Prune keeps the event that raised the attention of a PR still in
 // needs_attention, however old: the newest raise of such a PR, which the
 // board's and the factory's AttentionSince read. It prunes by age, as
