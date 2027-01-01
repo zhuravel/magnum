@@ -6,12 +6,14 @@
 # /var/tmp/magnum-gate: a test takes ~ for another machine's home, so they are not below it, and /tmp is in memory there.
 #
 #   seed                     makes ~/gate, prints the commits src has (the sender leaves them out of its bundle)
-#   start <sha> <base>       starts the gate of a commit src has or in/<sha>.bundle holds and prints "run <id>"; the same
-#                            when that very gate is at work. "busy: <why>", status 4, when another gate runs, magnum is
-#                            being built, or the machine or the reviews are busy
+#   start <sha> <base> <what>
+#                            starts the gate (what: all, or checks for one without tests) of a commit src has or
+#                            in/<sha>.bundle holds and prints "run <id>"; the same when that very gate is at work.
+#                            "busy: <why>", status 4, when another gate runs, magnum is being built, or the machine or the
+#                            reviews are busy
 #   poll <id>                "running <phase>", "done <status>", or "gone <why>"
 #   result <id>              what failed, and the log's end
-#   run <id> <sha> <base> | finish <id> <sha>   the unit's own two commands
+#   run <id> <sha> <base> <what> | finish <id> <sha>   the unit's own two commands
 #
 # The sender puts this file under the hash of its content (run/<hash>.sh), so a gate runs its own version from start to
 # end, whatever another sender brings.
@@ -94,14 +96,15 @@ seed)
     ;;
 
 start)
-    sha=${2-} base=${3-}
+    sha=${2-} base=${3-} what=${4-}
     sha_ok "$sha"
     sha_ok "$base"
+    [[ $what == all || $what == checks ]] || { echo "test-server-run: no kind of gate: $what" >&2; exit 2; }
     exec 9>"$gate/start.lock"
     flock 9 # two senders at once: one starts, the other reads what it started
     if active; then
-        read -r now_id now_sha now_base <"$gate/now" 2>/dev/null || true
-        if [[ ${now_sha-} == "$sha" && ${now_base-} == "$base" ]]; then say "run $now_id"; exit 0; fi
+        read -r now_id now_sha now_base now_what <"$gate/now" 2>/dev/null || true
+        if [[ ${now_sha-} == "$sha" && ${now_base-} == "$base" && ${now_what-} == "$what" ]]; then say "run $now_id"; exit 0; fi
         say "busy: the gate of ${now_id-another commit} runs ($(cat "$gate/phase" 2>/dev/null))"
         exit 4
     fi
@@ -111,19 +114,19 @@ start)
     read -r _ load _ </proc/loadavg
     if ((${load%.*} >= hot_load)); then say "busy: the load is $load"; exit 4; fi
     id=${sha:0:12}-$(date +%s%N) # one of its own, since starts take turns
-    echo "$id $sha $base" >"$gate/now"
+    echo "$id $sha $base $what" >"$gate/now"
     echo "start" >"$gate/phase"
     systemd-run --user --quiet --collect --unit="$unit" --slice=background.slice \
         -p CPUQuota="$quota" -p MemoryHigh=10G -p MemoryMax=14G -p MemorySwapMax=0 -p TasksMax=4000 -p Nice=15 \
         -p RuntimeMaxSec=45min -p TimeoutStopSec=300 \
         -p "ExecStopPost=/bin/bash $self finish $id $sha" \
-        /bin/bash "$self" run "$id" "$sha" "$base" 9>&- ||
+        /bin/bash "$self" run "$id" "$sha" "$base" "$what" 9>&- ||
         { say "busy: the gate's unit does not start"; exit 4; }
     say "run $id"
     ;;
 
 run)
-    id=$2 sha=$3 base=$4
+    id=$2 sha=$3 base=$4 what=$5
     log=$gate/log/$id
     exec >"$log.log" 2>&1 </dev/null
     phase checkout
@@ -183,30 +186,35 @@ run)
     fi
     step "vet for macOS" env GOOS=darwin CGO_ENABLED=0 go vet ./...
     step "API doc" make --no-print-directory api-doc-check
+    step "govulncheck" make --no-print-directory vuln
     if [[ -f scripts/test-server-selftest.sh ]] && ! git diff --quiet "$base" HEAD -- scripts; then
         step "selftest of this gate" scripts/test-server-selftest.sh
     fi
-    # The one definition of the gate, with the race detector, and no cached pass: go keys one on the files the test itself
-    # opens, not on those a command it starts reads. The engine's tests take as long as all the others, so its two halves
-    # (AGENTS.md, "Gate") run beside them.
-    pkgs=$("${clean[@]}" go list ./...)
-    others=$(grep -v '/internal/engine$' <<<"$pkgs" | paste -sd ' ' -)
-    [[ $others == *internal/factory* && $pkgs == *internal/engine* ]] || { say "== FAILED: go list names too few packages"; exit 1; }
-    phase "tests"
-    parts=() pids=()
-    part() { # <name> <packages> <TESTFLAGS> <binaries at once>
-        "${clean[@]}" GOFLAGS='-race -gcflags=modernc.org/...=-d=checkptr=0' TEST_P="$4" \
-            make --no-print-directory gate TEST_PKGS="$2" TESTFLAGS="$3" >"$log.$1" 2>&1 &
-        pids+=($!) parts+=("$1")
-    }
-    part others "$others" '-count=1' 4
-    part engine-A ./internal/engine '-count=1 -run=^TestA' 1
-    part engine-B-Z ./internal/engine '-count=1 -run=^Test[B-Z]' 1
-    for i in "${!pids[@]}"; do
-        wait "${pids[i]}" || { st=1; say "== FAILED: tests, ${parts[i]}"; }
-        cat "$log.${parts[i]}"
-        rm -f "$log.${parts[i]}"
-    done
+    if [[ $what == checks ]]; then
+        step "checks" make --no-print-directory checks
+    else
+        # The one definition of the gate, with the race detector, and no cached pass: go keys one on the files the test itself
+        # opens, not on those a command it starts reads. The engine's tests take as long as all the others, so its two halves
+        # (AGENTS.md, "Gate") run beside them.
+        pkgs=$("${clean[@]}" go list ./...)
+        others=$(grep -v '/internal/engine$' <<<"$pkgs" | paste -sd ' ' -)
+        [[ $others == *internal/factory* && $pkgs == *internal/engine* ]] || { say "== FAILED: go list names too few packages"; exit 1; }
+        phase "tests"
+        parts=() pids=()
+        part() { # <name> <packages> <TESTFLAGS> <binaries at once>
+            "${clean[@]}" GOFLAGS='-race -gcflags=modernc.org/...=-d=checkptr=0' TEST_P="$4" \
+                make --no-print-directory gate TEST_PKGS="$2" TESTFLAGS="$3" >"$log.$1" 2>&1 &
+            pids+=($!) parts+=("$1")
+        }
+        part others "$others" '-count=1' 4
+        part engine-A ./internal/engine '-count=1 -run=^TestA' 1
+        part engine-B-Z ./internal/engine '-count=1 -run=^Test[B-Z]' 1
+        for i in "${!pids[@]}"; do
+            wait "${pids[i]}" || { st=1; say "== FAILED: tests, ${parts[i]}"; }
+            cat "$log.${parts[i]}"
+            rm -f "$log.${parts[i]}"
+        done
+    fi
     phase "end"
     # The one word that makes a gate green or red. systemd's result is none: it calls a unit that somebody stops a success.
     printf 'done %s\n' "$st" >"$log.verdict"

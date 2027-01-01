@@ -43,6 +43,7 @@ fake systemd-run <<'F'
 # What the unit does: the run (the commit out of the bundle, and $FAKE/verdict as its own last word, none for one that was
 # stopped), then the finish.
 while [[ $1 != /bin/bash ]]; do shift; done
+echo "$7" >"$FAKE/what"
 if [[ -f $there/in/$5.bundle ]]; then git -C "$there/src" fetch -q "$there/in/$5.bundle" HEAD; fi
 git -C "$there/src" checkout -q --force --detach "$5" || exit 1
 echo "the log" >"$there/log/$4.log"
@@ -74,18 +75,22 @@ c "$t/work" second
 run=$there/run/$(git hash-object "$t/scripts/test-server-run.sh").sh
 echo 'echo "not the commit'"'"'s runner"; exit 9' >"$t/scripts/test-server-run.sh"
 sha=$(git -C "$t/work" rev-parse HEAD)
-client() { (cd "$t/work" && timeout 30 bash "$t/scripts/test-server.sh" 2>&1); }
+client() { (cd "$t/work" && timeout 30 bash "$t/scripts/test-server.sh" "$@" 2>&1); }
 gate() { bash "$run" "$@"; }
 unit() { rm -f "$FAKE/verdict"; [[ -z $1 ]] || echo "$1" >"$FAKE/verdict"; echo "$2" >"$FAKE/result"; }
 
 unit 'done 0' success
 st=0; out=$(client) || st=$?
 check "a green gate's status" 0 "$st"
+check "the gate runs its tests" all "$(cat "$FAKE/what")"
 has "a green gate says so" "$out" "green"
 has "the private names of the commit are checked here" "$out" "/src check-private"
 check "the bundle brought the commit" "$sha" "$(git -C "$there/src" rev-parse HEAD)"
 check "the bundle is gone after the run" "" "$(ls "$there/in")"
 check "no remote is there to push to" "" "$(git -C "$there/src" remote)"
+
+st=0; out=$(client --checks) || st=$?
+check "the checks alone" "0 checks" "$st $(cat "$FAKE/what")"
 
 unit 'done 1' exit-code
 st=0; out=$(client) || st=$?
@@ -98,8 +103,8 @@ for why in success timeout oom-kill; do
     check "a gate that ended by $why has no result" 75 "$st"
     [[ $out != *green* ]] || { echo "FAIL: a gate that ended by $why is called green: $out" >&2; exit 1; }
 done
-check "what it says of a stopped one" "gone stopped" "$(unit '' success; out=$(gate start "$sha" "$sha"); gate poll "${out#run }")"
-check "a gate that says green and runs out of memory is not green" "gone oom-kill" "$(unit 'done 0' oom-kill; out=$(gate start "$sha" "$sha"); gate poll "${out#run }")"
+check "what it says of a stopped one" "gone stopped" "$(unit '' success; out=$(gate start "$sha" "$sha" all); gate poll "${out#run }")"
+check "a gate that says green and runs out of memory is not green" "gone oom-kill" "$(unit 'done 0' oom-kill; out=$(gate start "$sha" "$sha" all); gate poll "${out#run }")"
 
 echo x >"$t/work/new" && git -C "$t/work" add new
 st=0; out=$(client) || st=$?
@@ -108,18 +113,20 @@ git -C "$t/work" rm -q --cached new && rm "$t/work/new"
 
 echo active >"$FAKE/state"
 other=$(git -C "$HOME/Projects/magnum" rev-parse HEAD)
-echo "${sha:0:12}-1 $sha $sha" >"$there/now"
-st=0; out=$(gate start "$other" "$other") || st=$?
+echo "${sha:0:12}-1 $sha $sha all" >"$there/now"
+st=0; out=$(gate start "$other" "$other" all) || st=$?
 check "one gate at a time" 4 "$st"
-check "the gate of the same commit at work is followed" "run ${sha:0:12}-1" "$(gate start "$sha" "$sha")"
+check "the gate of the same commit at work is followed" "run ${sha:0:12}-1" "$(gate start "$sha" "$sha" all)"
+st=0; out=$(gate start "$sha" "$sha" checks) || st=$?
+check "but not as another kind of gate" 4 "$st"
 check "a gate at work is not another's" "gone without a word" "$(gate poll "${sha:0:12}-2")"
 rm "$FAKE/state"
 echo 5 >"$FAKE/rounds"
-st=0; out=$(gate start "$sha" "$sha") || st=$?
+st=0; out=$(gate start "$sha" "$sha" all) || st=$?
 check "it waits while many reviews run" "4 busy: 5 review rounds are at work" "$st $out"
 rm "$FAKE/rounds"
 echo "3.00 12.40 9.00 1/1 1" >"$FAKE/load"
-st=0; out=$(gate start "$sha" "$sha") || st=$?
+st=0; out=$(gate start "$sha" "$sha" all) || st=$?
 check "it waits while the machine is busy" "4 busy: the load is 12.40" "$st $out"
 echo "1.00 1.00 1.00 1/1 1" >"$FAKE/load"
 

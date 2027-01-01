@@ -31055,6 +31055,19 @@ skill versions); people add theirs to the sections before it, at the end of the 
   - Tests: `TestNotesLockLineNeedsNoAtomicMkdirCommand`, and the self-test's proofs run beside a `mkdir` that never
     refuses.
 
+- **Lint, vet and govulncheck run on the server too** (2027-01-01, amends "The full gate of a change runs on the
+  server"). The Mac is to stay quiet and on little power: it often runs on battery. The gate there had the lint and vet
+  already. But a linter run while writing meant the whole gate with its tests or 8 cores of the Mac, so it ran on the Mac.
+  - `make lint-server` is the gate without its tests: the lint of the changed packages and `go vet` for both systems, the
+    private-name check, the complexity ratchet, gofmt, the modules, the API doc and govulncheck. It waits for room and
+    takes its turn as the gate does.
+  - govulncheck is a step of both, for Linux and macOS, as CI runs it. CI calls `make vuln` now, so its version stands in
+    one place. `go run` would build it for the system it is to look at, so it is built first.
+  - Left on the Mac: `check-private` (its lists stay here), the tests of the packages that only macOS runs in full, and
+    the test of one package by name while you write.
+  Rejected: to send uncommitted files for the quick run (the server gets commits only, so no untracked file can go with
+  them). Tests: scripts/test-server-selftest.sh.
+
 ## The factory (2026-11-03)
 
 `magnum factory` and its first milestone (1a); the design is

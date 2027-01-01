@@ -3,10 +3,11 @@
 - You work only in your isolated git worktree of magnum (Go). Read AGENTS.md first; it is binding.
 - Tests first. For a bug, write the failing test before the fix and name it after the behavior it protects.
   Fix the root cause.
-- While you write, test only the packages you touched, by name: `mise exec -- go test ./internal/x`. The gate runs on the
-  server: commit, then `mise exec -- make test-server` (AGENTS.md, "Gate"); never `make test` or `./...` on the Mac. Run
-  `make api-doc` when exported names change. The worktree has no `mise.local.toml`. To run `make check-private` with the operator's
-  patterns, load them through `mise -C <main checkout> exec`; never print them or copy the file.
+- While you write, test only the packages you touched, by name: `mise exec -- go test ./internal/x`. The gate runs on
+  the server: commit, then `mise exec -- make test-server` (AGENTS.md, "Gate"); never `make test`, a linter, `go vet`
+  or `./...` on the Mac (`make lint-server` checks a commit without the tests). Run `make api-doc` when exported names
+  change. The worktree has no `mise.local.toml`. To run `make check-private` with the operator's patterns, load them
+  through `mise -C <main checkout> exec`; never print them or copy the file.
 - Commit on your worktree branch in the style of `git log`: one paragraph that says what changed and why, ending
   with "No new dependencies." when true. No attribution lines, no private names. Do not push.
 - Docs: one `docs/DECISIONS.md` entry per changed behavior (append it at the end of the section it belongs to, the

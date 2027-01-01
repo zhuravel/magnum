@@ -6,6 +6,7 @@
 # macOS builds or runs in full (MAC_PKGS).
 #
 #   scripts/test-server.sh           the gate of HEAD
+#   scripts/test-server.sh --checks  the gate of HEAD without its tests (`make lint-server`): lint, vet and the like
 #   scripts/test-server.sh --stop    ends the gate at work on the server
 #
 # The server is the SSH host in $MAGNUM_SERVER, or in ~/.local/share/magnum/improve/server-host (one line). The gate
@@ -30,10 +31,12 @@ ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o Ser
 # shellcheck disable=SC2029 # every word is one of this script's own, or a commit's hash
 on() { ssh "${ssh_opts[@]}" "$host" "$*"; }
 
+what=all
 case ${1-} in
 '') ;;
+--checks) what=checks ;;
 --stop) on 'systemctl --user stop magnum-gate.service'; exit 0 ;;
-*) die "usage: test-server.sh [--stop]" ;;
+*) die "usage: test-server.sh [--checks | --stop]" ;;
 esac
 
 [[ -z $(git status --porcelain --untracked-files=no) ]] || die "commit your changes first (a WIP commit will do): the server gets commits only"
@@ -65,7 +68,7 @@ if (($(git rev-list --count "$sha" ${not[@]+"${not[@]}"}) > 0)); then
 fi
 
 mac=''
-if [[ $(uname -s) == Darwin && -n $MAC_PKGS ]]; then
+if [[ $what == all && $(uname -s) == Darwin && -n $MAC_PKGS ]]; then
     (
         cd "$tmp/src" || exit 1
         st=0
@@ -85,7 +88,7 @@ fi
 echo "test-server: $(git log -1 --format='%h %s' "$sha")"
 said='' st='' id='' tries=$((3600 / 20))
 while :; do # the wait for room; this very gate at work already is followed, not started again
-    if out=$(on "bash $run start $sha $base"); then id=${out#run }; break; fi
+    if out=$(on "bash $run start $sha $base $what"); then id=${out#run }; break; fi
     if [[ -n $out && $out != "$said" ]]; then echo "test-server: waits: ${out#busy: }"; said=$out; fi
     ((tries-- > 0)) || { echo "test-server: no room on the server for an hour"; exit 75; }
     sleep 20

@@ -13330,10 +13330,11 @@ make test-linux  # the gate on Ubuntu 26.04 in a throwaway Docker or OrbStack co
 make test-server # the gate of this checkout's HEAD on the server that runs magnum, over SSH, under the race detector
                  # (the host: ~/.local/share/magnum/improve/server-host or $MAGNUM_SERVER); only the packages of macOS
                  # run here. scripts/test-server.sh --stop ends the gate at work there
+make lint-server # test-server without the tests: lint, vet, the other checks and govulncheck on the server
 make lint-ratchet   # gocyclo and nestif over the whole tree (.golangci.yml's thresholds and ratchet); fails on any hit
 make lint        # golangci-lint with .golangci.yml (mise pins 2.15.0); make lint-fix applies only the safe fixes;
                  # a run waits for another golangci-lint run on the machine (allow-serial-runners) instead of failing
-make vuln        # govulncheck: known vulnerabilities the code reaches
+make vuln        # govulncheck: known vulnerabilities the code reaches, in the builds for macOS and for Linux
 make api-doc     # regenerate docs/API.md; make api-doc-check fails when it differs from the exported API
 mise run dev     # air: rebuild and restart the foreground daemon on save (`magnum install` hands it back);
                  # on Linux it runs only while systemd's magnum-review.service is inactive or failed: one that runs,

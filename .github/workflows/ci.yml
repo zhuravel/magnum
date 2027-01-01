@@ -256,10 +256,7 @@ jobs:
           only-new-issues: true
 
       - name: govulncheck
-        run: |
-          GOBIN="$RUNNER_TEMP/bin" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
-          GOOS=darwin "$RUNNER_TEMP/bin/govulncheck" ./...
-          GOOS=linux "$RUNNER_TEMP/bin/govulncheck" ./...
+        run: make vuln
 
       - name: docs/API.md matches the exported API
         run: make api-doc-check

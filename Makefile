@@ -55,7 +55,7 @@ gate_locked = if [ -n "$$MAGNUM_GATE_LOCKED" ]; then $(1); \
     if [ $$st -eq 75 ]; then echo "make: gave up after an hour waiting for $(GATE_LOCK) (flock exit 75)"; fi; exit $$st; \
   else $(1); fi
 
-.PHONY: build test gate test-race test-linux test-server check-private lint lint-ratchet lint-fix vuln install api-doc api-doc-check release link unlink
+.PHONY: build test gate checks test-race test-linux test-server lint-server check-private lint lint-ratchet lint-fix vuln install api-doc api-doc-check release link unlink
 
 ## build: compile bin/magnum (the binary launchd and the herdr plugin run), signed with SIGN_IDENTITY when your
 ## keychain has it, and moved into place only then, so a daemon that restarts on a new binary never runs it unsigned
@@ -71,17 +71,19 @@ build:
 test:
 	@$(call gate_locked,$(MAKE) --no-print-directory gate)
 
-## gate: the private-name guard, the complexity ratchet (lint-ratchet), gofmt check (every tracked .go file, and new
-## ones git does not ignore), go.sum verified and go.mod tidy, vet, and the hermetic unit tests of TEST_PKGS (TEST_P
-## binaries at once, in TEST_TZ, -timeout 30m: go test's 10 minutes ran out on internal/factory under load, with no
-## test failing; TESTFLAGS adds flags and overrides it, -timeout=45m); run it as make test, which holds the machine's
-## gate lock
-gate: check-private lint-ratchet
-	@out="$$(git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 gofmt -l)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+## gate: the checks (below) and the hermetic unit tests of TEST_PKGS (TEST_P binaries at once, in TEST_TZ, -timeout 30m:
+## go test's 10 minutes ran out on internal/factory under load, with no test failing; TESTFLAGS adds flags and overrides
+## it, -timeout=45m); run it as make test, which holds the machine's gate lock
+gate: checks
+	TZ=$(TEST_TZ) $(GO) test -timeout 30m $(TEST_P_FLAG) $(TESTFLAGS_ARGS) -skip 'TZ=$(TEST_TZ)' $(TEST_PKGS)
+
+## checks: the gate without its tests: the private-name guard, the complexity ratchet (lint-ratchet), gofmt check (every
+## tracked .go file, and new ones git does not ignore), go.sum verified and go.mod tidy, and vet
+checks: check-private lint-ratchet
+	@out="$$(git ls-files -z --cached --others --exclude-standard '*.go' | xargs -0 gofmt -l)" || exit 1; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 	$(GO) mod verify
 	$(GO) mod tidy -diff
 	$(GO) vet ./...
-	TZ=$(TEST_TZ) $(GO) test -timeout 30m $(TEST_P_FLAG) $(TESTFLAGS_ARGS) -skip 'TZ=$(TEST_TZ)' $(TEST_PKGS)
 
 ## test-race: go test -count=1 -race -timeout 30m with RACE_GCFLAGS on PKGS (the packages you touched; default ./...)
 ## in TEST_TZ under GATE_LOCK, TEST_P binaries at once (the engine, split in two with TESTFLAGS="-run ^TestA" and
@@ -98,11 +100,16 @@ test-linux:
 	@$(call gate_locked,scripts/test-linux.sh)
 
 ## test-server: the gate of this checkout's HEAD on the server that runs magnum (scripts/test-server.sh), under the race
-## detector, with the lint of the changed packages for linux and macOS, `go vet` for macOS and the API doc check. Here it
-## runs only check-private and the packages that macOS alone builds or runs in full. It takes no GATE_LOCK: the server has
-## one gate at a time of its own. scripts/test-server.sh --stop ends the gate at work there
+## detector, with the lint of the changed packages for linux and macOS, `go vet` for macOS, the API doc check and
+## govulncheck. Here it runs only check-private and the packages that macOS alone builds or runs in full. It takes no
+## GATE_LOCK: the server has one gate at a time of its own. scripts/test-server.sh --stop ends the gate at work there
 test-server:
 	@scripts/test-server.sh
+
+## lint-server: test-server without the tests: the lint, vet, the other checks and govulncheck of this checkout's HEAD on
+## the server, in a few minutes, for while you write. Here it runs only check-private
+lint-server:
+	@scripts/test-server.sh --checks
 
 ## check-private: this repo is public; fail when a tracked file mentions a name listed in MAGNUM_PRIVATE_PATTERNS
 ## (a grep -E pattern set in the gitignored mise.local.toml, never in a tracked file), or a person's GitHub
@@ -141,9 +148,12 @@ lint-fix:
 	-$(GOLANGCI_LINT) run --fix --enable-only modernize,intrange ./...
 	$(GOLANGCI_LINT) fmt ./...
 
-## vuln: govulncheck: known vulnerabilities the code reaches, in its dependencies and in the Go release it builds with
+## vuln: govulncheck: known vulnerabilities the code reaches, in its dependencies and in the Go release it builds with, for
+## both systems. It is built first: `go run` would build it for the system it is to look at
 vuln:
-	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+	@bin=$$(mktemp -d) && trap 'rm -rf "$$bin"' EXIT && \
+	GOBIN="$$bin" $(GO) install golang.org/x/vuln/cmd/govulncheck@v1.9.0 && \
+	for os in darwin linux; do echo "govulncheck for $$os:"; GOOS=$$os "$$bin/govulncheck" ./... || exit 1; done
 
 ## install: build, then load the launchd agent and, on macOS, link the herdr plugin (INSTALL_FLAGS="" skips the plugin)
 install: build
