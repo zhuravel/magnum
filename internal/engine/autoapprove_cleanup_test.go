@@ -153,16 +153,18 @@ func endsOfBegins(t *testing.T, h *harness, begin string, ends ...string) {
 
 // stallGH is the fake GitHub whose approval, once stalled is set, hangs
 // until the stop's grace cancels it and answers with the cancellation,
-// having reached GitHub never.
+// having reached GitHub never. It closes out as it begins to hang.
 type stallGH struct {
 	*fakeGH
 	stalled atomic.Bool
+	out     chan struct{}
 }
 
 func (g *stallGH) CreateReview(ctx context.Context, owner, repo string, number int, commitID, event, body string) (github.RESTReview, error) {
 	if !g.stalled.Load() {
 		return g.fakeGH.CreateReview(ctx, owner, repo, number, commitID, event, body)
 	}
+	close(g.out)
 	<-ctx.Done()
 	return github.RESTReview{}, fmt.Errorf("gh api: %w", ctx.Err())
 }
@@ -172,7 +174,7 @@ func (g *stallGH) CreateReview(ctx context.Context, owner, repo string, number i
 // request that never reached GitHub.
 func stoppedDuringAPost(t *testing.T) *harness {
 	t.Helper()
-	g := &stallGH{}
+	g := &stallGH{out: make(chan struct{})}
 	h, _ := newAutoHarness(t, func(h *harness) {
 		g.fakeGH = h.gh
 		h.d.GitHub = func(id string) GitHub {
@@ -189,9 +191,10 @@ func stoppedDuringAPost(t *testing.T) *harness {
 	g.stalled.Store(true)
 	ctx, stop := context.WithCancel(h.ctx)
 	defer stop()
-	go func() { // the stop comes as the post goes out
-		for len(h.e.workInFlight()) == 0 {
-			time.Sleep(time.Millisecond)
+	go func() { // the stop comes once the post is out: the grace is too short for what goes before it
+		select {
+		case <-g.out:
+		case <-ctx.Done():
 		}
 		stop()
 	}()
